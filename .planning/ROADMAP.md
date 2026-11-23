@@ -12,7 +12,7 @@ This roadmap takes the captured "Threejs-Punk Drive" build from a static capture
 - Integer phases (1, 2, 3): Planned milestone work
 - Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
 
-- [ ] **Phase 1: Capture Protection & Format RE / Schema Freeze** - Protect the capture, reverse-engineer map/kit formats, freeze JSON Schemas, prove byte-identical round-trip
+- [x] **Phase 1: Capture Protection & Format RE / Schema Freeze** - Protect the capture, reverse-engineer map/kit formats, freeze JSON Schemas, prove byte-identical round-trip (completed 2026-11-24)
 - [ ] **Phase 2: Toolkit CLI Core & Data Schemas** - Node CLI with extract/validate/pack/deploy/serve/doctor verbs over structured JSON output; schemas for remaining data formats
 - [ ] **Phase 3: Verification Harness Hardening** - `toolkit verify` as a trusted universal gate (fresh profile, mod-marker assertion, structured verdicts)
 - [ ] **Phase 4: MCP Server** - Thin stdio MCP layer over the CLI enabling agent-driven mod loops
@@ -31,7 +31,7 @@ This roadmap takes the captured "Threejs-Punk Drive" build from a static capture
   3. Round-tripping captures/live/maps/metro/map.json through tooling produces a byte-identical file
   4. An engine doc for the map/city-kit system is accurate against the actual bundle loaders, cross-referenced with deobfuscated function names/locations
   5. A written RE verdict states whether new maps can register without bundle changes (enumeration vs hardcoded), with bundle evidence
-**Plans**: 4/4 plans executed
+**Plans**: 4/4 plans complete
 
 Plans:
 **Wave 1**
@@ -134,7 +134,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 (Phases 4 and 5
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Capture Protection & Format RE / Schema Freeze | 4/4 | In Progress | - |
+| 1. Capture Protection & Format RE / Schema Freeze | 4/4 | Complete    | 2026-11-24 |
 | 2. Toolkit CLI Core & Data Schemas | 0/4 | Not started | - |
 | 3. Verification Harness Hardening | 0/2 | Not started | - |
 | 4. MCP Server | 0/2 | Not started | - |

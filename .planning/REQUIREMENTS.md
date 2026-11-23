@@ -9,11 +9,11 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Engine Docs & Schemas
 
-- [ ] **DOCS-01**: Engine doc exists for the map/city-kit system (map.json format, kit.json pieces/LODs/hulls, plaster KTX2 triple) accurate against the actual bundle loaders
+- [x] **DOCS-01**: Engine doc exists for the map/city-kit system (map.json format, kit.json pieces/LODs/hulls, plaster KTX2 triple) accurate against the actual bundle loaders
 - [ ] **DOCS-02**: Engine docs exist for vehicle rig loading, physics (Rapier), missions data, and audio/voice contracts
-- [ ] **DOCS-03**: JSON Schema files exist for map.json and kit.json that accept the game's own captured files (round-trip validated)
+- [x] **DOCS-03**: JSON Schema files exist for map.json and kit.json that accept the game's own captured files (round-trip validated)
 - [ ] **DOCS-04**: JSON Schema files exist for missions.json, races.json, sigils.json, playlist.json, and voice manifest, each accepting the captured originals
-- [ ] **DOCS-05**: Docs cross-reference deobfuscated bundle function names/locations so knowledge survives future site rebuilds
+- [x] **DOCS-05**: Docs cross-reference deobfuscated bundle function names/locations so knowledge survives future site rebuilds
 
 ### Toolkit CLI Core
 
@@ -62,7 +62,7 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Map Selection UI
 
-- [ ] **SEL-01**: RE determines how the game discovers/loads map directories (`/maps/metro/` enumeration vs hardcoded) and whether new maps can register without bundle changes
+- [x] **SEL-01**: RE determines how the game discovers/loads map directories (`/maps/metro/` enumeration vs hardcoded) and whether new maps can register without bundle changes
 - [ ] **SEL-02**: Title page offers a second entry that loads the Ampang map while the original stays playable (data-driven preferred; minimal isolated UI patch only as documented fallback)
 - [ ] **SEL-03**: Both maps remain fully playable in one deployment — switching between them works without re-deploying
 

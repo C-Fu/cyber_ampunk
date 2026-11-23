@@ -6,7 +6,7 @@
     {
       "number": "1",
       "name": "Capture Protection & Format RE / Schema Freeze",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "2",
@@ -36,8 +36,8 @@
   ],
   "next": {
     "command": "$gsd-progress --next",
-    "label": "Advance to the next step",
-    "reason": "Phase 1 of 6 · 0% · executing"
+    "label": "Advance to the next step (plan phase 2)",
+    "reason": "Phase 2 of 6 — needs a plan"
   },
-  "updated_at": "2026-11-23T18:55:26.663Z"
+  "updated_at": "2026-11-23T19:20:06.093Z"
 }
