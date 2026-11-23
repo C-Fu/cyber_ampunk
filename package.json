@@ -11,7 +11,8 @@
     "deobfuscate": "bash tools/deobfuscate.sh",
     "validate:schemas": "node tools/validate-schemas.js",
     "roundtrip": "node tools/roundtrip-map.js",
-    "tk": "node toolkit/index.js"
+    "tk": "node toolkit/index.js",
+    "mcp": "node mcp/server.js"
   },
   "dependencies": {
     "zod": "^4.6.7"
