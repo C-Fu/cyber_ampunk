@@ -75,7 +75,10 @@ Plans:
 **Plans**: 2 plans
 
 Plans:
+**Wave 1**
 - [ ] 03-01: verify verb — scenario runner (boot/walk/drive) with fresh-profile launch + navigator.gpu preflight
+
+**Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 03-02: Mod-marker assertion + structured verdict/screenshot artifacts + negative test (broken mod → FAIL)
 
 ### Phase 4: MCP Server
