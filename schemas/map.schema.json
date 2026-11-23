@@ -1,0 +1,501 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "number"
+    },
+    "name": {
+      "type": "string"
+    },
+    "scale": {
+      "type": "number"
+    },
+    "image": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        }
+      ],
+      "items": false,
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "bounds": {
+      "type": "object",
+      "properties": {
+        "minX": {
+          "type": "number"
+        },
+        "maxX": {
+          "type": "number"
+        },
+        "minZ": {
+          "type": "number"
+        },
+        "maxZ": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "minX",
+        "maxX",
+        "minZ",
+        "maxZ"
+      ],
+      "additionalProperties": false
+    },
+    "texture": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "bounds": {
+          "type": "object",
+          "properties": {
+            "minX": {
+              "type": "number"
+            },
+            "maxX": {
+              "type": "number"
+            },
+            "minZ": {
+              "type": "number"
+            },
+            "maxZ": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "minX",
+            "maxX",
+            "minZ",
+            "maxZ"
+          ],
+          "additionalProperties": false
+        },
+        "size": {
+          "type": "number"
+        },
+        "roadRange": {
+          "type": "number"
+        },
+        "landRange": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "url",
+        "bounds",
+        "size",
+        "roadRange",
+        "landRange"
+      ],
+      "additionalProperties": false
+    },
+    "minimap": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "bounds": {
+          "type": "object",
+          "properties": {
+            "minX": {
+              "type": "number"
+            },
+            "maxX": {
+              "type": "number"
+            },
+            "minZ": {
+              "type": "number"
+            },
+            "maxZ": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "minX",
+            "maxX",
+            "minZ",
+            "maxZ"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "url",
+        "bounds"
+      ],
+      "additionalProperties": false
+    },
+    "groundY": {
+      "type": "number"
+    },
+    "waterY": {
+      "type": "number"
+    },
+    "spawn": {
+      "type": "object",
+      "properties": {
+        "position": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "yaw": {
+          "type": "number"
+        },
+        "road": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "position",
+        "yaw",
+        "road"
+      ],
+      "additionalProperties": false
+    },
+    "downtown": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        }
+      ],
+      "items": false,
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "prefixItems": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "number"
+          }
+        ],
+        "items": false,
+        "minItems": 3,
+        "maxItems": 3
+      }
+    },
+    "roads": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "width": {
+            "type": "number"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "street",
+              "avenue",
+              "boulevard",
+              "runway"
+            ]
+          },
+          "a": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "b": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "points",
+          "width",
+          "type",
+          "a",
+          "b"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "buildings": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "x-stride": 5,
+      "description": "Flat array of 5-float records. JSON Schema is structural only; the stride length constraint (length % 5 === 0) is enforced by the zod source (tools/schemas/)."
+    },
+    "towers": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "x-stride": 5,
+      "description": "Flat array of 5-float records. JSON Schema is structural only; the stride length constraint (length % 5 === 0) is enforced by the zod source (tools/schemas/)."
+    },
+    "props": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "x-stride": 5,
+      "description": "Flat array of 5-float records. JSON Schema is structural only; the stride length constraint (length % 5 === 0) is enforced by the zod source (tools/schemas/)."
+    },
+    "signs": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "x-stride": 6,
+      "description": "Flat array of 6-float records. JSON Schema is structural only; the stride length constraint (length % 6 === 0) is enforced by the zod source (tools/schemas/)."
+    },
+    "landmarks": {
+      "type": "object",
+      "properties": {
+        "assets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "placements": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        }
+      },
+      "required": [
+        "assets",
+        "placements"
+      ],
+      "additionalProperties": false
+    },
+    "lamps": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "x-stride": 4,
+      "description": "Flat array of 4-float records. JSON Schema is structural only; the stride length constraint (length % 4 === 0) is enforced by the zod source (tools/schemas/)."
+    },
+    "wires": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "x-stride": 7,
+      "description": "Flat array of 7-float records. JSON Schema is structural only; the stride length constraint (length % 7 === 0) is enforced by the zod source (tools/schemas/)."
+    },
+    "screens": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "x-stride": 7,
+      "description": "Flat array of 7-float records. JSON Schema is structural only; the stride length constraint (length % 7 === 0) is enforced by the zod source (tools/schemas/)."
+    },
+    "fillers": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "x-stride": 7,
+      "description": "Flat array of 7-float records. JSON Schema is structural only; the stride length constraint (length % 7 === 0) is enforced by the zod source (tools/schemas/)."
+    },
+    "highways": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "width": {
+            "type": "number"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "items": false,
+              "minItems": 3,
+              "maxItems": 3
+            }
+          }
+        },
+        "required": [
+          "name",
+          "width",
+          "points"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "bridges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "width": {
+            "type": "number"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        },
+        "required": [
+          "width",
+          "points"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "seawalls": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+        }
+      }
+    },
+    "guardrails": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "prefixItems": [
+          {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        ],
+        "items": false,
+        "minItems": 3,
+        "maxItems": 3
+      }
+    }
+  },
+  "required": [
+    "version",
+    "name",
+    "scale",
+    "image",
+    "bounds",
+    "texture",
+    "minimap",
+    "groundY",
+    "waterY",
+    "spawn",
+    "downtown",
+    "nodes",
+    "roads",
+    "buildings",
+    "towers",
+    "props",
+    "signs",
+    "landmarks",
+    "lamps",
+    "wires",
+    "screens",
+    "fillers",
+    "highways",
+    "bridges",
+    "seawalls",
+    "guardrails"
+  ],
+  "additionalProperties": false
+}

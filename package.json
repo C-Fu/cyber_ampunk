@@ -8,6 +8,11 @@
     "check:capture": "node tools/check-capture.js",
     "audit:capture": "node tools/audit-capture.js",
     "emit:schemas": "node tools/schemas/emit.js",
-    "deobfuscate": "bash tools/deobfuscate.sh"
+    "deobfuscate": "bash tools/deobfuscate.sh",
+    "validate:schemas": "node tools/validate-schemas.js",
+    "roundtrip": "node tools/roundtrip-map.js"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
   }
 }
