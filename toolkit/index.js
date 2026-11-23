@@ -25,8 +25,23 @@ const { pack } = require('./lib/pack.js');
 const { deploy } = require('./lib/deploy.js');
 const { serve } = require('./lib/serve.js');
 const { doctor } = require('./lib/doctor.js');
+const { verify } = require('./lib/verify.js');
 
 verbs.doctor = () => doctor();
+verbs.verify = async (args) => {
+  const argv = process.argv.slice(2);
+  const flag = (name) => {
+    const i = argv.indexOf(name);
+    return i !== -1 ? argv[i + 1] : undefined;
+  };
+  const dir = args.find((a) => !a.startsWith('--'));
+  if (!dir) return { ok: false, error: 'usage: verify <dir> [--scenario boot|walk|drive] [--map-name <name>] [--headed]' };
+  return verify(dir, {
+    scenario: flag('--scenario'),
+    mapName: flag('--map-name'),
+    headed: argv.includes('--headed'),
+  });
+};
 
 verbs.extract = (args) => (args[0] ? extract(args[0]) : { ok: false, error: 'usage: extract <file>' });
 verbs.validate = (args) => (args[0] ? validate(args[0]) : { ok: false, error: 'usage: validate <file>' });
