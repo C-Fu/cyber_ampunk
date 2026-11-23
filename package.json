@@ -1,0 +1,13 @@
+{
+  "name": "cyber-ampunk",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Threejs-Punk Ampang modding tooling (personal-use, offline)",
+  "scripts": {
+    "manifest": "node tools/capture-manifest.js",
+    "check:capture": "node tools/check-capture.js",
+    "audit:capture": "node tools/audit-capture.js",
+    "emit:schemas": "node tools/schemas/emit.js",
+    "deobfuscate": "bash tools/deobfuscate.sh"
+  }
+}

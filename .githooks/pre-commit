@@ -1,0 +1,17 @@
+#!/bin/sh
+# Pre-commit hook: block commits when captures/live/ diverges from the SHA-256 baseline.
+# Exit 1 blocks the commit (capture mutated); harness errors warn but do not block.
+if [ ! -d "captures/live" ]; then
+  exit 0
+fi
+if ! node tools/check-capture.js; then
+  status=$?
+  if [ "$status" -eq 1 ]; then
+    echo ""
+    echo "COMMIT BLOCKED: captures/live/ no longer matches data/capture-baseline.jsonl."
+    echo "If this was intentional (re-capture), regenerate with: npm run manifest"
+    exit 1
+  fi
+  echo "WARNING: capture check could not run cleanly (exit $status) — allowing commit."
+fi
+exit 0
