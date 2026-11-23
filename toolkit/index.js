@@ -24,10 +24,17 @@ const { validate } = require('./lib/validate.js');
 const { pack } = require('./lib/pack.js');
 const { deploy } = require('./lib/deploy.js');
 const { serve } = require('./lib/serve.js');
-const { doctor } = require('./lib/doctor.js');
 const { verify } = require('./lib/verify.js');
+const { lintGlb, selftest: lintSelftest } = require('./lib/lintglb.js');
 
 verbs.doctor = () => doctor();
+verbs.lintglb = (args) => {
+  if (process.argv.includes('--selftest')) {
+    return { ok: lintSelftest(), verb: 'lintglb', selftest: 'run' };
+  }
+  const file = args.find((a) => !a.startsWith('--'));
+  return file ? lintGlb(file) : { ok: false, error: 'usage: lintglb <glb> [--selftest]' };
+};
 verbs.verify = async (args) => {
   const argv = process.argv.slice(2);
   const flag = (name) => {

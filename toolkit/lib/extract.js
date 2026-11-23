@@ -50,6 +50,16 @@ function extractGlb(file) {
     extensionsRequired: gltf.extensionsRequired || [],
     nodeNames: nodeNames.slice(0, 20),
     lodNodeCount: nodeNames.filter((n) => /lod/i.test(n)).length,
+    materials: (gltf.materials || []).map((m) => ({
+      name: m.name,
+      textureSlots: Object.entries(m)
+        .filter(([k, v]) => k.endsWith('Texture') && typeof v === 'object' && v && 'index' in v)
+        .map(([k, v]) => {
+          const tex = (gltf.textures || [])[v.index];
+          const img = tex && tex.source !== undefined ? (gltf.images || [])[tex.source] : null;
+          return { slot: k.replace('Texture', ''), texture: v.index, image: img ? (img.uri || img.mimeType || 'embedded') : null };
+        }),
+    })),
   };
 }
 
