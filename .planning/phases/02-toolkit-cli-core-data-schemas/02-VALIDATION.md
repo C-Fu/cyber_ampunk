@@ -40,14 +40,13 @@ created: "2026-11-24"
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| 02-01-01 | 01 | 1 | CLI-08 | — | N/A | script |  | ❌ W0 | ⬜ pending |
-| 02-02-01 | 02 | 2 | CLI-01 | — | N/A | script |  (+glb, +map) | ❌ W0 | ⬜ pending |
-| 02-02-02 | 02 | 2 | CLI-02 | — | N/A | script |  | ❌ W0 | ⬜ pending |
-| 02-03-01 | 03 | 2 | CLI-03, CLI-04 | — | N/A | script |  | ❌ W0 | ⬜ pending |
-| 02-03-02 | 03 | 2 | CLI-05 | — | N/A | script |  | ❌ W0 | ⬜ pending |
-| 02-04-01 | 04 | 2 | CLI-07, VER-03 | — | N/A | script |  (full report) | ❌ W0 | ⬜ pending |
-| 02-04-02 | 04 | 2 | DOCS-04 | — | N/A | script |  | ❌ W0 | ⬜ pending |
-| 2-01-01 | 01 | 1 | REQ-{XX} | T-{N}-01 / — | {expected secure behavior or "N/A"} | unit | `{command}` | ✅ / ❌ W0 | ⬜ pending |
+| 02-01-01 | 01 | 1 | CLI-08 | — | N/A | script | `node toolkit/index.js doctor --pretty` (JSON parse check) | ❌ W0 | ⬜ pending |
+| 02-02-01 | 02 | 2 | CLI-01 | — | N/A | script | `node toolkit/index.js extract captures/live/assets/index-BF0aHqAk.js` | ❌ W0 | ⬜ pending |
+| 02-02-02 | 02 | 2 | CLI-02 | — | N/A | script | `node toolkit/index.js validate mods/test-broken/map.json` | ❌ W0 | ⬜ pending |
+| 02-03-01 | 03 | 2 | CLI-03, CLI-04 | — | N/A | script | `node toolkit/index.js deploy mods/test-mod builds/test` | ❌ W0 | ⬜ pending |
+| 02-03-02 | 03 | 2 | CLI-05 | — | N/A | script | `node toolkit/index.js serve builds/test --port 8899` (curl probe) | ❌ W0 | ⬜ pending |
+| 02-04-01 | 04 | 2 | CLI-07, VER-03 | — | N/A | script | `node toolkit/index.js doctor` (full report JSON) | ❌ W0 | ⬜ pending |
+| 02-04-02 | 04 | 2 | DOCS-04 | — | N/A | script | `node tools/validate-data-schemas.js` | ❌ W0 | ⬜ pending |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
