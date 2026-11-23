@@ -1,0 +1,466 @@
+[
+  {
+    "id": "first-fare",
+    "name": "First Fare",
+    "icon": "local_taxi",
+    "tier": 1,
+    "from": "pops",
+    "brief": "A suit in the back seat, late for a meeting up in the north hills. Beat the meter. Late fares don't pay.",
+    "text": "Got a fare for you, rookie. Suit in a hurry. Don't keep him waiting.",
+    "start": [
+      -84,
+      -620
+    ],
+    "route": [
+      [
+        -330,
+        -980
+      ]
+    ],
+    "rules": {
+      "pace": 42,
+      "slack": 12
+    }
+  },
+  {
+    "id": "smoke-show",
+    "name": "Smoke Show",
+    "icon": "live_tv",
+    "tier": 1,
+    "from": "lux",
+    "brief": "Warm-up set for my stream. Bank 2,500 drift points around the checkerboard blocks. Hit a wall, who cares. Just keep it sideways.",
+    "text": "Warm-up set tonight. Bring smoke, not excuses.",
+    "start": [
+      294,
+      88
+    ],
+    "route": [],
+    "rules": {
+      "drift": 2500,
+      "time": 150,
+      "zone": 260
+    }
+  },
+  {
+    "id": "glass-cargo",
+    "name": "Glass Cargo",
+    "icon": "diamond",
+    "tier": 1,
+    "from": "pops",
+    "brief": "Twelve crates of synth-crystal. A few bumps are priced in, but wreck the load and nobody gets paid.",
+    "text": "Fragile cargo, fat paycheck. Drive like it's full of eggs.",
+    "start": [
+      552,
+      -700
+    ],
+    "route": [
+      [
+        860,
+        -380
+      ]
+    ],
+    "rules": {
+      "pace": 38,
+      "slack": 12,
+      "damage": 60
+    }
+  },
+  {
+    "id": "sideways-sermon",
+    "name": "Sideways Sermon",
+    "icon": "church",
+    "tier": 1,
+    "from": "lux",
+    "brief": "The street preacher only listens to tire smoke. Slide all the way to the chapel. Scrape a wall if you must, my chat loves that too.",
+    "text": "My chat wants smoke tonight. Come put on a show, superstar.",
+    "start": [
+      -584,
+      -1000
+    ],
+    "route": [
+      [
+        100,
+        -1180
+      ]
+    ],
+    "rules": {
+      "drift": 3000,
+      "time": 210
+    }
+  },
+  {
+    "id": "shaky-cargo",
+    "name": "Shaky Cargo",
+    "icon": "science",
+    "tier": 1,
+    "from": "fuse",
+    "brief": "My new batch is a little... sensitive. Get it to the west side lab. Three bumps, tops. The fourth and we're both confetti.",
+    "text": "Got a delivery. It's fine. Mostly. Drive gently.",
+    "start": [
+      -629,
+      -569
+    ],
+    "route": [
+      [
+        -1124,
+        -257
+      ]
+    ],
+    "rules": {
+      "pace": 32,
+      "slack": 20,
+      "crashes": 3
+    }
+  },
+  {
+    "id": "chrome-ballet",
+    "name": "Chrome Ballet",
+    "icon": "theater_comedy",
+    "tier": 2,
+    "from": "lux",
+    "brief": "The drone crews want a show all the way to the old studios. Dance for the cameras. Scrapes are fine, boring isn't.",
+    "text": "The drone crews booked a show. You're the headliner.",
+    "start": [
+      -560,
+      -250
+    ],
+    "route": [
+      [
+        -700,
+        -700
+      ]
+    ],
+    "rules": {
+      "drift": 4000,
+      "time": 240
+    }
+  },
+  {
+    "id": "dead-mans-pedal",
+    "name": "Dead Man's Pedal",
+    "icon": "bomb",
+    "tier": 2,
+    "from": "fuse",
+    "brief": "Call it a test: your car is wired. Pass 90 km/h and never drop below it. The bomb squad waits at the West Shore ramp.",
+    "text": "Got a little experiment for you. Tiny bomb. Big fun.",
+    "start": [
+      -1008,
+      -694
+    ],
+    "route": [
+      {
+        "at": [
+          -1162,
+          -385
+        ],
+        "deck": "West Shore Freeway"
+      },
+      {
+        "at": [
+          -1230,
+          76
+        ],
+        "deck": "West Shore Freeway"
+      },
+      {
+        "at": [
+          -1282,
+          542
+        ],
+        "deck": "West Shore Freeway"
+      },
+      {
+        "at": [
+          -1332,
+          869
+        ],
+        "raw": true
+      }
+    ],
+    "rules": {
+      "minSpeed": 90,
+      "time": 80
+    }
+  },
+  {
+    "id": "runway-rocket",
+    "name": "Runway Rocket",
+    "icon": "flight_takeoff",
+    "tier": 2,
+    "from": "rio",
+    "brief": "The airport's closed tonight. Hit 220 km/h and stop in the box before the fence. You'll want the nitro.",
+    "text": "The airport is closed tonight. The runway is ours. Bring nitro.",
+    "start": [
+      -1496,
+      525
+    ],
+    "startRaw": true,
+    "heading": 3.141592653589793,
+    "route": [
+      {
+        "at": [
+          -1496,
+          -40
+        ],
+        "raw": true,
+        "stop": true
+      }
+    ],
+    "rules": {
+      "topSpeed": 220,
+      "time": 40
+    }
+  },
+  {
+    "id": "expressway-phantom",
+    "name": "Expressway Phantom",
+    "icon": "speed",
+    "tier": 2,
+    "from": "rio",
+    "brief": "Ghost the Crosstown Expressway end to end. Stay on the deck. The street below doesn't count.",
+    "text": "Crosstown Expressway, end to end. Think you can ghost it?",
+    "start": [
+      -1060,
+      -370
+    ],
+    "route": [
+      {
+        "at": [
+          -700,
+          -385
+        ],
+        "deck": "Crosstown Expressway"
+      },
+      {
+        "at": [
+          -250,
+          -390
+        ],
+        "deck": "Crosstown Expressway"
+      },
+      {
+        "at": [
+          150,
+          -410
+        ],
+        "deck": "Crosstown Expressway"
+      },
+      [
+        640,
+        -388
+      ]
+    ],
+    "rules": {
+      "pace": 105,
+      "slack": 10
+    }
+  },
+  {
+    "id": "bridge-burner",
+    "name": "Bridge Burner",
+    "icon": "local_fire_department",
+    "tier": 2,
+    "from": "fuse",
+    "brief": "Cross to the island before the toll bots wake up. Nitro trips their sensors, so keep it off.",
+    "text": "Toll bots on the bridge. Let's wake them up. Quietly.",
+    "start": [
+      250,
+      -137
+    ],
+    "route": [
+      [
+        1000,
+        450
+      ]
+    ],
+    "rules": {
+      "pace": 62,
+      "noNitro": true
+    }
+  },
+  {
+    "id": "riot-sweep",
+    "name": "Riot Sweep",
+    "icon": "destruction",
+    "tier": 1,
+    "from": "fuse",
+    "brief": "The block party got out of hand. Flatten the junk before the cops roll in. No barricades, no arrests.",
+    "text": "Block party got out of hand. Help me clean up. My way.",
+    "start": [
+      200,
+      -560
+    ],
+    "route": [],
+    "rules": {
+      "smash": 15,
+      "time": 60,
+      "zone": 250
+    }
+  },
+  {
+    "id": "diplomatic-plates",
+    "name": "Diplomatic Plates",
+    "icon": "work",
+    "tier": 2,
+    "from": "pops",
+    "brief": "A consul in the back, late for a summit up on the north ridge. Keep the damage under 40%. Those plates don't dent.",
+    "text": "VIP fare. Diplomatic plates. Drive like a limo, not a cab.",
+    "start": [
+      509,
+      -865
+    ],
+    "route": [
+      [
+        49,
+        -1218
+      ]
+    ],
+    "rules": {
+      "pace": 38,
+      "slack": 20,
+      "damage": 40
+    }
+  },
+  {
+    "id": "dockside-tornado",
+    "name": "Dockside Tornado",
+    "icon": "cyclone",
+    "tier": 3,
+    "from": "lux",
+    "brief": "The dock crews bet you can't. Burn 5,000 drift points around the docks before the shift horn, and take their money.",
+    "text": "The dock crews are betting against you. Let's take their money.",
+    "start": [
+      -1380,
+      927
+    ],
+    "route": [],
+    "rules": {
+      "drift": 5000,
+      "time": 120,
+      "zone": 260
+    }
+  },
+  {
+    "id": "one-breath",
+    "name": "One Breath",
+    "icon": "all_inclusive",
+    "tier": 3,
+    "from": "lux",
+    "brief": "One chain, no breaks. Link the south-west corners into a single 2,500-point drift. That's the clip that goes viral.",
+    "text": "I need one perfect drift. The clip of the year. Just one.",
+    "start": [
+      -828,
+      560
+    ],
+    "route": [],
+    "rules": {
+      "chain": 2500,
+      "time": 150,
+      "zone": 280
+    }
+  },
+  {
+    "id": "parcel-postman",
+    "name": "Parcel Postman",
+    "icon": "package_2",
+    "tier": 1,
+    "from": "pops",
+    "brief": "Four drops across the island. Park inside each zone. The lockers only open when you stop.",
+    "text": "Four parcels, four lockers. Easy money. Don't get fancy.",
+    "start": [
+      830,
+      511
+    ],
+    "route": [
+      {
+        "at": [
+          1050,
+          600
+        ],
+        "stop": true
+      },
+      {
+        "at": [
+          1200,
+          800
+        ],
+        "stop": true
+      },
+      {
+        "at": [
+          950,
+          1000
+        ],
+        "stop": true
+      },
+      {
+        "at": [
+          700,
+          800
+        ],
+        "stop": true
+      }
+    ],
+    "rules": {
+      "pace": 34,
+      "slack": 20
+    }
+  },
+  {
+    "id": "clean-sheet",
+    "name": "Clean Sheet",
+    "icon": "shield",
+    "tier": 2,
+    "from": "pops",
+    "brief": "Insurance audit. Cross the island on the clock with three dents at most, or my premiums triple.",
+    "text": "Insurance audit tonight. Three dents, tops. You can do that, right?",
+    "start": [
+      1289,
+      373
+    ],
+    "route": [
+      [
+        650,
+        1050
+      ]
+    ],
+    "rules": {
+      "pace": 40,
+      "slack": 12,
+      "crashes": 3
+    }
+  },
+  {
+    "id": "overdrive",
+    "final": true,
+    "name": "Overdrive",
+    "icon": "crown",
+    "tier": 3,
+    "from": "nyx",
+    "brief": "Last run. South docks to the north hills, every checkpoint on the clock. Bring the car home in one piece and the whole city knows your name.",
+    "text": "Last run. The whole city is watching. Come take your crown.",
+    "start": [
+      -700,
+      888
+    ],
+    "route": [
+      [
+        -300,
+        -100
+      ],
+      [
+        -8,
+        -552
+      ],
+      [
+        324,
+        -1100
+      ]
+    ],
+    "rules": {
+      "pace": 54,
+      "slack": 20,
+      "damage": 75
+    }
+  }
+]

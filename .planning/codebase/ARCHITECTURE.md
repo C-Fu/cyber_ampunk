@@ -7,13 +7,13 @@ production build of "Threejs-Punk Drive" (https://threejspunk.com, package `thre
 a WebGPU + Three.js + Rapier cyberpunk driving game by Anderson Mancini and Sunag,
 continuation of `ektogamat/threejs-conference`), plus the extraction tooling used to
 capture and analyze it. All "architecture" below is inferred from the minified Vite
-production bundle (`game-assets-live/assets/index-BF0aHqAk.js`, 2,028,859 bytes), the
+production bundle (`captures/live/assets/index-BF0aHqAk.js`, 2,028,859 bytes), the
 runtime data files, and the directory layout of the served build — see `REPORT.md`,
-`INSTALL.md`, and `extracted-data/README.md` for the capture narrative.
+`INSTALL.md`, and `data/README.md` for the capture narrative.
 
 ## 1. Production build layout (Vite, hash-named chunks)
 
-Entry is `game-assets-live/index.html`: a single `<script type="module" crossorigin src="/assets/index-BF0aHqAk.js">`
+Entry is `captures/live/index.html`: a single `<script type="module" crossorigin src="/assets/index-BF0aHqAk.js">`
 (Google Analytics was stripped for offline use; nothing else modified). The bundle lazily
 loads sibling chunks in `assets/`:
 
@@ -36,20 +36,20 @@ WASM decoder bytes are SHA-256-identical to copies in the upstream GitHub repo.
   `manifest.webmanifest` + `icons/` (192/512, maskable); feature flags `so.missions` / `ve.missions`;
   progress persisted in `localStorage` (`threejs-punk:radio`, missions store).
 - **Car physics** — Rapier WASM with a custom per-axle suspension vehicle model (not Rapier's
-  raycast controller). Full spec reconstructed in `extracted-data/car-physics-specs.js`: base
+  raycast controller). Full spec reconstructed in `data/car-physics-specs.js`: base
   "Quadra Turbo-R" (mass 1480, center of mass, inertia tensor, two chassis colliders, spring/
   damping/bump-stop/anti-roll/roll-center per axle, tire friction, steering) + 7 override
   patches (`mh(Fu, {...})`) for Tachyon, Tsurugi, Velora, Raijin, Vanta, Katana, Chrysalis.
-- **Missions & races** — 17 story missions (`extracted-data/missions.json`: id, name, tier,
+- **Missions & races** — 17 story missions (`data/missions.json`: id, name, tier,
   quest-giver NPC, brief/dialogue, start coords, route waypoints, rules — pace limit + slack,
   drift score, damage budget, min-speed, time limit); 23 checkpoint races with gate-coordinate
-  routes (`extracted-data/races.json`). All content lives in the bundle; JSON files are
+  routes (`data/races.json`). All content lives in the bundle; JSON files are
   extractions, not runtime deps.
-- **Sigils** — 54 collectibles (`extracted-data/sigils.json`: id, icon, name, color, lore,
+- **Sigils** — 54 collectibles (`data/sigils.json`: id, icon, name, color, lore,
   world anchor `[x,z]`); each anchors an SVG marker fetched via the dynamic template
   `/models/game/sigils/{id}.svg`.
 - **NPCs & voice** — 6 characters (`pops`, `lux`, `rio`, `fuse`, `nyx`, `hex`). 155 voice lines
-  under `game-assets-live/audio/voice/{npc}/{fnv1a-hash}.mp3`; filenames are FNV-1a hashes of
+  under `captures/live/audio/voice/{npc}/{fnv1a-hash}.mp3`; filenames are FNV-1a hashes of
   `npcId|lineText` computed in the bundle. Enumerated from `audio/voice/manifest.json`, which
   maps hash → duration + content version. 12 story portraits in `textures/story/`.
 - **Radio & audio** — 15 tracks + `playlist.json` in `audio/radio/`; engine synth via AudioWorklets
@@ -69,14 +69,14 @@ WASM decoder bytes are SHA-256-identical to copies in the upstream GitHub repo.
 ## 3. Offline-server approach
 
 The game must be served over HTTP (runtime `fetch`es; no service worker, only a webmanifest).
-`INSTALL.md` documents serving `game-assets-live/` with `npx serve`, `python -m http.server`,
-or the dependency-free Node server `rea-capture/serve.mjs` (port 8765, correct MIME types
+`INSTALL.md` documents serving `captures/live/` with `npx serve`, `python -m http.server`,
+or the dependency-free Node server `tools/serve.mjs` (port 8765, correct MIME types
 including `.wasm`, `.ktx2`, path-traversal guard). Verified 2026-11-24 in Chrome 157 via
 Playwright/CDP: title → NYX briefing → walk → car entry (F) → driving HUD/minimap/GPS.
-Verification scripts: `rea-capture/verify-boot.js`, `verify-drive.js`, `verify-drive2.js`,
+Verification scripts: `tools/verify-boot.js`, `verify-drive.js`, `verify-drive2.js`,
 `verify-gameplay.js`.
 
-## 4. Capture & analysis pipeline (`rea-capture/`)
+## 4. Capture & analysis pipeline (`tools/`)
 
 Historically two passes: (1) Fortinet proxy blocked the site, so bundle + data were pulled
 from the Wayback Machine (snapshot 2026-10-15, bundle `index-CWmbkX4C.js`); (2) the block
@@ -101,5 +101,5 @@ was used to validate bundle and WASM artifacts. Final capture: 332 files, 124 MB
 - `upstream-threejs-conference/` — cloned open-source base (`ektogamat/threejs-conference`,
   Vite + src/{app,audio,bootstrap,clouds,controls,intro,post,tsl,ui,world,...}): contains city
   loader, car loader, BVH walk mode, TSL post stack; source of byte-identical WASM decoders.
-- `game-assets/` — older Wayback-only partial build (bundle, CSS, manifest, a few assets).
-- `extracted-data/` — analysis outputs, see §2 above.
+- `captures/wayback/` — older Wayback-only partial build (bundle, CSS, manifest, a few assets).
+- `data/` — analysis outputs, see §2 above.

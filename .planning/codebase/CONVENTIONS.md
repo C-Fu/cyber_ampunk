@@ -5,12 +5,12 @@
 This workspace is not a normal application codebase — it is a reverse-engineering
 capture of the "Threejs-Punk Drive" WebGPU/Three.js cyberpunk driving game plus the
 first-party Node/Bash tooling used to capture, extract, diff, and verify it. The only
-first-party code lives in `rea-capture/`; `extracted-data/` holds derived JSON game
-data; `game-assets-live/` (complete live build, 332 files / 124 MB) and `game-assets/`
+first-party code lives in `tools/`; `data/` holds derived JSON game
+data; `captures/live/` (complete live build, 332 files / 124 MB) and `captures/wayback/`
 (Wayback 2026-10-15 build) are verbatim production-build archives. Conventions below
 are observed from files actually inspected.
 
-## 1. Script style in `rea-capture/` (first-party tooling)
+## 1. Script style in `tools/` (first-party tooling)
 
 | Convention | Evidence |
 |---|---|
@@ -22,12 +22,12 @@ are observed from files actually inspected.
 | Event-listener capture of console/page/request errors | `verify-boot.js` collects `consoleLogs`, `pageErrors`, `failedRequests` arrays and prints a summary block (`=== OUTCOME`, `=== FAILED REQUESTS`, etc.) |
 | Polling loops with deadline, not awaits on unknown UI | `verify-boot.js` polls body text + canvas count every 2 s up to 120 s; regex heuristics (`/LINK FAILED|Failed to load/i` for failure, loader-text absence for success) |
 | Regex scraping over minified bundles as the core technique | `parse.js` uses a hand-rolled balanced-bracket scanner (`balanced()`) to slice arrays/objects out of the minified bundle; `extract-live-assets.js` and `diff-bundles.js` use match-all regexes for paths, briefs, mission names, sigils, car spec keys |
-| Inline small helpers, no shared library | Every script is self-contained; no imports between rea-capture scripts; no package.json in `rea-capture/` |
-| Bash downloaders with `set -u`, `BASE`/`OUT` constants, explicit path arrays | `download-live.sh` (`BASE="https://www.threejspunk.com"`, `OUT="../game-assets-live"`), older `dl.sh`/`dl3.sh` for Wayback CDX timestamps; raw download logs kept as `dl*.log` |
+| Inline small helpers, no shared library | Every script is self-contained; no imports between tools/ scripts; no package.json in `tools/` |
+| Bash downloaders with `set -u`, `BASE`/`OUT` constants, explicit path arrays | `download-live.sh` (`BASE="https://www.threejspunk.com"`, `OUT="../captures/live"`), older `dl.sh`/`dl3.sh` for Wayback CDX timestamps; raw download logs kept as `dl*.log` |
 | CLI args over config files | `extract-live-assets.js` takes the bundle path as `process.argv[2]`; `serve.mjs` takes port as `argv[2]` (default 8765) |
 | Zero dependencies where possible | `serve.mjs` is explicitly "dependency-free"; verification uses `playwright-core` `connectOverCDP('http://localhost:9222')` against an already-running Chrome rather than bundled browser launch |
 
-## 2. Data file conventions in `extracted-data/`
+## 2. Data file conventions in `data/`
 
 | File | Shape / convention |
 |---|---|
@@ -56,7 +56,7 @@ arrays, snake_case rule keys mirroring bundle minified fields, ids kebab-case.
   are stable across the two builds (Wayback `index-CWmbkX4C.js` vs live
   `index-BF0aHqAk.js` share all decoder/worklet chunk hashes).
 - **KTX2 texture naming**: `{material}_{maptype}.ktx2` under
-  `game-assets-live/models/game/city/` — `plaster_color.ktx2`, `plaster_normal.ktx2`,
+  `captures/live/models/game/city/` — `plaster_color.ktx2`, `plaster_normal.ktx2`,
   `plaster_orm.ktx2`; billboard atlas is `textures/screens/ads.ktx2` paired with
   `ads.json`.
 - **Car rig naming**: `models/game/{carId}_rig.glb` (`quadra_rig.glb`,
@@ -66,10 +66,10 @@ arrays, snake_case rule keys mirroring bundle minified fields, ids kebab-case.
 - **SHA-256 byte-identity** is the convention for proving WASM decoders unchanged
   between builds and vs the upstream repo (REPORT.md §1.0).
 
-## 4. Directory layout (`game-assets-live/`, mirrors live site root)
+## 4. Directory layout (`captures/live/`, mirrors live site root)
 
 ```
-game-assets-live/
+captures/live/
 ├── index.html, index-BF0aHqAk.js, index-EZerhYt4.css, manifest.webmanifest
 ├── assets/        JS chunks, WASM (rapier/draco/basis), audio worklets
 ├── audio/         engine/{v8,v12}.json, radio/ (playlist.json + 15 tracks),
@@ -92,8 +92,8 @@ Root-level loose files (e.g. `engine.mp3`, `wet_footstep-step-0*.mp3`,
   Facts are dated inline ("done 2026-11-24") and cross-referenced by section (§1.0).
 - Root `INSTALL.md`: task-oriented — Requirements, numbered 3-step install with
   copy-paste commands, controls list, "What is included" inventory, troubleshooting
-  table (symptom → fix), and a "Verification artifacts" pointer list into `rea-capture/`.
-- `extracted-data/README.md`: target description, access note, bullet inventory,
+  table (symptom → fix), and a "Verification artifacts" pointer list into `tools/`.
+- `data/README.md`: target description, access note, bullet inventory,
   "Key technical facts" bullets citing bundle evidence.
 - Paths in docs are always relative to the workspace root; every claim is tied to a
   named file.

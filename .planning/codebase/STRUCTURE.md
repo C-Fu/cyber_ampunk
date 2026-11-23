@@ -13,15 +13,15 @@ are catalogued by name only.
 cyber-ampunk/
 ├── REPORT.md                        # capture & analysis report (2026-11-23/24)
 ├── INSTALL.md                       # offline install + verified-boot notes
-├── extracted-data/       (~2.2 MB)  # JSON/data extracted from the game bundle
-├── game-assets/          (3 files, ~2.3 MB)  # Wayback-only partial build (2026-10-15)
-├── game-assets-live/     (332 files, 124 MB) # complete live production build (2026-11-23)
-├── rea-capture/          (71 files, ~58 MB)  # capture/download/analysis scripts + screenshots
+├── data/       (~2.2 MB)  # JSON/data extracted from the game bundle
+├── captures/wayback/          (3 files, ~2.3 MB)  # Wayback-only partial build (2026-10-15)
+├── captures/live/     (332 files, 124 MB) # complete live production build (2026-11-23)
+├── tools/          (71 files, ~58 MB)  # capture/download/analysis scripts + screenshots
 ├── upstream-threejs-conference/ (186 files, ~72 MB) # cloned ektogamat/threejs-conference source repo (ignore internals)
 └── node_modules/                    # ignore
 ```
 
-## extracted-data/
+## data/
 
 | File | Purpose |
 |---|---|
@@ -35,7 +35,7 @@ cyber-ampunk/
 | `asset-manifest.txt` | 52 asset URLs the game loads |
 | `README.md` | Technical notes from bundle analysis |
 
-## game-assets-live/ — the runnable offline build
+## captures/live/ — the runnable offline build
 
 | Entry | Contents |
 |---|---|
@@ -54,12 +54,12 @@ cyber-ampunk/
 Naming conventions: Vite chunks are `name-{8-char-hash}.{js,wasm}`; GLB models end in
 `_rig.glb` per car; voice lines are 8-hex-char FNV hashes.
 
-## game-assets/ (historical Wayback capture, superseded)
+## captures/wayback/ (historical Wayback capture, superseded)
 
 `assets/index-CWmbkX4C.js` (old bundle, 2.06 MB), `index-BBVc7FZS.css` (249 KB),
 `manifest.webmanifest` — plus a few audio/hdri/models/textures dirs; kept for bundle diffing.
 
-## rea-capture/
+## tools/
 
 | Group | Files |
 |---|---|

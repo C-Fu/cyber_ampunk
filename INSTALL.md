@@ -2,7 +2,7 @@
 
 Run the complete production game — the full driving layer with missions, races,
 sigils, cars, physics, radio, and voice — entirely offline from the captured
-production build (`game-assets-live/`, 332 files, 124 MB). No build step, no
+production build (`captures/live/`, 332 files, 124 MB). No build step, no
 internet, no source reconstruction required.
 
 **Verified working on 2026-11-24:** title screen → NYX story briefing (jobs 0/11,
@@ -24,21 +24,21 @@ Any static file server works. The game must be served over HTTP (not `file://`)
 because it fetches assets at runtime. From this repository root:
 
 ```bash
-cd game-assets-live
+cd captures/live
 npx serve -l 8765 .
 ```
 
 or with Python:
 
 ```bash
-cd game-assets-live
+cd captures/live
 python -m http.server 8765
 ```
 
 A dependency-free Node one-liner is also included:
 
 ```bash
-node ../rea-capture/serve.mjs   # serves game-assets-live on http://localhost:8765
+node ../tools/serve.mjs   # serves captures/live on http://localhost:8765
 ```
 
 ### 2. Open in a WebGPU-capable browser
@@ -86,8 +86,8 @@ npm run dev
 ```
 
 The driving layer (missions, races, cars, physics tuning) exists only in the
-minified production bundle; `extracted-data/` contains its extracted game data
-for study, and `game-assets-live/` is the runnable artifact.
+minified production bundle; `data/` contains its extracted game data
+for study, and `captures/live/` is the runnable artifact.
 
 ## Troubleshooting
 
@@ -100,9 +100,9 @@ for study, and `game-assets-live/` is the runnable artifact.
 
 ## Verification artifacts
 
-- `rea-capture/verify-boot.js`, `rea-capture/verify-drive.js` — automated
+- `tools/verify-boot.js`, `tools/verify-drive.js` — automated
   boot/drive checks (Playwright over CDP)
-- `rea-capture/offline-boot-verify.png`, `rea-capture/step1-title.png`,
-  `rea-capture/h3-driving.png`, `rea-capture/f4-drive.png`,
-  `rea-capture/ride4.png` — screenshots of title screen, story briefing,
+- `tools/screenshots/offline-boot-verify.png`, `tools/screenshots/step1-title.png`,
+  `tools/screenshots/h3-driving.png`, `tools/screenshots/f4-drive.png`,
+  `tools/screenshots/ride4.png` — screenshots of title screen, story briefing,
   in-car view, driving HUD, and city map from the offline build
