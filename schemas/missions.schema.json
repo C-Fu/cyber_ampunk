@@ -1,0 +1,160 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "icon": {
+        "type": "string"
+      },
+      "tier": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 3
+      },
+      "from": {
+        "type": "string",
+        "enum": [
+          "pops",
+          "lux",
+          "fuse",
+          "rio",
+          "nyx"
+        ]
+      },
+      "brief": {
+        "type": "string"
+      },
+      "text": {
+        "type": "string"
+      },
+      "start": {
+        "type": "array",
+        "prefixItems": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "number"
+          }
+        ],
+        "items": false,
+        "minItems": 2,
+        "maxItems": 2
+      },
+      "route": {
+        "type": "array",
+        "items": {
+          "anyOf": [
+            {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              },
+              "required": [
+                "at"
+              ],
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "boolean"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "rules": {
+        "type": "object",
+        "properties": {
+          "pace": {
+            "type": "number"
+          },
+          "slack": {
+            "type": "number"
+          },
+          "drift": {
+            "type": "number"
+          },
+          "time": {
+            "type": "number"
+          },
+          "zone": {
+            "type": [
+              "number",
+              "string"
+            ]
+          },
+          "damage": {
+            "type": "number"
+          },
+          "crashes": {
+            "type": "number"
+          },
+          "minSpeed": {
+            "type": "number"
+          },
+          "topSpeed": {
+            "type": "number"
+          },
+          "noNitro": {
+            "type": "boolean"
+          },
+          "smash": {
+            "type": "number"
+          },
+          "chain": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "icon",
+      "tier",
+      "from",
+      "brief",
+      "text",
+      "start",
+      "route",
+      "rules"
+    ],
+    "additionalProperties": false
+  }
+}

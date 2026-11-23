@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "station": {
+      "type": "string"
+    },
+    "license": {
+      "type": "string"
+    },
+    "tracks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "display": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "artist": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "duration": {
+            "type": "number"
+          },
+          "page": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "display",
+          "title",
+          "artist",
+          "file",
+          "duration",
+          "page"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "station",
+    "license",
+    "tracks"
+  ],
+  "additionalProperties": false
+}

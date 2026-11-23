@@ -5,8 +5,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { z } = require('zod');
-const { mapSchema, flatFloats } = require('./map-schema.js');
+const { mapSchema } = require('./map-schema.js');
 const { kitSchema } = require('./kit-schema.js');
+const { missionsSchema } = require('./missions-schema.js');
+const { racesSchema } = require('./races-schema.js');
+const { sigilsSchema } = require('./sigils-schema.js');
+const { playlistSchema } = require('./playlist-schema.js');
+const { voiceManifestSchema } = require('./voice-manifest-schema.js');
 
 function emit(schema, outPath, strides) {
   const json = z.toJSONSchema(schema);
@@ -34,3 +39,9 @@ emit(mapSchema, 'schemas/map.schema.json', {
 });
 
 emit(kitSchema, 'schemas/kit.schema.json', {});
+
+emit(missionsSchema, 'schemas/missions.schema.json', {});
+emit(racesSchema, 'schemas/races.schema.json', {});
+emit(sigilsSchema, 'schemas/sigils.schema.json', {});
+emit(playlistSchema, 'schemas/playlist.schema.json', {});
+emit(voiceManifestSchema, 'schemas/voice-manifest.schema.json', {});

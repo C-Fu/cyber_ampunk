@@ -24,6 +24,9 @@ const { validate } = require('./lib/validate.js');
 const { pack } = require('./lib/pack.js');
 const { deploy } = require('./lib/deploy.js');
 const { serve } = require('./lib/serve.js');
+const { doctor } = require('./lib/doctor.js');
+
+verbs.doctor = () => doctor();
 
 verbs.extract = (args) => (args[0] ? extract(args[0]) : { ok: false, error: 'usage: extract <file>' });
 verbs.validate = (args) => (args[0] ? validate(args[0]) : { ok: false, error: 'usage: validate <file>' });
