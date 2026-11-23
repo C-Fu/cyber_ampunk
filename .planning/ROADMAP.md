@@ -31,16 +31,16 @@ This roadmap takes the captured "Threejs-Punk Drive" build from a static capture
   3. Round-tripping captures/live/maps/metro/map.json through tooling produces a byte-identical file
   4. An engine doc for the map/city-kit system is accurate against the actual bundle loaders, cross-referenced with deobfuscated function names/locations
   5. A written RE verdict states whether new maps can register without bundle changes (enumeration vs hardcoded), with bundle evidence
-**Plans**: 4 plans
+**Plans**: 4/4 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 01-01: Git init + SHA-256 capture manifest + mutation guard
-- [ ] 01-02: webcrack deobfuscation + map/kit loader RE + deobfuscation cross-references
+- [x] 01-01: Git init + SHA-256 capture manifest + mutation guard
+- [x] 01-02: webcrack deobfuscation + map/kit loader RE + deobfuscation cross-references
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 01-03: map.json + kit.json JSON Schemas derived from metro dump
-- [ ] 01-04: Map discovery RE verdict + map/kit engine doc (DOCS-01/05) + byte-identical round-trip gate
+- [x] 01-03: map.json + kit.json JSON Schemas derived from metro dump
+- [x] 01-04: Map discovery RE verdict + map/kit engine doc (DOCS-01/05) + byte-identical round-trip gate
 
 ### Phase 2: Toolkit CLI Core & Data Schemas
 **Goal**: A single Node CLI owns every toolkit operation with structured JSON output — extract, validate, pack, deploy, serve, doctor — plus JSON Schemas for the remaining data formats so validation covers all moddable data.
@@ -134,7 +134,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 (Phases 4 and 5
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Capture Protection & Format RE / Schema Freeze | 0/4 | Not started | - |
+| 1. Capture Protection & Format RE / Schema Freeze | 4/4 | In Progress | - |
 | 2. Toolkit CLI Core & Data Schemas | 0/4 | Not started | - |
 | 3. Verification Harness Hardening | 0/2 | Not started | - |
 | 4. MCP Server | 0/2 | Not started | - |
