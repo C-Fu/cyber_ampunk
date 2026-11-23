@@ -103,7 +103,12 @@ Phase → requirement mapping (filled by roadmap).
 
 | Phase | Requirements |
 |-------|--------------|
-| (pending) | |
+| 1. Capture Protection & Format RE / Schema Freeze | DOCS-01, DOCS-03, DOCS-05, SEL-01 |
+| 2. Toolkit CLI Core & Data Schemas | CLI-01..05, CLI-07, CLI-08, DOCS-04, VER-03 |
+| 3. Verification Harness Hardening | CLI-06, VER-01, VER-02 |
+| 4. MCP Server | MCP-01..05 |
+| 5. Blender / Asset Pipeline (Round-Trip First) | ASSET-01..06 |
+| 6. Ampang/KLCC Map v1 & Map Selection | MAP-01..08, SEL-02, SEL-03, DOCS-02 |
 
 ---
 *Defined: 2026-11-24 — from research feature categories + user scoping*
