@@ -14,7 +14,7 @@ This roadmap takes the captured "Threejs-Punk Drive" build from a static capture
 
 - [x] **Phase 1: Capture Protection & Format RE / Schema Freeze** - Protect the capture, reverse-engineer map/kit formats, freeze JSON Schemas, prove byte-identical round-trip (completed 2026-11-24)
 - [x] **Phase 2: Toolkit CLI Core & Data Schemas** - Node CLI with extract/validate/pack/deploy/serve/doctor verbs over structured JSON output; schemas for remaining data formats (completed 2026-11-24)
-- [ ] **Phase 3: Verification Harness Hardening** - `toolkit verify` as a trusted universal gate (fresh profile, mod-marker assertion, structured verdicts)
+- [x] **Phase 3: Verification Harness Hardening** - `toolkit verify` as a trusted universal gate (fresh profile, mod-marker assertion, structured verdicts) (completed 2026-11-24)
 - [ ] **Phase 4: MCP Server** - Thin stdio MCP layer over the CLI enabling agent-driven mod loops
 - [ ] **Phase 5: Blender / Asset Pipeline (Round-Trip First)** - Blender→GLB→Draco+KTX2 pipeline validated by unit-cube and kit.glb round-trip gates
 - [ ] **Phase 6: Ampang/KLCC Map v1 & Map Selection** - Generated Ampang map, KLCC landmark, regenerated minimap/landuse, dual-map selection, end-to-end drive-through; engine docs completed
@@ -72,14 +72,14 @@ Plans:
   2. A PASS verdict requires mod-marker evidence (e.g., landmark asset network probe/count), not just "booted"
   3. Verify returns a structured PASS/FAIL verdict with screenshot artifacts for boot/walk/drive scenarios
   4. An intentionally broken mod produces a FAIL verdict citing the failed assertion
-**Plans**: 2 plans
+**Plans**: 2/2 plans complete
 
 Plans:
 **Wave 1**
-- [ ] 03-01: verify verb — scenario runner (boot/walk/drive) with fresh-profile launch + navigator.gpu preflight
+- [x] 03-01: verify verb — scenario runner (boot/walk/drive) with fresh-profile launch + navigator.gpu preflight
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 03-02: Mod-marker assertion + structured verdict/screenshot artifacts + negative test (broken mod → FAIL)
+- [x] 03-02: Mod-marker assertion + structured verdict/screenshot artifacts + negative test (broken mod → FAIL)
 
 ### Phase 4: MCP Server
 **Goal**: A thin, stateless stdio MCP server exposing the mod loop (list → validate → pack → deploy → verify) as ≤15 coarse tools over the CLI core, with read-only resources for schemas and docs.
@@ -142,7 +142,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 (Phases 4 and 5
 |-------|----------------|--------|-----------|
 | 1. Capture Protection & Format RE / Schema Freeze | 4/4 | Complete    | 2026-11-24 |
 | 2. Toolkit CLI Core & Data Schemas | 4/4 | Complete    | 2026-11-24 |
-| 3. Verification Harness Hardening | 0/2 | Not started | - |
+| 3. Verification Harness Hardening | 2/2 | Complete    | 2026-11-24 |
 | 4. MCP Server | 0/2 | Not started | - |
 | 5. Blender / Asset Pipeline (Round-Trip First) | 0/4 | Not started | - |
 | 6. Ampang/KLCC Map v1 & Map Selection | 0/5 | Not started | - |

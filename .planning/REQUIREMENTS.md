@@ -22,7 +22,7 @@ Requirements for initial release. Each maps to roadmap phases.
 - [x] **CLI-03**: `toolkit pack` assembles a mod directory into a deployable overlay mirroring captures/live/ paths
 - [x] **CLI-04**: `toolkit deploy` installs an overlay into a generated copy of captures/live/ (never mutating the pristine baseline)
 - [x] **CLI-05**: `toolkit serve` serves a deployed copy on localhost for manual or automated testing
-- [ ] **CLI-06**: `toolkit verify` runs a boot/walk/drive scenario via Playwright/CDP and returns a structured PASS/FAIL verdict with screenshot evidence
+- [x] **CLI-06**: `toolkit verify` runs a boot/walk/drive scenario via Playwright/CDP and returns a structured PASS/FAIL verdict with screenshot evidence
 - [x] **CLI-07**: `toolkit doctor` reports workspace health (asset manifest hashes, schema coverage, decoder presence, browser availability)
 - [x] **CLI-08**: Every CLI verb emits structured JSON output consumable by scripts and the MCP layer
 
@@ -56,8 +56,8 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Verification
 
-- [ ] **VER-01**: Verify harness launches with a fresh browser profile/temp user-data-dir so PWA cache cannot mask mods
-- [ ] **VER-02**: Verify harness asserts mod-marker evidence (e.g., landmark asset network probe / count) so PASS means the mod actually loaded
+- [x] **VER-01**: Verify harness launches with a fresh browser profile/temp user-data-dir so PWA cache cannot mask mods
+- [x] **VER-02**: Verify harness asserts mod-marker evidence (e.g., landmark asset network probe / count) so PASS means the mod actually loaded
 - [x] **VER-03**: SHA-256 baseline manifest of captures/live/ exists and `toolkit doctor` detects any accidental mutation
 
 ### Map Selection UI
