@@ -18,16 +18,36 @@ const verbs = {
   }),
 };
 
-// Verb modules: extract/validate register via requires below.
+// Verb modules: extract/validate/pack/deploy/serve.
 const { extract } = require('./lib/extract.js');
 const { validate } = require('./lib/validate.js');
+const { pack } = require('./lib/pack.js');
+const { deploy } = require('./lib/deploy.js');
+const { serve } = require('./lib/serve.js');
+
 verbs.extract = (args) => (args[0] ? extract(args[0]) : { ok: false, error: 'usage: extract <file>' });
 verbs.validate = (args) => (args[0] ? validate(args[0]) : { ok: false, error: 'usage: validate <file>' });
+verbs.pack = (args) => (args[0] ? pack(args[0]) : { ok: false, error: 'usage: pack <mod-dir>' });
+verbs.deploy = (args) => (args[0] && args[1] ? deploy(args[0], args[1]) : { ok: false, error: 'usage: deploy <mod-dir> <build-dir>' });
+verbs.serve = async (rawArgs) => {
+  // Parse --port out of the raw argv (flags are stripped from positional args).
+  const argv = process.argv.slice(2);
+  const portFlag = argv.indexOf('--port');
+  const port = portFlag !== -1 ? argv[portFlag + 1] : undefined;
+  const result = await serve(rawArgs[0], port);
+  if (result.ok) {
+    // Long-running verb: print the startup object, keep serving, log to stderr.
+    process.stdout.write(JSON.stringify({ verb: 'serve', ...result }, null, 0) + '\n');
+    return null; // signal: already emitted, do not exit
+  }
+  return result;
+};
 
-function main() {
+async function main() {
   const argv = process.argv.slice(2);
   const pretty = argv.includes('--pretty');
-  const verb = argv.find((a) => !a.startsWith('--'));
+  const positional = argv.filter((a) => !a.startsWith('--'));
+  const verb = positional[0];
 
   if (!verb) {
     emitResult({ ok: false, verb: null, error: 'no verb given', usage: 'node toolkit/index.js <verb> [args] [--pretty]', verbs: Object.keys(verbs) }, pretty);
@@ -36,7 +56,8 @@ function main() {
   if (!handler) {
     emitResult({ ok: false, verb, error: `unknown verb: ${verb}`, verbs: Object.keys(verbs) }, pretty);
   }
-  const result = handler(argv.filter((a) => !a.startsWith('--') && a !== verb));
+  const result = await handler(positional.slice(1));
+  if (result === null) return; // long-running verb already emitted its startup object
   emitResult({ verb, ...result }, pretty);
 }
 
