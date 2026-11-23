@@ -1,0 +1,26 @@
+# Map discovery network probe
+date: 2026-11-23T19:10:14.330Z
+url: http://localhost:8766/
+outcome: booted
+
+## Requests under /maps/ and /models/game/city/
+/maps/metro/map.json [200]
+/models/game/city/kit.glb [200]
+/models/game/city/kit.json [200]
+/maps/metro/landuse.webp [200]
+/models/game/city/plaster_color.ktx2 [200]
+/models/game/city/plaster_normal.ktx2 [200]
+/models/game/city/plaster_orm.ktx2 [200]
+/maps/metro/landuse.webp [requested]
+/maps/metro/minimap.webp [200]
+
+## Expected set check
+expected fetched: 8/8
+  ✓ /maps/metro/map.json
+  ✓ /maps/metro/landuse.webp
+  ✓ /maps/metro/minimap.webp
+  ✓ /models/game/city/kit.glb
+  ✓ /models/game/city/kit.json
+  ✓ /models/game/city/plaster_color.ktx2
+  ✓ /models/game/city/plaster_normal.ktx2
+  ✓ /models/game/city/plaster_orm.ktx2
