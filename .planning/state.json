@@ -1,0 +1,43 @@
+{
+  "contract": "1.0.0",
+  "flavor": "core",
+  "milestone": null,
+  "phases": [
+    {
+      "number": "1",
+      "name": "Capture Protection & Format RE / Schema Freeze",
+      "status": "pending"
+    },
+    {
+      "number": "2",
+      "name": "Toolkit CLI Core & Data Schemas",
+      "status": "pending"
+    },
+    {
+      "number": "3",
+      "name": "Verification Harness Hardening",
+      "status": "pending"
+    },
+    {
+      "number": "4",
+      "name": "MCP Server",
+      "status": "pending"
+    },
+    {
+      "number": "5",
+      "name": "Blender / Asset Pipeline (Round-Trip First)",
+      "status": "pending"
+    },
+    {
+      "number": "6",
+      "name": "Ampang/KLCC Map v1 & Map Selection",
+      "status": "pending"
+    }
+  ],
+  "next": {
+    "command": "$gsd-progress --next",
+    "label": "Advance to the next step",
+    "reason": "Phase 1 of 6 · 0% · executing"
+  },
+  "updated_at": "2026-11-23T18:55:26.663Z"
+}
