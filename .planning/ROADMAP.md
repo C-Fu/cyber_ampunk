@@ -55,8 +55,11 @@ Plans:
 **Plans**: 4 plans
 
 Plans:
+**Wave 1**
 - [ ] 02-01: CLI skeleton + structured JSON output contract + workspace/asset manifest plumbing
 - [ ] 02-02: extract + validate verbs over Phase 1 schemas
+
+**Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 02-03: pack + deploy + serve verbs (overlay mirroring captures/live/, generated copies only)
 - [ ] 02-04: doctor verb (hashes, schema coverage, decoder presence, browser availability) + remaining data-format schemas (DOCS-04)
 
