@@ -109,9 +109,14 @@ Plans:
 **Plans**: 4 plans
 
 Plans:
+**Wave 1**
 - [ ] 05-01: GLB inspection tooling (ASSET-01) + captured convention profile (naming, LODs, hulls, tri budgets)
+
+**Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 05-02: Blender export convention script (meters, +Y-up, Non-Color) + documented checklist
 - [ ] 05-03: gltf-transform + toktx stage (Draco + KTX2 matching plaster triple) + offline decode validation with pinned transcoders
+
+**Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 05-04: Round-trip gates (unit cube in-game; kit.glb round-trip boot) + convention validators
 
 ### Phase 6: Ampang/KLCC Map v1 & Map Selection
