@@ -1,0 +1,1 @@
+No external API integration: Phase 1 reverse-engineers the game's own captured data files and emits local JSON Schemas; the mention of "MCP resources" in CONTEXT.md is a forward reference to Phase 4's server, not an integration in this phase.
