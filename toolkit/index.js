@@ -18,6 +18,12 @@ const verbs = {
   }),
 };
 
+// Verb modules: extract/validate register via requires below.
+const { extract } = require('./lib/extract.js');
+const { validate } = require('./lib/validate.js');
+verbs.extract = (args) => (args[0] ? extract(args[0]) : { ok: false, error: 'usage: extract <file>' });
+verbs.validate = (args) => (args[0] ? validate(args[0]) : { ok: false, error: 'usage: validate <file>' });
+
 function main() {
   const argv = process.argv.slice(2);
   const pretty = argv.includes('--pretty');
