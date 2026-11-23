@@ -34,8 +34,11 @@ This roadmap takes the captured "Threejs-Punk Drive" build from a static capture
 **Plans**: 4 plans
 
 Plans:
+**Wave 1**
 - [ ] 01-01: Git init + SHA-256 capture manifest + mutation guard
 - [ ] 01-02: webcrack deobfuscation + map/kit loader RE + deobfuscation cross-references
+
+**Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 01-03: map.json + kit.json JSON Schemas derived from metro dump
 - [ ] 01-04: Map discovery RE verdict + map/kit engine doc (DOCS-01/05) + byte-identical round-trip gate
 
