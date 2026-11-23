@@ -11,7 +11,7 @@
     {
       "number": "2",
       "name": "Toolkit CLI Core & Data Schemas",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "3",
@@ -36,8 +36,8 @@
   ],
   "next": {
     "command": "$gsd-progress --next",
-    "label": "Advance to the next step",
-    "reason": "Phase 2 of 6 · 17% · executing"
+    "label": "Advance to the next step (plan phase 3)",
+    "reason": "Phase 3 of 6 — needs a plan"
   },
-  "updated_at": "2026-11-23T19:32:31.429Z"
+  "updated_at": "2026-11-23T19:47:21.769Z"
 }

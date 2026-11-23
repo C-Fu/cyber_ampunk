@@ -13,7 +13,7 @@ This roadmap takes the captured "Threejs-Punk Drive" build from a static capture
 - Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
 
 - [x] **Phase 1: Capture Protection & Format RE / Schema Freeze** - Protect the capture, reverse-engineer map/kit formats, freeze JSON Schemas, prove byte-identical round-trip (completed 2026-11-24)
-- [ ] **Phase 2: Toolkit CLI Core & Data Schemas** - Node CLI with extract/validate/pack/deploy/serve/doctor verbs over structured JSON output; schemas for remaining data formats
+- [x] **Phase 2: Toolkit CLI Core & Data Schemas** - Node CLI with extract/validate/pack/deploy/serve/doctor verbs over structured JSON output; schemas for remaining data formats (completed 2026-11-24)
 - [ ] **Phase 3: Verification Harness Hardening** - `toolkit verify` as a trusted universal gate (fresh profile, mod-marker assertion, structured verdicts)
 - [ ] **Phase 4: MCP Server** - Thin stdio MCP layer over the CLI enabling agent-driven mod loops
 - [ ] **Phase 5: Blender / Asset Pipeline (Round-Trip First)** - Blender→GLB→Draco+KTX2 pipeline validated by unit-cube and kit.glb round-trip gates
@@ -52,16 +52,16 @@ Plans:
   3. `toolkit pack` + `toolkit deploy` produce a working overlay in a generated build copy while the pristine capture stays hash-identical (doctor confirms)
   4. `toolkit serve` serves a deployed copy on localhost that boots in a browser
   5. Schemas for missions.json, races.json, sigils.json, playlist.json, and voice manifest each accept the captured originals
-**Plans**: 4 plans
+**Plans**: 4/4 plans complete
 
 Plans:
 **Wave 1**
-- [ ] 02-01: CLI skeleton + structured JSON output contract + workspace/asset manifest plumbing
-- [ ] 02-02: extract + validate verbs over Phase 1 schemas
+- [x] 02-01: CLI skeleton + structured JSON output contract + workspace/asset manifest plumbing
+- [x] 02-02: extract + validate verbs over Phase 1 schemas
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 02-03: pack + deploy + serve verbs (overlay mirroring captures/live/, generated copies only)
-- [ ] 02-04: doctor verb (hashes, schema coverage, decoder presence, browser availability) + remaining data-format schemas (DOCS-04)
+- [x] 02-03: pack + deploy + serve verbs (overlay mirroring captures/live/, generated copies only)
+- [x] 02-04: doctor verb (hashes, schema coverage, decoder presence, browser availability) + remaining data-format schemas (DOCS-04)
 
 ### Phase 3: Verification Harness Hardening
 **Goal**: `toolkit verify` becomes a trusted gate: fresh-profile launches so cache/PWA cannot mask mods, mod-marker assertions so PASS means the mod actually loaded, and structured verdicts with screenshot evidence.
@@ -138,7 +138,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 (Phases 4 and 5
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Capture Protection & Format RE / Schema Freeze | 4/4 | Complete    | 2026-11-24 |
-| 2. Toolkit CLI Core & Data Schemas | 0/4 | Not started | - |
+| 2. Toolkit CLI Core & Data Schemas | 4/4 | Complete    | 2026-11-24 |
 | 3. Verification Harness Hardening | 0/2 | Not started | - |
 | 4. MCP Server | 0/2 | Not started | - |
 | 5. Blender / Asset Pipeline (Round-Trip First) | 0/4 | Not started | - |

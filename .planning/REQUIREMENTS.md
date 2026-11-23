@@ -12,19 +12,19 @@ Requirements for initial release. Each maps to roadmap phases.
 - [x] **DOCS-01**: Engine doc exists for the map/city-kit system (map.json format, kit.json pieces/LODs/hulls, plaster KTX2 triple) accurate against the actual bundle loaders
 - [ ] **DOCS-02**: Engine docs exist for vehicle rig loading, physics (Rapier), missions data, and audio/voice contracts
 - [x] **DOCS-03**: JSON Schema files exist for map.json and kit.json that accept the game's own captured files (round-trip validated)
-- [ ] **DOCS-04**: JSON Schema files exist for missions.json, races.json, sigils.json, playlist.json, and voice manifest, each accepting the captured originals
+- [x] **DOCS-04**: JSON Schema files exist for missions.json, races.json, sigils.json, playlist.json, and voice manifest, each accepting the captured originals
 - [x] **DOCS-05**: Docs cross-reference deobfuscated bundle function names/locations so knowledge survives future site rebuilds
 
 ### Toolkit CLI Core
 
-- [ ] **CLI-01**: `toolkit extract` produces structured JSON summaries of any captured asset/data file (bundle, GLB, map data) from one command
-- [ ] **CLI-02**: `toolkit validate` checks any mod data file against the JSON Schemas and reports field-level errors
-- [ ] **CLI-03**: `toolkit pack` assembles a mod directory into a deployable overlay mirroring captures/live/ paths
-- [ ] **CLI-04**: `toolkit deploy` installs an overlay into a generated copy of captures/live/ (never mutating the pristine baseline)
-- [ ] **CLI-05**: `toolkit serve` serves a deployed copy on localhost for manual or automated testing
+- [x] **CLI-01**: `toolkit extract` produces structured JSON summaries of any captured asset/data file (bundle, GLB, map data) from one command
+- [x] **CLI-02**: `toolkit validate` checks any mod data file against the JSON Schemas and reports field-level errors
+- [x] **CLI-03**: `toolkit pack` assembles a mod directory into a deployable overlay mirroring captures/live/ paths
+- [x] **CLI-04**: `toolkit deploy` installs an overlay into a generated copy of captures/live/ (never mutating the pristine baseline)
+- [x] **CLI-05**: `toolkit serve` serves a deployed copy on localhost for manual or automated testing
 - [ ] **CLI-06**: `toolkit verify` runs a boot/walk/drive scenario via Playwright/CDP and returns a structured PASS/FAIL verdict with screenshot evidence
-- [ ] **CLI-07**: `toolkit doctor` reports workspace health (asset manifest hashes, schema coverage, decoder presence, browser availability)
-- [ ] **CLI-08**: Every CLI verb emits structured JSON output consumable by scripts and the MCP layer
+- [x] **CLI-07**: `toolkit doctor` reports workspace health (asset manifest hashes, schema coverage, decoder presence, browser availability)
+- [x] **CLI-08**: Every CLI verb emits structured JSON output consumable by scripts and the MCP layer
 
 ### MCP Server
 
@@ -58,7 +58,7 @@ Requirements for initial release. Each maps to roadmap phases.
 
 - [ ] **VER-01**: Verify harness launches with a fresh browser profile/temp user-data-dir so PWA cache cannot mask mods
 - [ ] **VER-02**: Verify harness asserts mod-marker evidence (e.g., landmark asset network probe / count) so PASS means the mod actually loaded
-- [ ] **VER-03**: SHA-256 baseline manifest of captures/live/ exists and `toolkit doctor` detects any accidental mutation
+- [x] **VER-03**: SHA-256 baseline manifest of captures/live/ exists and `toolkit doctor` detects any accidental mutation
 
 ### Map Selection UI
 
