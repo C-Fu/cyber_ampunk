@@ -22,6 +22,21 @@ function extractBundle(file) {
   };
 }
 
+function collectTextureSlots(obj, prefix = '') {
+  // Texture refs live at any depth (e.g. pbrMetallicRoughness.baseColorTexture).
+  const out = [];
+  for (const [k, v] of Object.entries(obj)) {
+    if (k === 'Texture' && typeof v === 'object' && v && 'index' in v) {
+      out.push({ slot: prefix.slice(0, -1), texture: v.index });
+    } else if (k.endsWith('Texture') && typeof v === 'object' && v && 'index' in v) {
+      out.push({ slot: prefix + k.replace('Texture', ''), texture: v.index });
+    } else if (typeof v === 'object' && v && !Array.isArray(v)) {
+      out.push(...collectTextureSlots(v, prefix + k + '.'));
+    }
+  }
+  return out;
+}
+
 function extractGlb(file) {
   const buf = fs.readFileSync(file);
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
@@ -52,13 +67,11 @@ function extractGlb(file) {
     lodNodeCount: nodeNames.filter((n) => /lod/i.test(n)).length,
     materials: (gltf.materials || []).map((m) => ({
       name: m.name,
-      textureSlots: Object.entries(m)
-        .filter(([k, v]) => k.endsWith('Texture') && typeof v === 'object' && v && 'index' in v)
-        .map(([k, v]) => {
-          const tex = (gltf.textures || [])[v.index];
-          const img = tex && tex.source !== undefined ? (gltf.images || [])[tex.source] : null;
-          return { slot: k.replace('Texture', ''), texture: v.index, image: img ? (img.uri || img.mimeType || 'embedded') : null };
-        }),
+      textureSlots: collectTextureSlots(m).map(({ slot, texture }) => {
+        const tex = (gltf.textures || [])[texture];
+        const img = tex && tex.source !== undefined ? (gltf.images || [])[tex.source] : null;
+        return { slot, texture, image: img ? (img.uri || img.mimeType || 'embedded') : null };
+      }),
     })),
   };
 }
