@@ -28,11 +28,11 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### MCP Server
 
-- [ ] **MCP-01**: MCP server exposes list_assets, get_asset_info, validate_data, pack_deploy, verify_boot, read_extracted_data, and get_modding_guide tools over stdio
-- [ ] **MCP-02**: MCP tools are thin wrappers over the CLI core — no duplicated logic between MCP and CLI
-- [ ] **MCP-03**: MCP server exposes read-only resources for JSON Schemas and engine docs
-- [ ] **MCP-04**: MCP tool count stays ≤15 with Inspector-reviewed behavior and no stdout corruption
-- [ ] **MCP-05**: A user's AI agent can drive the full mod loop (list → validate → pack → deploy → verify) through MCP tools alone and receive structured verdicts
+- [x] **MCP-01**: MCP server exposes list_assets, get_asset_info, validate_data, pack_deploy, verify_boot, read_extracted_data, and get_modding_guide tools over stdio
+- [x] **MCP-02**: MCP tools are thin wrappers over the CLI core — no duplicated logic between MCP and CLI
+- [x] **MCP-03**: MCP server exposes read-only resources for JSON Schemas and engine docs
+- [x] **MCP-04**: MCP tool count stays ≤15 with Inspector-reviewed behavior and no stdout corruption
+- [x] **MCP-05**: A user's AI agent can drive the full mod loop (list → validate → pack → deploy → verify) through MCP tools alone and receive structured verdicts
 
 ### Blender / Asset Pipeline
 

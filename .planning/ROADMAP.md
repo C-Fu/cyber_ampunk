@@ -15,7 +15,7 @@ This roadmap takes the captured "Threejs-Punk Drive" build from a static capture
 - [x] **Phase 1: Capture Protection & Format RE / Schema Freeze** - Protect the capture, reverse-engineer map/kit formats, freeze JSON Schemas, prove byte-identical round-trip (completed 2026-11-24)
 - [x] **Phase 2: Toolkit CLI Core & Data Schemas** - Node CLI with extract/validate/pack/deploy/serve/doctor verbs over structured JSON output; schemas for remaining data formats (completed 2026-11-24)
 - [x] **Phase 3: Verification Harness Hardening** - `toolkit verify` as a trusted universal gate (fresh profile, mod-marker assertion, structured verdicts) (completed 2026-11-24)
-- [ ] **Phase 4: MCP Server** - Thin stdio MCP layer over the CLI enabling agent-driven mod loops
+- [x] **Phase 4: MCP Server** - Thin stdio MCP layer over the CLI enabling agent-driven mod loops (completed 2026-11-24)
 - [ ] **Phase 5: Blender / Asset Pipeline (Round-Trip First)** - Blender→GLB→Draco+KTX2 pipeline validated by unit-cube and kit.glb round-trip gates
 - [ ] **Phase 6: Ampang/KLCC Map v1 & Map Selection** - Generated Ampang map, KLCC landmark, regenerated minimap/landuse, dual-map selection, end-to-end drive-through; engine docs completed
 
@@ -90,11 +90,11 @@ Plans:
   2. An AI agent completes the full loop (list → validate → pack → deploy → verify) through MCP tools alone and receives structured verdicts
   3. Tool count is ≤15 and the server passes MCP Inspector review with no stdout corruption (stderr-only logging)
   4. Schemas and engine docs are readable via MCP resources; MCP tools contain no logic duplicated from the CLI
-**Plans**: 2 plans
+**Plans**: 2/2 plans complete
 
 Plans:
-- [ ] 04-01: MCP server skeleton + tools as thin CLI wrappers (zod schemas, stderr logging, resources for schemas/docs)
-- [ ] 04-02: Full-loop agent walkthrough + Inspector review + tool-count/output-shape audit
+- [x] 04-01: MCP server skeleton + tools as thin CLI wrappers (zod schemas, stderr logging, resources for schemas/docs)
+- [x] 04-02: Full-loop agent walkthrough + Inspector review + tool-count/output-shape audit
 
 ### Phase 5: Blender / Asset Pipeline (Round-Trip First)
 **Goal**: An authored-Blender-model → Draco+KTX2 → in-game pipeline proven by round-trip gates before any real landmark authoring, plus GLB inspection tooling and convention validators.
@@ -143,7 +143,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 (Phases 4 and 5
 | 1. Capture Protection & Format RE / Schema Freeze | 4/4 | Complete    | 2026-11-24 |
 | 2. Toolkit CLI Core & Data Schemas | 4/4 | Complete    | 2026-11-24 |
 | 3. Verification Harness Hardening | 2/2 | Complete    | 2026-11-24 |
-| 4. MCP Server | 0/2 | Not started | - |
+| 4. MCP Server | 2/2 | Complete    | 2026-11-24 |
 | 5. Blender / Asset Pipeline (Round-Trip First) | 0/4 | Not started | - |
 | 6. Ampang/KLCC Map v1 & Map Selection | 0/5 | Not started | - |
 
