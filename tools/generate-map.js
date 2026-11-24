@@ -148,8 +148,168 @@ function buildMap() {
   return map;
 }
 
+// ---------------- placement builders (06-02) ----------------
+const KIT_SIZES = JSON.parse(fs.readFileSync('captures/live/models/game/city/kit.json', 'utf8'));
+
+function buildPlacements(map, roadGraph) {
+  const rand = mulberry32(20261124);
+  const buildings = [];
+  const towers = [];
+  const lamps = [];
+  const props = [];
+  const fillers = [];
+  const signs = [];
+  const screens = [];
+  const guardrails = [];
+
+  const kitBuildings = KIT_SIZES.buildings.length; // 21
+  const kitTowers = KIT_SIZES.towers.length; // 24
+  const kitProps = KIT_SIZES.props.length; // 11
+  const kitSigns = KIT_SIZES.signs.length; // 23
+
+  // Buildings flanking roads: sample along every road, offset perpendicular.
+  for (const road of map.roads) {
+    const spacing = road.width > 14 ? 26 : 34;
+    for (let i = 0; i < road.points.length - 1; i++) {
+      const [x0, z0] = road.points[i];
+      const [x1, z1] = road.points[i + 1];
+      const len = Math.hypot(x1 - x0, z1 - z0);
+      const steps = Math.max(1, Math.floor(len / spacing));
+      const ang = Math.atan2(z1 - z0, x1 - x0);
+      for (let s = 0; s < steps; s++) {
+        const t = (s + 0.5) / steps;
+        const cx = x0 + (x1 - x0) * t;
+        const cz = z0 + (z1 - z0) * t;
+        for (const side of [-1, 1]) {
+          if (rand() < 0.25) continue; // gaps
+          const offset = road.width / 2 + 14 + rand() * 10;
+          const bx = cx + Math.sin(ang) * offset * side;
+          const bz = cz - Math.cos(ang) * offset * side;
+          // Density: near KLCC downtown or near the spine = taller/denser.
+          const dK = Math.hypot(bx - KLCC.x, bz - KLCC.z);
+          const nearDowntown = dK < 260;
+          const idx = Math.floor(rand() * kitBuildings);
+          const scale = 0.7 + rand() * 0.5 + (nearDowntown ? 0.4 : 0);
+          buildings.push(idx, r2(bx), r2(bz), r2(scale), r2(((-ang + Math.PI / 2) + Math.PI * 2) % (Math.PI * 2)));
+        }
+      }
+    }
+  }
+
+  // Background skyline towers (away from spine + KLCC clearing for plan 06-03).
+  for (let i = 0; i < 240; i++) {
+    const x = BOUNDS.minX + 100 + rand() * (BOUNDS.maxX - BOUNDS.minX - 200);
+    const z = BOUNDS.minZ + 100 + rand() * (BOUNDS.maxZ - BOUNDS.minZ - 200);
+    if (Math.hypot(x - KLCC.x, z - KLCC.z) < 220) continue; // KLCC clearing
+    if (Math.abs(z - 0) < 60 && Math.abs(x) < 1100) continue; // keep spine corridor clear-ish
+    const idx = Math.floor(rand() * kitTowers);
+    towers.push(idx, r2(x), r2(z), r2(0.8 + rand() * 0.7), r2(rand() * Math.PI * 2));
+  }
+
+  // Lamps along the spine (stride 4: x, y, z, glowFlag).
+  for (let i = 0; i < roadGraph.spine.points.length - 1; i++) {
+    const [x0, z0] = roadGraph.spine.points[i];
+    const [x1, z1] = roadGraph.spine.points[i + 1];
+    const mid = [(x0 + x1) / 2, (z0 + z1) / 2];
+    const ang = Math.atan2(z1 - z0, x1 - x0);
+    for (const side of [-1, 1]) {
+      const lx = mid[0] + Math.sin(ang) * 14 * side;
+      const lz = mid[1] - Math.cos(ang) * 14 * side;
+      lamps.push(r2(lx), 0, r2(lz), 1);
+    }
+  }
+  // Lamps on the KLCC ring.
+  const ring = map.roads[map.roads.length - 1];
+  for (const [x, z] of ring.points) lamps.push(r2(x), 0, r2(z), 1);
+
+  // Props near intersections (stride 5).
+  for (let c = 0; c < 40; c++) {
+    const road = map.roads[1 + (c % (map.roads.length - 2))];
+    const p = road.points[Math.floor(rand() * road.points.length)];
+    props.push(Math.floor(rand() * kitProps), r2(p[0] + (rand() - 0.5) * 30), r2(p[1] + (rand() - 0.5) * 30), r2(0.8 + rand() * 0.4), r2(rand() * Math.PI * 2));
+  }
+
+  // Fillers (stride 7: x, z, yaw, width, depth, height, seed) — city texture blocks
+  // between roads, denser near the spine.
+  for (let i = 0; i < 3400; i++) {
+    const x = BOUNDS.minX + 40 + rand() * (BOUNDS.maxX - BOUNDS.minX - 80);
+    const z = BOUNDS.minZ + 40 + rand() * (BOUNDS.maxZ - BOUNDS.minZ - 80);
+    const dK = Math.hypot(x - KLCC.x, z - KLCC.z);
+    if (dK < 160) continue; // KLCC plaza clearing
+    fillers.push(r2(x), r2(z), r2(rand() * Math.PI * 2), r2(4 + rand() * 18), r2(4 + rand() * 18), r2(3 + rand() * 20 * (dK < 300 ? 1.4 : 1)), Math.floor(rand() * 1000000));
+  }
+
+  // Sign density hotspots (stride 6: idx, x, yOff, z, scale, rotY):
+  // concentrated along the spine + around KLCC (the aesthetic decision).
+  const addSign = (x, z) => {
+    const idx = Math.floor(rand() * kitSigns);
+    const yOff = 3 + rand() * 12;
+    signs.push(idx, r2(x), r2(yOff), r2(z), r2(0.7 + rand() * 0.6), r2(rand() * Math.PI * 2));
+  };
+  for (let i = 0; i < roadGraph.spine.points.length - 1; i++) {
+    const [x0, z0] = roadGraph.spine.points[i];
+    const [x1, z1] = roadGraph.spine.points[i + 1];
+    const ang = Math.atan2(z1 - z0, x1 - x0);
+    for (let s = 0; s < 3; s++) {
+      const t = (s + 0.5) / 3;
+      const cx = x0 + (x1 - x0) * t;
+      const cz = z0 + (z1 - z0) * t;
+      for (const side of [-1, 1]) {
+        const off = 12 + rand() * 6;
+        addSign(cx + Math.sin(ang) * off * side, cz - Math.cos(ang) * off * side);
+      }
+    }
+  }
+  // KLCC hotspot ring of signs.
+  for (let i = 0; i < 160; i++) {
+    const a = rand() * Math.PI * 2;
+    const r = 90 + rand() * 120;
+    addSign(KLCC.x + Math.cos(a) * r, KLCC.z + Math.sin(a) * r);
+  }
+
+  // Screens (stride 7: ad-screen placements) at KLCC + spine intersections.
+  // Metro's screens: [kind, x, y, z, ...] — index the atlas run structure; keep
+  // 10 screens: [1, x, y, z, u, v, phase] pattern approximated from captured data.
+  const screenSpots = [
+    [KLCC.x - 100, 6, KLCC.z + 90], [KLCC.x + 100, 6, KLCC.z + 90],
+    [KLCC.x - 100, 6, KLCC.z - 90], [KLCC.x + 100, 6, KLCC.z - 90],
+    [KLCC.x, 6, KLCC.z + 120], [KLCC.x, 6, KLCC.z - 120],
+  ];
+  for (let i = 0; i < 6; i++) {
+    const [x, y, z] = screenSpots[i];
+    screens.push(1, r2(x), y, r2(z), r2(rand()), r2(rand()), Math.floor(rand() * 10));
+  }
+
+  // LRT corridor: guardrails indexed to the spine road (run = spine road index 0,
+  // start/count = spine node ranges) + pylon fillers + a station platform.
+  guardrails.push([0, 0, 20]);  // elevated rail run along spine nodes 0-20
+  guardrails.push([0, 20, 21]); // second run nodes 20-41
+  // Pylons: filler boxes (2×2×8) every ~40 units along the spine offset.
+  for (let i = 0; i < roadGraph.spine.points.length; i += 2) {
+    const [x, z] = roadGraph.spine.points[i];
+    const ang = spineAngle(roadGraph, i / (roadGraph.spine.points.length - 1));
+    const px = x + Math.sin(ang) * -15;
+    const pz = z - Math.cos(ang) * -15;
+    fillers.push(r2(px), r2(pz), 0, 2, 2, 8, Math.floor(rand() * 1000000));
+  }
+  // Station platform: a 30×10×6 filler beside the spine near map center.
+  const [stx, stz] = pointOnSpine(roadGraph, 0.5);
+  fillers.push(r2(stx + 20), r2(stz + 8), 0, 30, 10, 6, 4242);
+
+  map.buildings = buildings;
+  map.towers = towers;
+  map.lamps = lamps;
+  map.props = props;
+  map.fillers = fillers;
+  map.signs = signs;
+  map.screens = screens;
+  map.guardrails = guardrails;
+}
+
 function main() {
   const map = buildMap();
+  const roadGraph = { spine: map.roads[0], spineNodes: null };
+  buildPlacements(map, roadGraph);
   const outDir = path.join(MOD, 'overlay', 'maps', 'ampang');
   fs.mkdirSync(outDir, { recursive: true });
   fs.mkdirSync(path.join(MOD, 'overlay', 'maps', 'metro'), { recursive: true });
