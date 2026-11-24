@@ -8,7 +8,7 @@
 {"path":"assets/draco_wasm_wrapper-fZCQGLGb.js","sha256":"8bb2952d2ba7d67e1414f8df819410cb0434a666be53f671fff75f68843d76f6","bytes":58456}
 {"path":"assets/engineSampler.worklet-CiauAed6.js","sha256":"9e3c666e713e52c34598ed487a3b38af77932a5b81bdc941105422e9b9909035","bytes":14036}
 {"path":"assets/engineSynth.worklet-tkiTUezc.js","sha256":"6af52b575a99e49fc04af9a3cce55e6997af4385f5b7d4c13cd1d96894bd2060","bytes":6177}
-{"path":"assets/index-BF0aHqAk.js","sha256":"facfc2f63542706972d69f966d22f60dcc3cbd43b2219fb09c2862ff42d0ff66","bytes":2028766}
+{"path":"assets/index-BF0aHqAk.js","sha256":"53571b9e31724b1350b3adedbd0a06689d54d77513e027482bab3aace80ecb8e","bytes":2028933}
 {"path":"assets/index-EZerhYt4.css","sha256":"d24f05d22aabdfa95cd0ece33b1c802b9d8e0114b379a45560cd2adf24773e0a","bytes":256305}
 {"path":"assets/loadVehicleRig-Bg1NjwK0.js","sha256":"f0e3bc321dce63e9eebe1d8734336458fd111819504eca7d0955951ea1b25aaa","bytes":661}
 {"path":"assets/rapier-CGfTHJBj.js","sha256":"7c30b7302c1b6203317f0466404403ab563d4c2fd16486136e7b8f11ad30a57b","bytes":3089156}
@@ -215,7 +215,7 @@
 {"path":"icons/icon-512.png","sha256":"ef914197c8e611e3dc997984b86c178d6b7517f9c6e3bdfad2cf3a02dc30f041","bytes":633002}
 {"path":"icons/icon-maskable-192.png","sha256":"bb64fdc47071364a5ba32db527487e8455d7bdbafd20ec6e21f20e0a0ffb5917","bytes":101022}
 {"path":"icons/icon-maskable-512.png","sha256":"5e34cad0851c0cfa535c63b2e7207b025815c089fff83b9379238773d3812b89","bytes":648314}
-{"path":"index-BF0aHqAk.js","sha256":"facfc2f63542706972d69f966d22f60dcc3cbd43b2219fb09c2862ff42d0ff66","bytes":2028766}
+{"path":"index-BF0aHqAk.js","sha256":"53571b9e31724b1350b3adedbd0a06689d54d77513e027482bab3aace80ecb8e","bytes":2028933}
 {"path":"index-EZerhYt4.css","sha256":"d24f05d22aabdfa95cd0ece33b1c802b9d8e0114b379a45560cd2adf24773e0a","bytes":256305}
 {"path":"index.html","sha256":"f440cab78e71fd0849d720076f29646586f0d4735a87127379425d115024cb87","bytes":5604}
 {"path":"libs/basis/basis_transcoder.js","sha256":"8478b5b6d6b74e7d3082b89f6417321d8d1dc0307f2b30d4484bb11b441696a1","bytes":57529}

@@ -22,7 +22,7 @@ The user requested a complete rebrand and credit purge:
 - **Title screen brand & credits**:
   - Replaced `<p class="intro-kicker">through the glass</p>` with `<p class="intro-kicker">through the looking glass</p>`.
   - Replaced `<h1 class="intro-brand" aria-label="THREEJS-PUNK">` with `<h1 class="intro-brand" aria-label="CYBER_AMPUNK">`.
-  - Formatted brand lines to `<span class="intro-brand-line">CYBER_</span><span class="intro-brand-line intro-brand-line--accent">AMPUNK</span>`.
+  - Formatted brand lines onto a single line: `<h1 class="intro-brand" style="flex-direction:row;justify-content:center;white-space:nowrap;gap:0;" aria-label="CYBER_AMPUNK"><span class="intro-brand-line" style="font-size:clamp(1.6rem,min(6.2vw,8.5vh),4.25rem);">CYBER_</span><span class="intro-brand-line intro-brand-line--accent" style="font-size:clamp(1.6rem,min(6.2vw,8.5vh),4.25rem);">AMPUNK</span></h1>`.
   - Replaced `<p class="intro-credit">Anderson Mancini · Sunag</p>` with `<p class="intro-credit">://BY C-Fu</p>`.
 - **About modal**:
   - Replaced `<p class="about-brand-title">THREEJS-PUNK</p>` with `<p class="about-brand-title">CYBER_AMPUNK</p>`.
