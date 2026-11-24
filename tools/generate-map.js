@@ -117,11 +117,11 @@ function buildRoads() {
   addSegment(-150, -350, -120, -380, 12, 'street');     // Jalan Pinang to KLCC
   addSegment(0, -380, 0, -250, 12, 'street');          // KLCC Park South connector
 
-  // Identify spawn road: Jalan Ampang spine segment at x = 310 to 190, z = 0
+  // Identify spawn road: KLCC approach connector
   let spawnRoadIdx = 0;
   for (let i = 0; i < roads.length; i++) {
     const r = roads[i];
-    if (r.type === 'boulevard' && Math.abs(r.points[0][1]) < 5 && r.points[0][0] >= 300) {
+    if (Math.abs(r.points[0][0]) < 5 && Math.abs(r.points[0][1] - (-250)) < 15) {
       spawnRoadIdx = i;
       break;
     }
@@ -205,11 +205,11 @@ function buildMap() {
   const highways = buildHighways();
   const bridges = buildBridges();
 
-  // Spawn on Jalan Ampang facing West towards KLCC
-  // Position: x = 310, z = 0, heading west (yaw = -PI/2)
-  const spawnX = 310;
-  const spawnZ = 0;
-  const spawnYaw = -Math.PI / 2; // Facing West towards downtown KLCC
+  // Spawn on Persiaran KLCC South Approach facing North directly towards KLCC Twin Towers!
+  // Position: x = 0, z = -320, heading north (yaw = Math.PI)
+  const spawnX = 0;
+  const spawnZ = -320;
+  const spawnYaw = Math.PI; // Facing North straight towards KLCC Petronas Twin Towers!
 
   const map = {
     version: 1,
@@ -457,10 +457,11 @@ function buildPlacements(map, roadGraph) {
   }
 
   // 7. KLCC LANDMARK PETRONAS TWIN TOWERS
+  // Stride 6: [assetIndex, x, y, z, yaw, scale]
   map.landmarks.assets = ['twr_klcc_1', 'twr_klcc_2'];
   map.landmarks.placements = [
-    0, r2(KLCC.x - 26), 0, r2(KLCC.z), 1.6, 0,
-    1, r2(KLCC.x + 26), 0, r2(KLCC.z), 1.6, 0,
+    0, r2(KLCC.x), 0, r2(KLCC.z), 0, 1.2,
+    1, r2(KLCC.x), 0, r2(KLCC.z), 0, 1.2,
   ];
 
   map.buildings = buildings;
