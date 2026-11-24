@@ -12,7 +12,7 @@ const { chromium } = require('playwright-core');
   page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text().slice(0, 200)); });
 
   await page.goto('http://localhost:8765/', { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('text=THROUGH THE GLASS', { timeout: 120000 });
+  await page.waitForSelector('text=/THROUGH THE LOOKING GLASS|THROUGH THE GLASS/i', { timeout: 120000 });
   console.log('title reached');
 
   // click the ENTER button (real click gesture)

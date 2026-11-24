@@ -16,7 +16,7 @@ const { chromium } = require('playwright-core');
   console.log('navigated; waiting for title...');
 
   // wait for title screen (ENTER visible)
-  await page.waitForSelector('text=THROUGH THE GLASS', { timeout: 120000 });
+  await page.waitForSelector('text=/THROUGH THE LOOKING GLASS|THROUGH THE GLASS/i', { timeout: 120000 });
   console.log('title screen reached');
   await page.screenshot({ path: 'tools/screenshots/step1-title.png' });
 
