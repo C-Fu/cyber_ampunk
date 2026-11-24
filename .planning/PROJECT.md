@@ -8,6 +8,16 @@ A modding project for the captured "Threejs-Punk Drive" cyberpunk driving game (
 
 Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the unmodified captured game build — the map must load and be playable in the existing game without patching its bundle logic.
 
+## Current Milestone: v1.1 Title World Selector & Gameplay Bounds Fixes
+
+**Goal:** Enable direct world selection (Metro vs Ampang) from the title screen and ensure all missions, checkpoints, and tokens are reachable and within map bounds.
+
+**Target features:**
+- Dual-world launch buttons on title screen ("ENTER METRO" and "ENTER AMPANG")
+- Dynamic map loading / switching via URL query parameter or localStorage with serve-time router integration
+- Mission route and checkpoint bounds validation & clamping for both Metro and Ampang
+- Sigil (token) position adaptation / localized placement within Ampang map bounds
+
 ## Requirements
 
 ### Validated
@@ -18,19 +28,24 @@ Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the unmodifi
 - ✓ Extracted game data (missions, races, sigils, car physics specs) in `data/` — existing
 - ✓ Capture/analysis tooling in `tools/` (bundle extraction, dynamic-template resolution, bundle diffing, offline server, boot/drive verification scripts) — existing
 - ✓ Playwright/CDP boot-and-drive verification: title → briefing → walk → car entry → driving HUD — existing
+- ✓ Full engine reference documentation (all major bundle subsystems: rendering, world-gen/city-kit, vehicle rig loading, physics, missions, audio/voice, UI, save, PWA) — Phase 1
+- ✓ Machine-readable JSON schemas for moddable data formats (map.json, kit.json, missions.json, races.json, sigils.json, voice manifest, playlist.json) — Phase 1
+- ✓ CLI toolkit core (`toolkit` extract, validate, pack, deploy, serve, verify, doctor) — Phase 2
+- ✓ MCP server exposing map/asset/data modding operations to AI agents — Phase 3
+- ✓ Blender authoring pipeline: headless export, Draco, KTX2, meshopt, Phase 5 kit merge contract — Phase 4/5
+- ✓ Ampang/KLCC map v1: Jalan Ampang spine, street grid, LRT corridor, Petronas Twin Towers — Phase 6
+- ✓ Procedural minimap & landuse generation (zero-dependency PNG encoder) — Phase 6
+- ✓ Serve-time router for live map switching via `/__map/<name>` — Phase 6
 
 ### Active
 
 <!-- Current scope. Building toward these. -->
 
-- [ ] Full engine reference documentation (all major bundle subsystems: rendering, world-gen/city-kit, vehicle rig loading, physics, missions, audio/voice, UI, save, PWA)
-- [ ] Machine-readable JSON schemas for moddable data formats (map.json, kit.json, missions.json, races.json, sigils.json, voice manifest, playlist.json)
-- [ ] MCP server exposing map/asset/data modding operations to AI agents
-- [ ] CLI toolkit core (extract, validate, pack, preview) shared by the MCP server
-- [ ] Blender authoring pipeline: inspect captured GLBs, author new landmark/city-kit models, export GLB + KTX2 textures matching game conventions
-- [ ] Ampang/KLCC map v1: new map.json + city-kit placement + landmark models (KLCC Twin Towers centerpiece, Ampang streets & LRT rail, more KL icons: Menara KL, Merdeka 118, TRX) with cyberpunk theme
-- [ ] Minimap/GPS assets regenerated for the new map (map.json, minimap/landuse tiles)
-- [ ] Modified map verified playable end-to-end in the offline build (boot → walk → drive through new landmarks)
+- [ ] Title screen UI split: "ENTER METRO" and "ENTER AMPANG" buttons with responsive cyberpunk styling
+- [ ] In-browser / query-param world switching (`?map=metro` / `?map=ampang`) integrated with the serve router
+- [ ] Mission waypoint and checkpoint bounds audit & bounds clamping for Ampang map
+- [ ] Sigil (token) relocation / placement fix ensuring all 54 sigils are reachable on road/walkway surfaces within map bounds
+- [ ] Comprehensive verification test suite verifying boot, title selection, and mission/sigil placement across both worlds
 
 ### Out of Scope
 
@@ -89,4 +104,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-11-24 after initialization*
+*Last updated: 2026-11-25 for Milestone v1.1 initialization*
