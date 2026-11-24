@@ -25,6 +25,7 @@ const { pack } = require('./lib/pack.js');
 const { deploy } = require('./lib/deploy.js');
 const { serve } = require('./lib/serve.js');
 const { verify } = require('./lib/verify.js');
+const { doctor } = require('./lib/doctor.js');
 const { lintGlb, selftest: lintSelftest } = require('./lib/lintglb.js');
 
 verbs.doctor = () => doctor();
