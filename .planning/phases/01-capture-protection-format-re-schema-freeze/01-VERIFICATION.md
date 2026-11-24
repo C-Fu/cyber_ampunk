@@ -22,7 +22,7 @@ covered_files:
   - docs/engine/map-discovery-verdict.md
   - deobfuscated/index.js
   - experiments/map-discovery/network-log.txt
-covered_digest: v4:sha256:c501aa16d7d054548f85be60d7f375e36397db67d6cceb142e4621bf9abec309
+covered_digest: v4:sha256:ebbc8ef23579959dad8e2da691d3d9038f19ac7cfacaa8dcc3ddc570c06bf0e2
 ---
 
 # Phase 1 Verification — Goal Achievement

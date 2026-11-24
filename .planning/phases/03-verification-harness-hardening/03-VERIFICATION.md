@@ -7,7 +7,7 @@ score: 4/4
 covered_files:
   - toolkit/lib/verify.js
   - toolkit/index.js
-covered_digest: v4:sha256:a08078ff9a757fc10e712b66069581ce6ad8fd6aa03d96ae8592ad120a252d19
+covered_digest: v4:sha256:18ef9d5b93205ae5b050bd9715d84740e4c2c73943c78652fd51b7b7f33ce872
 ---
 
 # Phase 3 Verification — Goal Achievement

@@ -26,7 +26,7 @@ covered_files:
   - schemas/sigils.schema.json
   - schemas/playlist.schema.json
   - schemas/voice-manifest.schema.json
-covered_digest: v4:sha256:9356f30cfbe446f92aa1ed1bbc55e5d3bb561d39fe2f05be4f9595823e35eebe
+covered_digest: v4:sha256:938106f612f33b3699b0f266b442a628d5fcb4c5066c4b7224655acfaa0645e5
 ---
 
 # Phase 2 Verification — Goal Achievement
