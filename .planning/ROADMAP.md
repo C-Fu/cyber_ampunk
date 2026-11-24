@@ -132,10 +132,17 @@ Plans:
 **Plans**: 5 plans
 
 Plans:
+**Wave 1**
 - [ ] 06-01: Map generation tooling (map.json v1 generator + bounds consistency validation) — MAP-01, MAP-02
+
+**Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 06-02: Ampang street layout + LRT rail via city-kit placement — MAP-03, MAP-04
 - [ ] 06-03: KLCC Twin Towers landmark (Blender → pipeline → colliders → centerpiece placement) — MAP-05
+
+**Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 06-04: Minimap/landuse regeneration from map.json + performance parity check — MAP-06, MAP-08
+
+**Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 06-05: Map selection (second title entry, dual-map deployment) + end-to-end drive-through verify + DOCS-02 completion — MAP-07, SEL-02, SEL-03, DOCS-02
 
 ## Progress
