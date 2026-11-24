@@ -26,7 +26,7 @@
     {
       "number": "5",
       "name": "Blender / Asset Pipeline (Round-Trip First)",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "6",
@@ -36,8 +36,8 @@
   ],
   "next": {
     "command": "$gsd-progress --next",
-    "label": "Advance to the next step",
-    "reason": "Phase 5 of 6 · 67% · executing"
+    "label": "Advance to the next step (plan phase 6)",
+    "reason": "Phase 6 of 6 — needs a plan"
   },
-  "updated_at": "2026-11-23T20:43:17.773Z"
+  "updated_at": "2026-11-24T00:35:25.721Z"
 }

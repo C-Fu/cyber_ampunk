@@ -20,7 +20,7 @@ covered_files:
   - mods/cube-gate/overlay/models/game/city/kit.json
   - mods/cube-gate/overlay/maps/metro/map.json
   - mods/kit-gate/mod.json
-covered_digest: v4:sha256:6b702585be3d329dd0375a0150870ee8bff8832647b7793f9dafedef6917b82f
+covered_digest: v4:sha256:7eafc20176dd0c1e8d23facae06987cd7fe0a67b03a756ce3ea6b5bc3e3ed207
 ---
 
 # Phase 5 Verification — Goal Achievement

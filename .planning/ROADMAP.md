@@ -16,7 +16,7 @@ This roadmap takes the captured "Threejs-Punk Drive" build from a static capture
 - [x] **Phase 2: Toolkit CLI Core & Data Schemas** - Node CLI with extract/validate/pack/deploy/serve/doctor verbs over structured JSON output; schemas for remaining data formats (completed 2026-11-24)
 - [x] **Phase 3: Verification Harness Hardening** - `toolkit verify` as a trusted universal gate (fresh profile, mod-marker assertion, structured verdicts) (completed 2026-11-24)
 - [x] **Phase 4: MCP Server** - Thin stdio MCP layer over the CLI enabling agent-driven mod loops (completed 2026-11-24)
-- [ ] **Phase 5: Blender / Asset Pipeline (Round-Trip First)** - Blender→GLB→Draco+KTX2 pipeline validated by unit-cube and kit.glb round-trip gates
+- [x] **Phase 5: Blender / Asset Pipeline (Round-Trip First)** - Blender→GLB→Draco+KTX2 pipeline validated by unit-cube and kit.glb round-trip gates (completed 2026-11-24)
 - [ ] **Phase 6: Ampang/KLCC Map v1 & Map Selection** - Generated Ampang map, KLCC landmark, regenerated minimap/landuse, dual-map selection, end-to-end drive-through; engine docs completed
 
 ## Phase Details
@@ -106,15 +106,15 @@ Plans:
   3. kit.glb decompresses, round-trips through the pipeline unchanged, repacks, and the game boots identically (round-trip gate B)
   4. Pipeline output decodes offline with the game's pinned Draco/KTX2 transcoders and matches plaster-triple conventions (ETC1S, sRGB color vs linear normal/ORM)
   5. Convention validators reject assets violating kit.glb naming/LOD/tri-budget/texture-format rules with actionable errors
-**Plans**: 1/4 plans executed
+**Plans**: 4/4 plans complete
 
 Plans:
 **Wave 1**
-- [ ] 05-01: GLB inspection tooling (ASSET-01) + captured convention profile (naming, LODs, hulls, tri budgets)
+- [x] 05-01: GLB inspection tooling (ASSET-01) + captured convention profile (naming, LODs, hulls, tri budgets)
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 05-02: Blender export convention script (meters, +Y-up, Non-Color) + documented checklist
-- [ ] 05-03: gltf-transform + toktx stage (Draco + KTX2 matching plaster triple) + offline decode validation with pinned transcoders
+- [x] 05-02: Blender export convention script (meters, +Y-up, Non-Color) + documented checklist
+- [x] 05-03: gltf-transform + toktx stage (Draco + KTX2 matching plaster triple) + offline decode validation with pinned transcoders
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [x] 05-04: Round-trip gates (unit cube in-game; kit.glb round-trip boot) + convention validators
@@ -149,7 +149,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 (Phases 4 and 5
 | 2. Toolkit CLI Core & Data Schemas | 4/4 | Complete    | 2026-11-24 |
 | 3. Verification Harness Hardening | 2/2 | Complete    | 2026-11-24 |
 | 4. MCP Server | 2/2 | Complete    | 2026-11-24 |
-| 5. Blender / Asset Pipeline (Round-Trip First) | 1/4 | In Progress | - |
+| 5. Blender / Asset Pipeline (Round-Trip First) | 4/4 | Complete    | 2026-11-24 |
 | 6. Ampang/KLCC Map v1 & Map Selection | 0/5 | Not started | - |
 
 ## Requirements Coverage

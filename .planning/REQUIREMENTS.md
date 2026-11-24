@@ -36,12 +36,12 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Blender / Asset Pipeline
 
-- [ ] **ASSET-01**: Tooling inspects captured GLBs (kit.glb, vehicle rigs): node names, LODs, materials, texture slots reported as structured output
-- [ ] **ASSET-02**: Documented Blender export convention (meters, +Y-up, Non-Color textures) produces GLBs that pass offline decode validation with the game's pinned Draco decoder
-- [ ] **ASSET-03**: Pipeline converts authored GLB → Draco + KTX2 (matching plaster-triple conventions: ETC1S, sRGB color vs linear normal/ORM) via gltf-transform + toktx
-- [ ] **ASSET-04**: Round-trip gate passes: a unit cube at known coordinates authored in Blender is visible in-game at that location
-- [ ] **ASSET-05**: Round-trip gate passes: kit.glb decompresses, round-trips through the pipeline, repacks, and the game boots identically
-- [ ] **ASSET-06**: Convention validators reject assets that violate kit.glb conventions (naming, LOD structure, tri budgets, texture formats)
+- [x] **ASSET-01**: Tooling inspects captured GLBs (kit.glb, vehicle rigs): node names, LODs, materials, texture slots reported as structured output
+- [x] **ASSET-02**: Documented Blender export convention (meters, +Y-up, Non-Color textures) produces GLBs that pass offline decode validation with the game's pinned Draco decoder
+- [x] **ASSET-03**: Pipeline converts authored GLB → Draco + KTX2 (matching plaster-triple conventions: ETC1S, sRGB color vs linear normal/ORM) via gltf-transform + toktx
+- [x] **ASSET-04**: Round-trip gate passes: a unit cube at known coordinates authored in Blender is visible in-game at that location
+- [x] **ASSET-05**: Round-trip gate passes: kit.glb decompresses, round-trips through the pipeline, repacks, and the game boots identically
+- [x] **ASSET-06**: Convention validators reject assets that violate kit.glb conventions (naming, LOD structure, tri budgets, texture formats)
 
 ### Ampang/KLCC Map v1
 
