@@ -1,114 +1,34 @@
-# Requirements: Threejs-Punk Ampang
+# Requirements: Threejs-Punk Ampang — Milestone v1.1
 
-**Defined:** 2026-11-24
-**Core Value:** Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the unmodified captured game build.
+**Milestone:** v1.1 — Title World Selector & Gameplay Bounds Fixes
+**Defined:** 2026-11-25
+**Core Value:** Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the unmodified/cleanly-overlaid game build, with seamless world selection and playable missions/tokens.
 
-## v1 Requirements
+## v1.1 Requirements
 
-Requirements for initial release. Each maps to roadmap phases.
+### Title Screen & World Routing
+- [ ] **UI-01**: Title screen `.intro-actions` renders two side-by-side buttons (`ENTER METRO` and `ENTER AMPANG`) styled consistently with `.intro-button`.
+- [ ] **UI-02**: Clicking `ENTER METRO` or `ENTER AMPANG` launches the corresponding world (`?map=metro` / `?map=ampang` and/or `/__map/<name>`).
+- [ ] **UI-03**: Pressing `Enter` on the title screen launches the active/default world so existing keyboard navigation and automated harnesses remain compatible.
+- [ ] **UI-04**: `toolkit/lib/serve.js` serves both `/maps/metro/*` and `/maps/ampang/*` cleanly without requiring manual `/__map/` pre-calls.
 
-### Engine Docs & Schemas
+### Mission, Race & Sigil Bounds Fixes
+- [ ] **FIX-01**: All 17 missions (`Gf`) have `start` and `route` coordinates within Ampang map bounds (`[-1200, 1200] x [-1000, 1000]`) when Ampang is active.
+- [ ] **FIX-02**: All 23 races (`pl`) have `start` and `route` gate coordinates within Ampang map bounds when Ampang is active.
+- [ ] **FIX-03**: All 54 sigils (`ko`) have `anchor` coordinates within Ampang map bounds when Ampang is active.
+- [ ] **FIX-04**: Out-of-bounds coordinates are snapped to navigable Ampang road segments (`map.json` `roads`) rather than naive bounding-box edges.
 
-- [x] **DOCS-01**: Engine doc exists for the map/city-kit system (map.json format, kit.json pieces/LODs/hulls, plaster KTX2 triple) accurate against the actual bundle loaders
-- [x] **DOCS-02**: Engine docs exist for vehicle rig loading, physics (Rapier), missions data, and audio/voice contracts
-- [x] **DOCS-03**: JSON Schema files exist for map.json and kit.json that accept the game's own captured files (round-trip validated)
-- [x] **DOCS-04**: JSON Schema files exist for missions.json, races.json, sigils.json, playlist.json, and voice manifest, each accepting the captured originals
-- [x] **DOCS-05**: Docs cross-reference deobfuscated bundle function names/locations so knowledge survives future site rebuilds
-
-### Toolkit CLI Core
-
-- [x] **CLI-01**: `toolkit extract` produces structured JSON summaries of any captured asset/data file (bundle, GLB, map data) from one command
-- [x] **CLI-02**: `toolkit validate` checks any mod data file against the JSON Schemas and reports field-level errors
-- [x] **CLI-03**: `toolkit pack` assembles a mod directory into a deployable overlay mirroring captures/live/ paths
-- [x] **CLI-04**: `toolkit deploy` installs an overlay into a generated copy of captures/live/ (never mutating the pristine baseline)
-- [x] **CLI-05**: `toolkit serve` serves a deployed copy on localhost for manual or automated testing
-- [x] **CLI-06**: `toolkit verify` runs a boot/walk/drive scenario via Playwright/CDP and returns a structured PASS/FAIL verdict with screenshot evidence
-- [x] **CLI-07**: `toolkit doctor` reports workspace health (asset manifest hashes, schema coverage, decoder presence, browser availability)
-- [x] **CLI-08**: Every CLI verb emits structured JSON output consumable by scripts and the MCP layer
-
-### MCP Server
-
-- [x] **MCP-01**: MCP server exposes list_assets, get_asset_info, validate_data, pack_deploy, verify_boot, read_extracted_data, and get_modding_guide tools over stdio
-- [x] **MCP-02**: MCP tools are thin wrappers over the CLI core — no duplicated logic between MCP and CLI
-- [x] **MCP-03**: MCP server exposes read-only resources for JSON Schemas and engine docs
-- [x] **MCP-04**: MCP tool count stays ≤15 with Inspector-reviewed behavior and no stdout corruption
-- [x] **MCP-05**: A user's AI agent can drive the full mod loop (list → validate → pack → deploy → verify) through MCP tools alone and receive structured verdicts
-
-### Blender / Asset Pipeline
-
-- [x] **ASSET-01**: Tooling inspects captured GLBs (kit.glb, vehicle rigs): node names, LODs, materials, texture slots reported as structured output
-- [x] **ASSET-02**: Documented Blender export convention (meters, +Y-up, Non-Color textures) produces GLBs that pass offline decode validation with the game's pinned Draco decoder
-- [x] **ASSET-03**: Pipeline converts authored GLB → Draco + KTX2 (matching plaster-triple conventions: ETC1S, sRGB color vs linear normal/ORM) via gltf-transform + toktx
-- [x] **ASSET-04**: Round-trip gate passes: a unit cube at known coordinates authored in Blender is visible in-game at that location
-- [x] **ASSET-05**: Round-trip gate passes: kit.glb decompresses, round-trips through the pipeline, repacks, and the game boots identically
-- [x] **ASSET-06**: Convention validators reject assets that violate kit.glb conventions (naming, LOD structure, tri budgets, texture formats)
-
-### Ampang/KLCC Map v1
-
-- [x] **MAP-01**: map.json v1 is generated by tooling (not hand-edited) with placements using the game's flat 6-float stride format indexed into kit names
-- [x] **MAP-02**: The three `bounds` objects in map.json are mutually consistent and GPS/minimap behavior matches placement data
-- [x] **MAP-03**: Ampang street layout (Jalan Ampang strip, Ampang Point area) laid out with city-kit pieces
-- [x] **MAP-04**: LRT rail line/station structure present along the Ampang corridor
-- [x] **MAP-05**: KLCC Petronas Twin Towers landmark modeled in Blender, with colliders, placed as map centerpiece
-- [x] **MAP-06**: Minimap and landuse tiles regenerated to match the new map
-- [x] **MAP-07**: Modified map boots and is playable end-to-end: title → briefing → walk → car entry → driving past recognizable landmarks (verified via `toolkit verify` with screenshots)
-- [x] **MAP-08**: New map runs at performance parity with the stock map (no visible hitching from missing instancing/LODs — measured via the verify harness)
-
-### Verification
-
-- [x] **VER-01**: Verify harness launches with a fresh browser profile/temp user-data-dir so PWA cache cannot mask mods
-- [x] **VER-02**: Verify harness asserts mod-marker evidence (e.g., landmark asset network probe / count) so PASS means the mod actually loaded
-- [x] **VER-03**: SHA-256 baseline manifest of captures/live/ exists and `toolkit doctor` detects any accidental mutation
-
-### Map Selection UI
-
-- [x] **SEL-01**: RE determines how the game discovers/loads map directories (`/maps/metro/` enumeration vs hardcoded) and whether new maps can register without bundle changes
-- [x] **SEL-02**: Title page offers a second entry that loads the Ampang map while the original stays playable (data-driven preferred; minimal isolated UI patch only as documented fallback)
-- [x] **SEL-03**: Both maps remain fully playable in one deployment — switching between them works without re-deploying
-
-## v2 Requirements
-
-Deferred to future release. Tracked but not in current roadmap.
-
-### Content Expansion
-
-- **CONT-01**: Malaysian-flavored missions/dialogue adapted to new landmarks (uses existing missions system)
-- **CONT-02**: Vehicle mods (Malaysian car styles/liveries) via the same rig pipeline
-- **CONT-03**: More KL icons: Menara KL, Merdeka 118, TRX towers
-- **CONT-04**: OSM street import for accurate road graphs
-- **CONT-05**: In-browser map previewer (Three.js-based editor)
-
-### Tooling Expansion
-
-- **TOOL-01**: webcrack deobfuscation verb with persistent mappings for bundle rebuilds
-- **TOOL-02**: AI-assisted landmark generation
-- **TOOL-03**: place_landmark interactive MCP tool
-
-## Out of Scope
-
-Explicitly excluded. Documented to prevent scope creep.
-
-| Feature | Reason |
-|---------|--------|
-| Patching the minified game bundle | Mods stay data/asset-driven; bundle patches break on rebuilds and violate "unmodified build" core value |
-| Rebuilding the game from upstream source | Too much work for v1; fallback only if data-driven modding hits a wall |
-| Public redistribution of the game or mods | Captured assets are third-party copyrighted work (personal study/mod use only) |
-| GUI map editor application | Anti-feature per research; MCP + CLI serve the workflow; browser previewer deferred to v2 |
-| Hot-reload development server | Anti-feature; verify loop via fresh-profile boot is sufficient and simpler |
-| >15 MCP tools / tool explosion | Practitioner heuristic: large tool surfaces degrade agent performance |
+### Verification & Polish
+- [ ] **VER-03**: Automated bounds-check script verifies 0 out-of-bounds mission checkpoints, race gates, and sigils on both Metro and Ampang.
+- [ ] **VER-04**: `toolkit verify` confirms both `ENTER METRO` and `ENTER AMPANG` boot cleanly in Chrome WebGPU without console/page errors.
 
 ## Traceability
 
-Phase → requirement mapping (filled by roadmap).
-
-| Phase | Requirements |
-|-------|--------------|
-| 1. Capture Protection & Format RE / Schema Freeze | DOCS-01, DOCS-03, DOCS-05, SEL-01 |
-| 2. Toolkit CLI Core & Data Schemas | CLI-01..05, CLI-07, CLI-08, DOCS-04, VER-03 |
-| 3. Verification Harness Hardening | CLI-06, VER-01, VER-02 |
-| 4. MCP Server | MCP-01..05 |
-| 5. Blender / Asset Pipeline (Round-Trip First) | ASSET-01..06 |
-| 6. Ampang/KLCC Map v1 & Map Selection | MAP-01..08, SEL-02, SEL-03, DOCS-02 |
+| Requirement | Phase | Status |
+|---|---|---|
+| UI-01, UI-02, UI-03, UI-04 | Phase 7 | Pending |
+| FIX-01, FIX-02, FIX-03, FIX-04 | Phase 8 | Pending |
+| VER-03, VER-04 | Phase 9 | Pending |
 
 ---
-*Defined: 2026-11-24 — from research feature categories + user scoping*
+*Requirements defined: 2026-11-25*

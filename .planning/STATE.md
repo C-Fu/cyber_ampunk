@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-11-24)
 
 ## Current Position
 
-Phase: Not started (defining requirements)
+Phase: 7 (Title Screen Dual-World Selector & Routing) — Ready to plan
 Plan: —
-Status: Defining requirements
-Last activity: 2026-11-25 — Milestone v1.1 started
+Status: Roadmap defined
+Last activity: 2026-11-25 — Milestone v1.1 initialized (Phases 7-9)
 
 ## Performance Metrics
 
