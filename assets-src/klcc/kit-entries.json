@@ -1,0 +1,80 @@
+[
+ {
+  "name": "twr_klcc_1",
+  "source": "twr_klcc_1",
+  "width": 95,
+  "depth": 75,
+  "height": 150,
+  "hull": [
+   [
+    -47.5,
+    0,
+    -37.5,
+    47.5,
+    8,
+    37.5
+   ],
+   [
+    -28.5,
+    0,
+    -11,
+    -6.5,
+    150,
+    11
+   ]
+  ],
+  "lods": [
+   {
+    "node": "twr_klcc_1",
+    "tris": 420
+   },
+   {
+    "node": "twr_klcc_1_lod1",
+    "tris": 120
+   },
+   {
+    "node": "twr_klcc_1_lod2",
+    "tris": 12
+   }
+  ]
+ },
+ {
+  "name": "twr_klcc_2",
+  "source": "twr_klcc_2",
+  "width": 95,
+  "depth": 75,
+  "height": 150,
+  "hull": [
+   [
+    -47.5,
+    0,
+    -37.5,
+    47.5,
+    8,
+    37.5
+   ],
+   [
+    6.5,
+    0,
+    -11,
+    28.5,
+    150,
+    11
+   ]
+  ],
+  "lods": [
+   {
+    "node": "twr_klcc_2",
+    "tris": 420
+   },
+   {
+    "node": "twr_klcc_2_lod1",
+    "tris": 120
+   },
+   {
+    "node": "twr_klcc_2_lod2",
+    "tris": 12
+   }
+  ]
+ }
+]

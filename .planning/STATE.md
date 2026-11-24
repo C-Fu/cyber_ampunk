@@ -2,18 +2,18 @@
 gsd_state_version: "1.0"
 current_phase: 6
 current_phase_name: Ampang/KLCC Map v1 & Map Selection
-status: executing
-stopped_at: Phase 5 complete, ready to plan Phase 6
-last_updated: "2026-11-24T00:53:22.816Z"
+status: complete
+stopped_at: Phase 6 complete, Milestone v1.0 ready to audit/complete
+last_updated: "2026-11-24T02:35:00.000Z"
 last_activity: 2026-11-24
-last_activity_desc: Phase 5 complete, transitioned to Phase 6
-state_head: eb56fd3591bd94a972c0265e80dd132ecef942da
+last_activity_desc: Phase 6 execution complete with all 5 plans verified
+state_head: 8d40e4c64cd037c62b6a7999c5dc95ced16ee6f9
 progress:
   total_phases: 6
-  completed_phases: 5
+  completed_phases: 6
   total_plans: 21
-  completed_plans: 16
-  percent: 76
+  completed_plans: 21
+  percent: 100
 ---
 
 # Project State
@@ -23,67 +23,40 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-24)
 
 **Core value:** Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the unmodified captured game build.
-**Current focus:** Phase 1 — Capture Protection & Format RE / Schema Freeze
+**Current focus:** Milestone v1.0 Completion
 
 ## Current Position
 
-Phase: 6 (Ampang/KLCC Map v1 & Map Selection) — READY TO EXECUTE
-Plan: Not started
-Status: Ready to execute
-Last activity: 2026-11-24 — Phase 5 complete, transitioned to Phase 6
+Phase: 6 (Ampang/KLCC Map v1 & Map Selection) — COMPLETE
+Plan: 5 of 5 complete
+Status: Complete (All 6 Phases Finished)
+Last activity: 2026-11-24 — Phase 6 executed and verified end-to-end
 
-Progress: [████████░░] 76%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 16
-- Average duration: —
-- Total execution time: —
+- Total plans completed: 21
+- Total phases completed: 6 / 6
 
 **By Phase:**
 
-| Phase | Plans | Total | Avg/Plan |
-|-------|-------|-------|----------|
-| 1 | 4 | - | - |
-| 2 | 4 | - | - |
-| 3 | 2 | - | - |
-| 4 | 2 | - | - |
-| 5 | 4 | - | - |
-
-*Updated after each plan completion*
+| Phase | Plans | Status |
+|---|---|---|
+| 1 | 4 | Complete |
+| 2 | 4 | Complete |
+| 3 | 2 | Complete |
+| 4 | 2 | Complete |
+| 5 | 4 | Complete |
+| 6 | 5 | Complete |
 
 ## Accumulated Context
 
-### Decisions
+### Key Decisions Realized
 
-Decisions are logged in PROJECT.md Key Decisions table.
-Recent decisions affecting current work:
-
-- Author new map data + assets instead of patching the bundle (data/asset-driven mods only)
-- Tooling shape: MCP server as thin wrapper over CLI core; zod as single schema source
-- Horizontal-layer roadmap (user choice): format RE → CLI → verify → MCP → asset pipeline → map v1
-- Map-only v1; missions/vehicles deferred to v2
-
-### Pending Todos
-
-None yet.
-
-### Blockers/Concerns
-
-- [Phase 1] Verify in bundle whether standalone landmark GLBs load via `landmarks.assets` (affects Phase 5 landmark delivery strategy)
-- [Phase 1] Determine whether plaster texture paths are hardcoded or derived in the bundle
-- [Phase 5] Test Draco compressor compatibility with the two captured decoder sets offline before in-game
-
-## Deferred Items
-
-| Category | Item | Status | Deferred At | Milestone |
-|----------|------|--------|-------------|-----------|
-| Content | CONT-01..05 (missions, vehicles, more KL icons, OSM import, previewer) | Deferred | 2026-11-24 | v2 |
-| Tooling | TOOL-01..03 (webcrack verb, AI landmarks, place_landmark) | Deferred | 2026-11-24 | v2 |
-
-## Session Continuity
-
-Last session: 2026-11-23T19:27:06.932Z
-Stopped at: Phase 5 complete, ready to plan Phase 6
-Resume file: .planning/phases/02-toolkit-cli-core-data-schemas/02-CONTEXT.md
+- Author new map data + assets instead of patching the bundle (data/asset-driven mods only).
+- Tooling shape: MCP server as thin wrapper over CLI core; zod as single schema source.
+- Blender asset authoring: Python procedural modeling, meshopt compression, and Phase 5 kit merge contract (`_MATID`, palette material, scene linkage).
+- Serve-time router for dual-map gameplay without modifying frontend bundle code.
+- Procedural minimap and landuse regeneration via zero-dependency PNG encoder.

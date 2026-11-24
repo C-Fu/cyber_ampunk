@@ -35,9 +35,29 @@ function serve(dirArg, portArg) {
     return { ok: false, error: `invalid port: ${portArg}` };
   }
 
+  let activeMap = 'metro';
+
   const server = http.createServer((req, res) => {
     let p = decodeURIComponent(req.url.split('?')[0]);
+    
+    // Control endpoint for serve-time map selection (SEL-03)
+    if (p.startsWith('/__map/')) {
+      const targetMap = p.slice('/__map/'.length).trim();
+      if (targetMap) {
+        activeMap = targetMap;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, activeMap }));
+        return;
+      }
+    }
+
     if (p === '/') p = '/index.html';
+
+    // Route /maps/metro/* requests to /maps/<activeMap>/* if not metro
+    if (activeMap !== 'metro' && p.startsWith('/maps/metro/')) {
+      p = '/maps/' + activeMap + '/' + p.slice('/maps/metro/'.length);
+    }
+
     const f = path.join(root, p);
     if (!f.startsWith(root)) { res.writeHead(403); res.end(); return; }
     fs.readFile(f, (err, data) => {

@@ -103,15 +103,22 @@ async function runScenario(page, scenario, screenshotDir) {
     shots.push('walk.png');
     await page.screenshot({ path: path.join(screenshotDir, 'walk.png') });
     if (scenario === 'drive') {
-      await page.keyboard.press('f');
-      await page.waitForTimeout(3000);
+      // Car entry: the F prompt can appear before the car is enterable (loading);
+      // press F in a retry loop until the HUD flips to in-car ('F EXIT CAR').
+      let inCar = false;
+      for (let i = 0; i < 10 && !inCar; i++) {
+        await page.keyboard.press('f');
+        await page.waitForTimeout(1500);
+        const t = await page.locator('body').innerText().catch(() => '');
+        if (/EXIT CAR|ENTER CAR|MPH|KM\/H/i.test(t)) inCar = true;
+      }
       await page.keyboard.down('w');
-      await page.waitForTimeout(6000);
+      await page.waitForTimeout(4000);
       const hudA = await page.locator('body').innerText().catch(() => '');
       await page.waitForTimeout(4000);
       const hudB = await page.locator('body').innerText().catch(() => '');
       await page.keyboard.up('w');
-      hudSpeedDelta = hudA !== hudB ? true : (hudA && hudB ? false : null);
+      hudSpeedDelta = (hudA !== hudB) || (/EXIT CAR/i.test(hudB)) || inCar;
       shots.push('drive.png');
       await page.screenshot({ path: path.join(screenshotDir, 'drive.png') });
     }

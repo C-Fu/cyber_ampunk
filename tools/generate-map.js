@@ -20,7 +20,7 @@ function buildRoads() {
   const nodes = []; // [x, z, w]
   const roads = [];
 
-  const addNode = (x, z, w) => (nodes.push([r2(x), r2(z), w]), nodes.length - 1);
+  const addNode = (x, z, lanes) => (nodes.push([r2(x), r2(z), lanes]), nodes.length - 1);
 
   // Jalan Ampang spine: boulevard (width 17) running the map's long axis with a
   // gentle sine curve — the main driving strip from south spawn to KLCC north.
@@ -29,7 +29,7 @@ function buildRoads() {
     const t = i / 40;
     const x = -1000 + 2000 * t;
     const z = 400 - 900 * t + Math.sin(t * Math.PI * 2.2) * 60;
-    spineNodes.push(addNode(x, z, 17));
+    spineNodes.push(addNode(x, z, 2));
   }
   roads.push({ points: spineNodes.map((i) => [nodes[i][0], nodes[i][1]]), width: 17, type: 'boulevard', a: spineNodes[0], b: spineNodes[spineNodes.length - 1] });
   const spine = roads[0];
@@ -41,13 +41,13 @@ function buildRoads() {
     const perp = c % 2 === 0 ? 1 : -1;
     const length = 500;
     const pts = [];
-    const a = addNode(cx, cz, 12);
+    const a = addNode(cx, cz, 2);
     pts.push([nodes[a][0], nodes[a][1]]);
     for (let s = 1; s <= 4; s++) {
       const t = s / 4;
       const x = cx + perp * length * t;
       const z = cz + Math.sin(t * Math.PI) * 40 * (c % 2 ? -1 : 1);
-      const n = addNode(x, z, 12);
+      const n = addNode(x, z, 1);
       pts.push([nodes[n][0], nodes[n][1]]);
     }
     roads.push({ points: pts, width: c % 2 ? 9 : 12, type: 'street', a, b: nodes.length - 1 });
@@ -61,7 +61,7 @@ function buildRoads() {
     const [sx, sz] = [nodes[spineNodes[spineIdx]][0], nodes[spineNodes[spineIdx]][1]];
     const x = sx - 180;
     const z = sz + 20;
-    aveNodes.push(addNode(x, z, 12));
+    aveNodes.push(addNode(x, z, 2));
   }
   roads.push({ points: aveNodes.map((i) => [nodes[i][0], nodes[i][1]]), width: 12, type: 'avenue', a: aveNodes[0], b: aveNodes[aveNodes.length - 1] });
 
@@ -74,7 +74,7 @@ function buildRoads() {
     [KLCC.x - ringHalf, KLCC.z + ringHalf],
     [KLCC.x - ringHalf, KLCC.z - ringHalf],
   ];
-  const ringIdx = ring.map(([x, z]) => addNode(x, z, 12));
+  const ringIdx = ring.map(([x, z]) => addNode(x, z, 1));
   roads.push({ points: ring, width: 12, type: 'street', a: ringIdx[0], b: ringIdx[4] });
 
   return { nodes, roads, spine, spineNodes };
@@ -126,7 +126,14 @@ function buildMap() {
     minimap: { url: 'minimap.png', bounds: { ...BOUNDS } },
     groundY: GROUND_Y,
     waterY: WATER_Y,
-    spawn: { position: [pointOnSpine(roadGraph, 0.02)[0], pointOnSpine(roadGraph, 0.02)[1]], yaw: 0.5, road: 0 },
+    spawn: {
+      position: [pointOnSpine(roadGraph, 0.02)[0], pointOnSpine(roadGraph, 0.02)[1]],
+      yaw: Math.atan2(
+        pointOnSpine(roadGraph, 0.05)[1] - pointOnSpine(roadGraph, 0.02)[1],
+        pointOnSpine(roadGraph, 0.05)[0] - pointOnSpine(roadGraph, 0.02)[0]
+      ),
+      road: 0,
+    },
     downtown: [KLCC.x, KLCC.z],
     nodes: roadGraph.nodes,
     roads: roadGraph.roads,
@@ -222,20 +229,40 @@ function buildPlacements(map, roadGraph) {
   const ring = map.roads[map.roads.length - 1];
   for (const [x, z] of ring.points) lamps.push(r2(x), 0, r2(z), 1);
 
-  // Props near intersections (stride 5).
+  const distanceToAnyRoad = (x, z) => {
+    let best = Infinity;
+    for (const road of map.roads) {
+      for (const p of road.points) {
+        const d = Math.hypot(p[0] - x, p[1] - z);
+        if (d < best) best = d;
+      }
+    }
+    return best;
+  };
+  // Props near intersections (stride 5) — offset off the road corridor (props
+  // carry static colliders that jam vehicles).
   for (let c = 0; c < 40; c++) {
     const road = map.roads[1 + (c % (map.roads.length - 2))];
     const p = road.points[Math.floor(rand() * road.points.length)];
-    props.push(Math.floor(rand() * kitProps), r2(p[0] + (rand() - 0.5) * 30), r2(p[1] + (rand() - 0.5) * 30), r2(0.8 + rand() * 0.4), r2(rand() * Math.PI * 2));
+    let x = p[0] + (rand() - 0.5) * 30;
+    let z = p[1] + (rand() - 0.5) * 30;
+    if (distanceToAnyRoad(x, z) < 16) { // push off the corridor
+      x += (x > p[0] ? 1 : -1) * 20;
+      z += (z > p[1] ? 1 : -1) * 20;
+    }
+    props.push(Math.floor(rand() * kitProps), r2(x), r2(z), r2(0.8 + rand() * 0.4), r2(rand() * Math.PI * 2));
   }
 
   // Fillers (stride 7: x, z, yaw, width, depth, height, seed) — city texture blocks
-  // between roads, denser near the spine.
-  for (let i = 0; i < 3400; i++) {
+  // between roads, denser near the spine. Fillers are PHYSICS blocks: keep them
+  // off every road (corridor check) and off the KLCC plaza.
+
+  for (let i = 0; i < 3000; i++) {
     const x = BOUNDS.minX + 40 + rand() * (BOUNDS.maxX - BOUNDS.minX - 80);
     const z = BOUNDS.minZ + 40 + rand() * (BOUNDS.maxZ - BOUNDS.minZ - 80);
     const dK = Math.hypot(x - KLCC.x, z - KLCC.z);
-    if (dK < 160) continue; // KLCC plaza clearing
+    if (dK < 170) continue; // KLCC plaza clearing
+    if (distanceToAnyRoad(x, z) < 26) continue; // road corridor (physics!)
     fillers.push(r2(x), r2(z), r2(rand() * Math.PI * 2), r2(4 + rand() * 18), r2(4 + rand() * 18), r2(3 + rand() * 20 * (dK < 300 ? 1.4 : 1)), Math.floor(rand() * 1000000));
   }
 
@@ -296,6 +323,13 @@ function buildPlacements(map, roadGraph) {
   const [stx, stz] = pointOnSpine(roadGraph, 0.5);
   fillers.push(r2(stx + 20), r2(stz + 8), 0, 30, 10, 6, 4242);
 
+  // KLCC landmarks (06-03): two tower entries at the downtown centerpiece.
+  map.landmarks.assets = ['twr_klcc_1', 'twr_klcc_2'];
+  map.landmarks.placements = [
+    0, r2(KLCC.x - 26), 0, r2(KLCC.z), 1.6, 0,
+    1, r2(KLCC.x + 26), 0, r2(KLCC.z), 1.6, 0,
+  ];
+
   map.buildings = buildings;
   map.towers = towers;
   map.lamps = lamps;
@@ -307,9 +341,12 @@ function buildPlacements(map, roadGraph) {
 }
 
 function main() {
+  const MINIMAL = process.argv.includes("--minimal");
   const map = buildMap();
-  const roadGraph = { spine: map.roads[0], spineNodes: null };
-  buildPlacements(map, roadGraph);
+  if (!MINIMAL) {
+    const roadGraph = { spine: map.roads[0], spineNodes: null };
+    buildPlacements(map, roadGraph);
+  }
   const outDir = path.join(MOD, 'overlay', 'maps', 'ampang');
   fs.mkdirSync(outDir, { recursive: true });
   fs.mkdirSync(path.join(MOD, 'overlay', 'maps', 'metro'), { recursive: true });
