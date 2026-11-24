@@ -104,6 +104,13 @@ function render(map, outDir) {
   fs.writeFileSync(path.join(outDir, 'minimap.png'), encodePNG(mw, mh, mini));
 
   // Landuse (texture.size square, texture bounds): asphalt roads + land blocks.
+  // CRITICAL ENGINE PHYSICS CONTRACT (deobfuscated/index.js boe):
+  // Rapier heightfield derives physics height from the texture:
+  //   const _ = h(y, b, 0) >= 131; (Red channel >= 131)
+  //   const w = h(y, b, 1) >= 127.5; (Green channel >= 127.5)
+  //   d[x * (a + 1) + g] = w || _ ? 0 : -9;
+  // If (R < 131 && G < 127.5), ground drops to -9 (-9.0 - 5.4 = -14.4m, abyss/water)!
+  // So ground/road/fillers MUST have R >= 140 or G >= 140 for solid drivable ground!
   const lw = map.texture.size;
   const lh = map.texture.size;
   const tb = map.texture.bounds;
@@ -111,7 +118,8 @@ function render(map, outDir) {
     Math.round((x - tb.minX) / (tb.maxX - tb.minX) * (lw - 1)),
     Math.round((z - tb.minZ) / (tb.maxZ - tb.minZ) * (lh - 1)),
   ];
-  const land = makeCanvas(lw, lh, [22, 24, 28]);
+  // Solid base ground: R=160, G=160, B=160 so the entire map ground plane is solid at 0 offset (groundY)
+  const land = makeCanvas(lw, lh, [160, 160, 160]);
   // Blocks from fillers (7-stride: x, z, yaw, width, depth, height, seed).
   for (let i = 0; i < (map.fillers || []).length; i += 7) {
     const x = map.fillers[i], z = map.fillers[i + 1];
@@ -120,16 +128,16 @@ function render(map, outDir) {
     const sw = Math.max(1, Math.round(w / (tb.maxX - tb.minX) * lw));
     const sh = Math.max(1, Math.round(d / (tb.maxZ - tb.minZ) * lh));
     const seed = map.fillers[i + 6];
-    const tone = 30 + (seed % 5) * 6;
+    const tone = 170 + (seed % 5) * 6;
     fillRect(land, lw, lh, px - (sw >> 1), py - (sh >> 1), sw, sh, [tone, tone + 2, tone + 5]);
   }
-  // Roads as asphalt.
+  // Roads as solid road surface (R=200, G=200, B=200) so they exceed the 131 threshold
   for (const road of map.roads) {
     const th = Math.max(1, Math.round(road.width / (tb.maxX - tb.minX) * lw / 2));
     for (let i = 0; i < road.points.length - 1; i++) {
       const [x0, y0] = toTex(road.points[i][0], road.points[i][1]);
       const [x1, y1] = toTex(road.points[i + 1][0], road.points[i + 1][1]);
-      strokeLine(land, lw, lh, x0, y0, x1, y1, [12, 13, 16], th);
+      strokeLine(land, lw, lh, x0, y0, x1, y1, [200, 200, 200], th);
     }
   }
   fs.writeFileSync(path.join(outDir, 'landuse.png'), encodePNG(lw, lh, land));
