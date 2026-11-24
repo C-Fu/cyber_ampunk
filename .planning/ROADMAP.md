@@ -106,7 +106,7 @@ Plans:
   3. kit.glb decompresses, round-trips through the pipeline unchanged, repacks, and the game boots identically (round-trip gate B)
   4. Pipeline output decodes offline with the game's pinned Draco/KTX2 transcoders and matches plaster-triple conventions (ETC1S, sRGB color vs linear normal/ORM)
   5. Convention validators reject assets violating kit.glb naming/LOD/tri-budget/texture-format rules with actionable errors
-**Plans**: 4 plans
+**Plans**: 1/4 plans executed
 
 Plans:
 **Wave 1**
@@ -117,7 +117,7 @@ Plans:
 - [ ] 05-03: gltf-transform + toktx stage (Draco + KTX2 matching plaster triple) + offline decode validation with pinned transcoders
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 05-04: Round-trip gates (unit cube in-game; kit.glb round-trip boot) + convention validators
+- [x] 05-04: Round-trip gates (unit cube in-game; kit.glb round-trip boot) + convention validators
 
 ### Phase 6: Ampang/KLCC Map v1 & Map Selection
 **Goal**: The actual deliverable — a generated, playable cyberpunk Ampang/KLCC map (Jalan Ampang strip, LRT rail, KLCC Twin Towers centerpiece with colliders, regenerated minimap/landuse), a second map entry on the title page so both maps stay playable in one deployment, and the end-to-end drive-through verification — plus completion of the remaining engine docs.
@@ -149,7 +149,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 (Phases 4 and 5
 | 2. Toolkit CLI Core & Data Schemas | 4/4 | Complete    | 2026-11-24 |
 | 3. Verification Harness Hardening | 2/2 | Complete    | 2026-11-24 |
 | 4. MCP Server | 2/2 | Complete    | 2026-11-24 |
-| 5. Blender / Asset Pipeline (Round-Trip First) | 0/4 | Not started | - |
+| 5. Blender / Asset Pipeline (Round-Trip First) | 1/4 | In Progress | - |
 | 6. Ampang/KLCC Map v1 & Map Selection | 0/5 | Not started | - |
 
 ## Requirements Coverage
