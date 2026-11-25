@@ -38,8 +38,15 @@ function serve(dirArg, portArg) {
   let activeMap = 'metro';
 
   const server = http.createServer((req, res) => {
-    let p = decodeURIComponent(req.url.split('?')[0]);
+    const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    let p = decodeURIComponent(urlObj.pathname);
     
+    // Support ?map= query parameter on document/asset requests
+    const queryMap = urlObj.searchParams.get('map');
+    if (queryMap && (queryMap === 'metro' || queryMap === 'ampang')) {
+      activeMap = queryMap;
+    }
+
     // Control endpoint for serve-time map selection (SEL-03)
     if (p.startsWith('/__map/')) {
       const targetMap = p.slice('/__map/'.length).trim();

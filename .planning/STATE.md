@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-11-24)
 
 ## Current Position
 
-Phase: 7 (Title Screen Dual-World Selector & Routing) — Ready to plan
+Phase: 8 (Mission, Race & Sigil Bounds Fixes) — Ready to plan
 Plan: —
-Status: Roadmap defined
-Last activity: 2026-11-25 — Milestone v1.1 initialized (Phases 7-9)
+Status: In progress
+Last activity: 2026-11-25 — Phase 7 completed (Title Screen Dual-World Selector & Routing)
 
 ## Performance Metrics
 
