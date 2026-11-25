@@ -1,0 +1,596 @@
+[
+  {
+    "id": "knockout-glove",
+    "icon": "sports_mma",
+    "name": "Knockout Glove",
+    "color": "#ff2424",
+    "lore": "Signed by a champion who never lost a street fight.",
+    "anchor": [
+      -273.3,
+      -628
+    ]
+  },
+  {
+    "id": "plasma-ember",
+    "icon": "mode_heat",
+    "name": "Plasma Ember",
+    "color": "#ff6a00",
+    "lore": "Still warm. It has been warm since 2077.",
+    "anchor": [
+      0,
+      -750
+    ]
+  },
+  {
+    "id": "caldera-core",
+    "icon": "volcano",
+    "name": "Caldera Core",
+    "color": "#ffa800",
+    "lore": "Chipped off the volcano the city was poured over.",
+    "anchor": [
+      -450,
+      -750
+    ]
+  },
+  {
+    "id": "overvolt-bolt",
+    "icon": "electric_bolt",
+    "name": "Overvolt Bolt",
+    "color": "#ffee00",
+    "lore": "Hums at exactly the frequency of the city grid.",
+    "anchor": [
+      648.7,
+      -515.3
+    ]
+  },
+  {
+    "id": "toxin-spore",
+    "icon": "coronavirus",
+    "name": "Toxin Spore",
+    "color": "#b8ff00",
+    "lore": "Drifted out of the chem plant vents. Hold your breath.",
+    "anchor": [
+      -450,
+      -291
+    ]
+  },
+  {
+    "id": "photosynth-leaf",
+    "icon": "eco",
+    "name": "Photosynth Leaf",
+    "color": "#2bff4a",
+    "lore": "The last leaf that ever saw real sunlight.",
+    "anchor": [
+      -392.7,
+      330.7
+    ]
+  },
+  {
+    "id": "glitch-beetle",
+    "icon": "bug_report",
+    "name": "Glitch Beetle",
+    "color": "#00ffa6",
+    "lore": "Crawls out of corrupted firmware at 3 a.m.",
+    "anchor": [
+      828.7,
+      -163
+    ]
+  },
+  {
+    "id": "cryo-lattice",
+    "icon": "ac_unit",
+    "name": "Cryo Lattice",
+    "color": "#66f2ff",
+    "lore": "Frost that never melts, even in the acid rain.",
+    "anchor": [
+      0,
+      -750
+    ]
+  },
+  {
+    "id": "skywire-raven",
+    "icon": "raven",
+    "name": "Skywire Raven",
+    "color": "#00aeff",
+    "lore": "Nests in the power lines above the expressway.",
+    "anchor": [
+      -450,
+      182
+    ]
+  },
+  {
+    "id": "hydro-tear",
+    "icon": "water_drop",
+    "name": "Hydro Tear",
+    "color": "#2455ff",
+    "lore": "Fished out of the harbor. Still dripping.",
+    "anchor": [
+      -450,
+      700
+    ]
+  },
+  {
+    "id": "spliced-helix",
+    "icon": "genetics",
+    "name": "Spliced Helix",
+    "color": "#6a2bff",
+    "lore": "A gene patch nobody remembers writing.",
+    "anchor": [
+      -864.7,
+      694
+    ]
+  },
+  {
+    "id": "eclipse-moon",
+    "icon": "dark_mode",
+    "name": "Eclipse Moon",
+    "color": "#b000ff",
+    "lore": "A slice of the night the billboards never lit.",
+    "anchor": [
+      330.7,
+      -89.3
+    ]
+  },
+  {
+    "id": "phantom-owl",
+    "icon": "owl",
+    "name": "Phantom Owl",
+    "color": "#c98bff",
+    "lore": "Watches the alleys. Never blinks.",
+    "anchor": [
+      742,
+      536.7
+    ]
+  },
+  {
+    "id": "pixie-dust",
+    "icon": "auto_awesome",
+    "name": "Pixie Dust",
+    "color": "#ff22e0",
+    "lore": "What's left of a light show banned in three districts.",
+    "anchor": [
+      910,
+      492
+    ]
+  },
+  {
+    "id": "third-eye",
+    "icon": "visibility",
+    "name": "Third Eye",
+    "color": "#ff3d86",
+    "lore": "Shows you the route before the GPS does.",
+    "anchor": [
+      1003.3,
+      900
+    ]
+  },
+  {
+    "id": "chrome-sentry",
+    "icon": "robot_2",
+    "name": "Chrome Sentry",
+    "color": "#8fa8ff",
+    "lore": "Pressed from the bumpers of a thousand wrecks. Still on guard.",
+    "anchor": [
+      -644.7,
+      -469.3
+    ]
+  },
+  {
+    "id": "null-orbit",
+    "icon": "orbit",
+    "name": "Null Orbit",
+    "color": "#f2f7ff",
+    "lore": "Proof that nothing can go around in circles too.",
+    "anchor": [
+      -135.3,
+      -809.3
+    ]
+  },
+  {
+    "id": "rust-wheel",
+    "icon": "attractions",
+    "name": "Rust Wheel",
+    "color": "#ff9f1c",
+    "lore": "The fairground closed in 2061. The wheel still turns at midnight.",
+    "anchor": [
+      -450,
+      700
+    ]
+  },
+  {
+    "id": "tidal-surge",
+    "icon": "tsunami",
+    "name": "Tidal Surge",
+    "color": "#1ae0ff",
+    "lore": "Bottled the night the seawall almost broke.",
+    "anchor": [
+      85,
+      478.3
+    ]
+  },
+  {
+    "id": "sewer-king",
+    "icon": "pest_control_rodent",
+    "name": "Sewer King",
+    "color": "#9bff6b",
+    "lore": "Rules everything under the streets. Lost his crown to you.",
+    "anchor": [
+      -450,
+      700
+    ]
+  },
+  {
+    "id": "racers-helmet",
+    "icon": "sports_motorsports",
+    "name": "Racer's Helmet",
+    "color": "#ff3355",
+    "lore": "Found in a ditch off the Harbor Link. The racer never was.",
+    "anchor": [
+      -743.7,
+      116.3
+    ]
+  },
+  {
+    "id": "midnight-ramen",
+    "icon": "ramen_dining",
+    "name": "Midnight Ramen",
+    "color": "#ffb347",
+    "lore": "Best bowl in town. The stall only exists after 2 a.m.",
+    "anchor": [
+      116.3,
+      -465.3
+    ]
+  },
+  {
+    "id": "rogue-planet",
+    "icon": "planet",
+    "name": "Rogue Planet",
+    "color": "#7a5cff",
+    "lore": "A pocket-sized world that drifted off the star charts.",
+    "anchor": [
+      910,
+      115.7
+    ]
+  },
+  {
+    "id": "moonshot",
+    "icon": "rocket_launch",
+    "name": "Moonshot",
+    "color": "#ff5e00",
+    "lore": "One-way ticket off the runway. Nobody took the ride.",
+    "anchor": [
+      -450,
+      379.3
+    ]
+  },
+  {
+    "id": "loaded-die",
+    "icon": "casino",
+    "name": "Loaded Die",
+    "color": "#ff2d95",
+    "lore": "Always rolls a six. The casino wants it back.",
+    "anchor": [
+      592.3,
+      196.7
+    ]
+  },
+  {
+    "id": "white-rabbit",
+    "icon": "cruelty_free",
+    "name": "White Rabbit",
+    "color": "#ffe3f1",
+    "lore": "Follow it. Everyone else did.",
+    "anchor": [
+      -96.3,
+      58
+    ]
+  },
+  {
+    "id": "poison-apple",
+    "icon": "nutrition",
+    "name": "Poison Apple",
+    "color": "#a3ff00",
+    "lore": "Grown in a lab. One bite and the fairy tale is over.",
+    "anchor": [
+      647,
+      700
+    ]
+  },
+  {
+    "id": "bone-cage",
+    "icon": "rib_cage",
+    "name": "Bone Cage",
+    "color": "#7dffd9",
+    "lore": "What's left after a chrome-bone mod goes wrong.",
+    "anchor": [
+      -488.7,
+      807.7
+    ]
+  },
+  {
+    "id": "chrome-skull",
+    "icon": "skull",
+    "name": "Chrome Skull",
+    "color": "#c0c8ff",
+    "lore": "Polished by a thousand nervous thumbs.",
+    "anchor": [
+      -822.7,
+      -935.3
+    ]
+  },
+  {
+    "id": "dead-satellite",
+    "icon": "satellite_alt",
+    "name": "Dead Satellite",
+    "color": "#4dd2ff",
+    "lore": "Fell from orbit, still pinging home.",
+    "anchor": [
+      120,
+      -620
+    ]
+  },
+  {
+    "id": "skeleton-key",
+    "icon": "key",
+    "name": "Skeleton Key",
+    "color": "#ffd24d",
+    "lore": "Opens any door in the old city. Some shouldn't be.",
+    "anchor": [
+      -450,
+      700
+    ]
+  },
+  {
+    "id": "storm-cell",
+    "icon": "thunderstorm",
+    "name": "Storm Cell",
+    "color": "#5c7cff",
+    "lore": "A thunderstorm in a jar. Don't shake it.",
+    "anchor": [
+      -961.3,
+      -620
+    ]
+  },
+  {
+    "id": "ghost-hand",
+    "icon": "hand_bones",
+    "name": "Ghost Hand",
+    "color": "#d68bff",
+    "lore": "X-ray of a pickpocket who picked the wrong pocket.",
+    "anchor": [
+      -847.3,
+      -205.7
+    ]
+  },
+  {
+    "id": "pulse-heart",
+    "icon": "cardiology",
+    "name": "Pulse Heart",
+    "color": "#ff1f5a",
+    "lore": "Still beating. Nobody knows whose.",
+    "anchor": [
+      -217.7,
+      -229.3
+    ]
+  },
+  {
+    "id": "funnel-cloud",
+    "icon": "tornado",
+    "name": "Funnel Cloud",
+    "color": "#9ab8ff",
+    "lore": "The twister that skipped the city, bottled.",
+    "anchor": [
+      -450,
+      510.7
+    ]
+  },
+  {
+    "id": "crossed-katanas",
+    "icon": "swords",
+    "name": "Crossed Katanas",
+    "color": "#ff4dff",
+    "lore": "Two blades from a duel nobody won.",
+    "anchor": [
+      973.7,
+      273.7
+    ]
+  },
+  {
+    "id": "arcade-stick",
+    "icon": "joystick",
+    "name": "Arcade Stick",
+    "color": "#39ff88",
+    "lore": "From the last cabinet at the Neon Palace. High score: you.",
+    "anchor": [
+      247,
+      258
+    ]
+  },
+  {
+    "id": "dead-mans-step",
+    "icon": "foot_bones",
+    "name": "Dead Man's Step",
+    "color": "#b8a1ff",
+    "lore": "Footprints that never reached the other side.",
+    "anchor": [
+      -1105.7,
+      899.3
+    ]
+  },
+  {
+    "id": "gold-molar",
+    "icon": "dentistry",
+    "name": "Gold Molar",
+    "color": "#ffcc00",
+    "lore": "Pulled from a mob accountant. He talked anyway.",
+    "anchor": [
+      -916.3,
+      377.3
+    ]
+  },
+  {
+    "id": "wetware-brain",
+    "icon": "neurology",
+    "name": "Wetware Brain",
+    "color": "#ff85c8",
+    "lore": "Somebody's backup. Handle with care.",
+    "anchor": [
+      -247.7,
+      -750
+    ]
+  },
+  {
+    "id": "stim-shot",
+    "icon": "syringe",
+    "name": "Stim Shot",
+    "color": "#00ffd5",
+    "lore": "Keeps you awake for three nights. Don't.",
+    "anchor": [
+      -508,
+      -892.3
+    ]
+  },
+  {
+    "id": "rabbit-pill",
+    "icon": "pill",
+    "name": "Rabbit Pill",
+    "color": "#ff3b3b",
+    "lore": "Take it and see how deep the city goes.",
+    "anchor": [
+      19.3,
+      -192.3
+    ]
+  },
+  {
+    "id": "smog-lungs",
+    "icon": "pulmonology",
+    "name": "Smog Lungs",
+    "color": "#c6ff3d",
+    "lore": "A souvenir from the industrial district.",
+    "anchor": [
+      -529.3,
+      -156.7
+    ]
+  },
+  {
+    "id": "lucky-femur",
+    "icon": "femur",
+    "name": "Lucky Femur",
+    "color": "#fff08a",
+    "lore": "A street dog's treasure. It wants it back.",
+    "anchor": [
+      -450,
+      700
+    ]
+  },
+  {
+    "id": "ghost-chip",
+    "icon": "memory",
+    "name": "Ghost Chip",
+    "color": "#2effd0",
+    "lore": "Runs code nobody wrote.",
+    "anchor": [
+      399.3,
+      -713.7
+    ]
+  },
+  {
+    "id": "pirate-tower",
+    "icon": "cell_tower",
+    "name": "Pirate Tower",
+    "color": "#ff7a00",
+    "lore": "Broadcasts the station the city banned.",
+    "anchor": [
+      752.3,
+      -789.3
+    ]
+  },
+  {
+    "id": "solar-flare",
+    "icon": "flare",
+    "name": "Solar Flare",
+    "color": "#ffe600",
+    "lore": "Proof the sun still exists above the smog.",
+    "anchor": [
+      -377,
+      -750
+    ]
+  },
+  {
+    "id": "stolen-print",
+    "icon": "fingerprint",
+    "name": "Stolen Print",
+    "color": "#6ef0ff",
+    "lore": "The only fingerprint the police never matched.",
+    "anchor": [
+      -1071.7,
+      -95
+    ]
+  },
+  {
+    "id": "mad-flask",
+    "icon": "experiment",
+    "name": "Mad Flask",
+    "color": "#5dff00",
+    "lore": "Bubbling. Always bubbling.",
+    "anchor": [
+      471.7,
+      -280
+    ]
+  },
+  {
+    "id": "last-vinyl",
+    "icon": "album",
+    "name": "Last Vinyl",
+    "color": "#ff66c4",
+    "lore": "The only record left from before the streams.",
+    "anchor": [
+      593,
+      746.7
+    ]
+  },
+  {
+    "id": "borrowed-time",
+    "icon": "hourglass",
+    "name": "Borrowed Time",
+    "color": "#ffae00",
+    "lore": "Every grain is a second somebody owes.",
+    "anchor": [
+      910,
+      460.3
+    ]
+  },
+  {
+    "id": "iron-knight",
+    "icon": "chess_knight",
+    "name": "Iron Knight",
+    "color": "#a0b4ff",
+    "lore": "Took the queen in the tournament of '69. Never lost since.",
+    "anchor": [
+      0,
+      -750
+    ]
+  },
+  {
+    "id": "fortune-cookie",
+    "icon": "cookie",
+    "name": "Fortune Cookie",
+    "color": "#ffc266",
+    "lore": "The fortune inside says: turn left.",
+    "anchor": [
+      1061.3,
+      658.3
+    ]
+  },
+  {
+    "id": "game-over",
+    "icon": "sentiment_very_dissatisfied",
+    "name": "Game Over",
+    "color": "#ff5c8a",
+    "lore": "Insert coin to continue.",
+    "anchor": [
+      980,
+      -67
+    ]
+  }
+]

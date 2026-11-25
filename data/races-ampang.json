@@ -1,0 +1,1059 @@
+[
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "downtown-dash",
+    "name": "Downtown Dash",
+    "tier": 1,
+    "brief": "Once around the downtown blocks, every gate on the clock. Everybody starts here. Show me you won't stay here.",
+    "start": [
+      -279,
+      -696
+    ],
+    "route": [
+      [
+        64,
+        -696
+      ],
+      [
+        67,
+        -552
+      ],
+      [
+        -244,
+        -550
+      ],
+      [
+        -246,
+        -774
+      ],
+      [
+        -314,
+        -696
+      ]
+    ],
+    "rules": {
+      "pace": 46,
+      "slack": 12
+    }
+  },
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "diagonal-dive",
+    "name": "Diagonal Dive",
+    "tier": 1,
+    "brief": "One boulevard cuts the city corner to corner. Dive down it, then thread the pillars under the expressway.",
+    "start": [
+      -737,
+      -864
+    ],
+    "route": [
+      [
+        -533,
+        -646
+      ],
+      [
+        -453,
+        -561
+      ],
+      [
+        -324,
+        -409
+      ],
+      [
+        -90,
+        -413
+      ],
+      [
+        127,
+        -417
+      ]
+    ],
+    "rules": {
+      "pace": 46,
+      "slack": 12
+    }
+  },
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "eastside-loop",
+    "name": "Eastside Loop",
+    "tier": 1,
+    "brief": "The big sweeper around the east side, then back through the blocks. Keep your foot in it through the curve.",
+    "start": [
+      674,
+      -388
+    ],
+    "route": [
+      [
+        869,
+        -424
+      ],
+      [
+        952,
+        -203
+      ],
+      [
+        767,
+        -207
+      ],
+      [
+        566,
+        -224
+      ],
+      [
+        524,
+        -304
+      ],
+      [
+        524,
+        -388
+      ]
+    ],
+    "rules": {
+      "pace": 46,
+      "slack": 12
+    }
+  },
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "causeway-cannonball",
+    "name": "Causeway Cannonball",
+    "tier": 1,
+    "brief": "Straight down the causeway to the island, then a twist along the west shore. Point it and pull the trigger.",
+    "start": [
+      159,
+      73
+    ],
+    "route": [
+      [
+        608,
+        410
+      ],
+      [
+        534,
+        504
+      ],
+      [
+        643,
+        648
+      ],
+      [
+        634,
+        857
+      ]
+    ],
+    "rules": {
+      "pace": 46,
+      "slack": 12
+    }
+  },
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "the-oval",
+    "name": "The Oval",
+    "tier": 1,
+    "brief": "Two laps of the loop road by the airport. No lights, no traffic jams, no excuses. Just speed.",
+    "start": [
+      -108,
+      99
+    ],
+    "route": [
+      [
+        70,
+        395
+      ],
+      [
+        20,
+        560
+      ],
+      [
+        -120,
+        330
+      ],
+      [
+        -100,
+        100
+      ],
+      [
+        70,
+        395
+      ],
+      [
+        20,
+        560
+      ],
+      [
+        -120,
+        330
+      ],
+      [
+        -100,
+        100
+      ]
+    ],
+    "rules": {
+      "pace": 48,
+      "slack": 12
+    }
+  },
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "runway-lights",
+    "name": "Runway Lights",
+    "tier": 1,
+    "brief": "A lap around the airport fence, down to the south tip and back. The planes are grounded. You're not.",
+    "start": [
+      -400,
+      822
+    ],
+    "route": [
+      [
+        -406,
+        700
+      ],
+      [
+        -348,
+        700
+      ],
+      [
+        15,
+        858
+      ],
+      [
+        -124,
+        901
+      ],
+      [
+        -270,
+        910
+      ]
+    ],
+    "rules": {
+      "pace": 46,
+      "slack": 12
+    }
+  },
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "ladder-street",
+    "name": "Ladder Street",
+    "tier": 1,
+    "brief": "Zig-zag down the ladder blocks at the island's south end. Short, tight, and faster than it looks.",
+    "start": [
+      1030,
+      898
+    ],
+    "route": [
+      [
+        1127,
+        924
+      ],
+      [
+        910,
+        700
+      ],
+      [
+        910,
+        700
+      ],
+      [
+        876,
+        700
+      ],
+      [
+        857,
+        849
+      ],
+      [
+        900,
+        811
+      ],
+      [
+        1013,
+        795
+      ]
+    ],
+    "rules": {
+      "pace": 46,
+      "slack": 12
+    }
+  },
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "redline-relay",
+    "name": "Redline Relay",
+    "tier": 2,
+    "brief": "Underground checkpoint race through the north quarter. Every gate is on the clock. Try to keep up.",
+    "text": "Street race in the north quarter. Show up if you can keep up.",
+    "start": [
+      0,
+      -750
+    ],
+    "route": [
+      [
+        120,
+        -620
+      ],
+      [
+        750,
+        -850
+      ],
+      [
+        600,
+        -700
+      ],
+      [
+        350,
+        -800
+      ],
+      [
+        200,
+        -950
+      ]
+    ],
+    "rules": {
+      "pace": 55
+    }
+  },
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "grid-runner",
+    "name": "Grid Runner",
+    "tier": 2,
+    "brief": "The long way around downtown: square corners, long straights. Brake late or go home.",
+    "start": [
+      -349,
+      -852
+    ],
+    "route": [
+      [
+        135,
+        -852
+      ],
+      [
+        251,
+        -551
+      ],
+      [
+        -84,
+        -560
+      ],
+      [
+        -314,
+        -560
+      ],
+      [
+        -316,
+        -776
+      ],
+      [
+        -316,
+        -852
+      ]
+    ],
+    "rules": {
+      "pace": 52,
+      "slack": 10
+    }
+  },
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "crown-heights",
+    "name": "Crown Heights",
+    "tier": 2,
+    "brief": "Up the north ridge and back down through the heights. The view is great. You won't see it.",
+    "start": [
+      -217,
+      -750
+    ],
+    "route": [
+      [
+        0,
+        -750
+      ],
+      [
+        0,
+        -750
+      ],
+      [
+        -280,
+        -750
+      ],
+      [
+        -268,
+        -750
+      ],
+      [
+        0,
+        -750
+      ],
+      [
+        0,
+        -750
+      ]
+    ],
+    "rules": {
+      "pace": 52,
+      "slack": 10
+    }
+  },
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "seawall-sprint",
+    "name": "Seawall Sprint",
+    "tier": 2,
+    "brief": "From the north boulevard down the seawall road. Salt on the asphalt, sea on your left, clock in your face.",
+    "start": [
+      120,
+      -620
+    ],
+    "route": [
+      [
+        120,
+        -620
+      ],
+      [
+        635,
+        -850
+      ],
+      [
+        807,
+        -644
+      ],
+      [
+        869,
+        -424
+      ],
+      [
+        784,
+        -387
+      ]
+    ],
+    "rules": {
+      "pace": 52,
+      "slack": 10
+    }
+  },
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "bay-bridge-dash",
+    "name": "Bay Bridge Dash",
+    "tier": 2,
+    "brief": "Up the ramp, across the East Bay Bridge, down onto the island. The deck is wide open. Use all of it.",
+    "start": [
+      485,
+      12
+    ],
+    "route": [
+      [
+        642,
+        -18
+      ],
+      {
+        "at": [
+          760,
+          95
+        ],
+        "deck": "East Bay Bridge"
+      },
+      {
+        "at": [
+          950,
+          290
+        ],
+        "deck": "East Bay Bridge"
+      },
+      [
+        1106,
+        453
+      ],
+      [
+        910,
+        549
+      ]
+    ],
+    "rules": {
+      "pace": 52,
+      "slack": 10
+    }
+  },
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "ring-road",
+    "name": "Ring Road Rush",
+    "tier": 2,
+    "brief": "The island's ring road is one long curve. Find the line and never lift.",
+    "start": [
+      910,
+      199
+    ],
+    "route": [
+      [
+        910,
+        116
+      ],
+      [
+        910,
+        278
+      ],
+      [
+        910,
+        437
+      ],
+      [
+        910,
+        553
+      ],
+      [
+        910,
+        619
+      ],
+      [
+        910,
+        647
+      ]
+    ],
+    "rules": {
+      "pace": 52,
+      "slack": 10
+    }
+  },
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "midtown-underpass",
+    "name": "Midtown Underpass",
+    "tier": 2,
+    "brief": "Around midtown's back streets and under the highways. Tight gates, dark pillars. Don't kiss the concrete.",
+    "start": [
+      -48,
+      -216
+    ],
+    "route": [
+      [
+        152,
+        -213
+      ],
+      [
+        136,
+        -344
+      ],
+      [
+        -64,
+        -332
+      ],
+      [
+        -88,
+        -170
+      ],
+      [
+        -389,
+        -186
+      ],
+      [
+        -200,
+        6
+      ],
+      [
+        -45,
+        -46
+      ]
+    ],
+    "rules": {
+      "pace": 52,
+      "slack": 10
+    }
+  },
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "southside-slalom",
+    "name": "Southside Slalom",
+    "tier": 2,
+    "brief": "Left, right, left through the south side blocks. Every gate is a corner. Carry the speed.",
+    "start": [
+      -968,
+      727
+    ],
+    "route": [
+      [
+        -829,
+        724
+      ],
+      [
+        -792,
+        888
+      ],
+      [
+        -450,
+        700
+      ],
+      [
+        -450,
+        700
+      ],
+      [
+        -450,
+        700
+      ],
+      [
+        -450,
+        700
+      ],
+      [
+        -926,
+        800
+      ]
+    ],
+    "rules": {
+      "pace": 52,
+      "slack": 10
+    }
+  },
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "container-chase",
+    "name": "Container Chase",
+    "tier": 2,
+    "brief": "Around the container yards on the docks. Stacks on both sides, no room for mistakes.",
+    "start": [
+      -450,
+      700
+    ],
+    "route": [
+      [
+        -450,
+        700
+      ],
+      [
+        -450,
+        700
+      ],
+      [
+        -450,
+        700
+      ],
+      [
+        -450,
+        700
+      ],
+      [
+        -450,
+        700
+      ],
+      [
+        -450,
+        700
+      ]
+    ],
+    "rules": {
+      "pace": 52,
+      "slack": 10
+    }
+  },
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "west-side-weave",
+    "name": "West Side Weave",
+    "tier": 2,
+    "brief": "Block by block through the west side grid. Short straights, hard corners, harder walls.",
+    "start": [
+      -980,
+      -350
+    ],
+    "route": [
+      [
+        -885,
+        -328
+      ],
+      [
+        -883,
+        -242
+      ],
+      [
+        -1060,
+        -247
+      ],
+      [
+        -1134,
+        -204
+      ],
+      [
+        -1149,
+        -152
+      ],
+      [
+        -1104,
+        -56
+      ],
+      [
+        -1101,
+        8
+      ],
+      [
+        -450,
+        139
+      ]
+    ],
+    "rules": {
+      "pace": 52,
+      "slack": 10
+    }
+  },
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "westgate-run",
+    "name": "Westgate Run",
+    "tier": 2,
+    "brief": "From the shore road into the west side's back streets. Short blocks, sharp kinks, zero forgiveness.",
+    "start": [
+      -450,
+      145
+    ],
+    "route": [
+      [
+        -1044,
+        144
+      ],
+      [
+        -881,
+        160
+      ],
+      [
+        -893,
+        230
+      ],
+      [
+        -1015,
+        333
+      ],
+      [
+        -1144,
+        380
+      ],
+      [
+        -450,
+        472
+      ],
+      [
+        -1062,
+        562
+      ],
+      [
+        -993,
+        474
+      ]
+    ],
+    "rules": {
+      "pace": 52,
+      "slack": 10
+    }
+  },
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "hilltop-hairpins",
+    "name": "Hilltop Hairpins",
+    "tier": 3,
+    "brief": "The old hill roads fold back on themselves. Every gate is a hairpin, and every hairpin has a wall.",
+    "start": [
+      -450,
+      -750
+    ],
+    "route": [
+      [
+        -450,
+        -750
+      ],
+      [
+        -450,
+        -750
+      ],
+      [
+        -450,
+        -750
+      ],
+      [
+        -450,
+        -750
+      ],
+      [
+        -450,
+        -750
+      ],
+      [
+        -612,
+        -929
+      ]
+    ],
+    "rules": {
+      "pace": 50,
+      "slack": 10
+    }
+  },
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "island-grand-tour",
+    "name": "Island Grand Tour",
+    "tier": 3,
+    "brief": "The whole island, gate after gate, one clock. By the last one you'll know every corner by name.",
+    "start": [
+      689,
+      551
+    ],
+    "route": [
+      [
+        779,
+        535
+      ],
+      [
+        877,
+        472
+      ],
+      [
+        1007,
+        420
+      ],
+      [
+        1066,
+        583
+      ],
+      [
+        1013,
+        674
+      ],
+      [
+        1045,
+        761
+      ],
+      [
+        1122,
+        860
+      ],
+      [
+        910,
+        700
+      ],
+      [
+        910,
+        700
+      ],
+      [
+        885,
+        700
+      ],
+      [
+        727,
+        914
+      ],
+      [
+        643,
+        648
+      ]
+    ],
+    "rules": {
+      "pace": 58,
+      "slack": 8
+    }
+  },
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "harbor-link-sprint",
+    "name": "Harbor Link Sprint",
+    "tier": 3,
+    "brief": "Up onto the Harbor Link at the docks, and stay on the deck all the way to midtown. The street below doesn't count.",
+    "start": [
+      -450,
+      700
+    ],
+    "route": [
+      [
+        -450,
+        700
+      ],
+      {
+        "at": [
+          -690,
+          700
+        ],
+        "deck": "Harbor Link"
+      },
+      {
+        "at": [
+          -560,
+          330
+        ],
+        "deck": "Harbor Link"
+      },
+      {
+        "at": [
+          -300,
+          115
+        ],
+        "deck": "Harbor Link"
+      },
+      [
+        -12,
+        -216
+      ]
+    ],
+    "rules": {
+      "pace": 75,
+      "slack": 10
+    }
+  },
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "freeway-fury",
+    "name": "Freeway Fury",
+    "tier": 3,
+    "brief": "The West Shore Freeway, docks to the north end, flat out. Stay on the deck. The nitro is there for a reason.",
+    "start": [
+      -450,
+      700
+    ],
+    "route": [
+      {
+        "at": [
+          -450,
+          542
+        ],
+        "deck": "West Shore Freeway"
+      },
+      {
+        "at": [
+          -450,
+          76
+        ],
+        "deck": "West Shore Freeway"
+      },
+      {
+        "at": [
+          -450,
+          -385
+        ],
+        "deck": "West Shore Freeway"
+      },
+      [
+        -841,
+        -717
+      ]
+    ],
+    "rules": {
+      "pace": 80,
+      "slack": 10
+    }
+  },
+  {
+    "icon": "sports_esports",
+    "from": "rio",
+    "race": true,
+    "id": "coast-to-coast",
+    "name": "Coast to Coast",
+    "tier": 3,
+    "brief": "The big one: from the west docks to the east island, every district, one clock. Win this and I'll remember your name.",
+    "start": [
+      -450,
+      700
+    ],
+    "route": [
+      [
+        -450,
+        700
+      ],
+      [
+        -450,
+        700
+      ],
+      [
+        -450,
+        700
+      ],
+      [
+        -978,
+        943
+      ],
+      [
+        -829,
+        724
+      ],
+      [
+        -730,
+        888
+      ],
+      [
+        -559,
+        306
+      ],
+      [
+        -448,
+        188
+      ],
+      [
+        -141,
+        29
+      ],
+      [
+        -45,
+        -46
+      ],
+      [
+        125,
+        57
+      ],
+      [
+        608,
+        410
+      ],
+      [
+        534,
+        504
+      ]
+    ],
+    "rules": {
+      "pace": 58,
+      "slack": 8
+    }
+  }
+]

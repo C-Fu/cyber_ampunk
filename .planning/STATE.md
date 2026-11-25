@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-11-24)
 
 ## Current Position
 
-Phase: 8 (Mission, Race & Sigil Bounds Fixes) — Ready to plan
+Phase: 9 (End-to-End Verification & Polish) — Ready to plan
 Plan: —
 Status: In progress
-Last activity: 2026-11-25 — Phase 7 completed (Title Screen Dual-World Selector & Routing)
+Last activity: 2026-11-25 — Phase 8 completed (Mission, Race & Sigil Bounds Fixes)
 
 ## Performance Metrics
 
