@@ -9,7 +9,7 @@
 |---|---|---|---|
 | 7 | Title Screen Dual-World Selector & Routing | Split title screen Start button into `ENTER METRO` and `ENTER AMPANG` with seamless world switching | UI-01, UI-02, UI-03, UI-04 | Complete |
 | 8 | Mission, Race & Sigil Bounds Fixes | Audit and road-snap all out-of-bounds mission checkpoints, race gates, and sigils for Ampang | FIX-01, FIX-02, FIX-03, FIX-04 | Complete |
-| 9 | End-to-End Verification & Polish | Verify both worlds boot from title screen and all missions/tokens pass bounds & gameplay checks | VER-03, VER-04 |
+| 9 | End-to-End Verification & Polish | Verify both worlds boot from title screen and all missions/tokens pass bounds & gameplay checks | VER-03, VER-04 | Complete |
 
 ---
 
