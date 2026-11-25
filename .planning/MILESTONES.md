@@ -1,3 +1,26 @@
+# Milestones
+
+## Milestone v1.1: Title World Selector & Gameplay Bounds Fixes
+
+**Shipped:** 2026-11-25
+**Phases:** 3 (Phases 7–9)
+**Requirements Covered:** 10 / 10 (100%)
+**Audit Status:** Passed ([v1.1-MILESTONE-AUDIT.md](v1.1-MILESTONE-AUDIT.md))
+
+### Shipped Deliverables
+1. **Title Screen Dual-World Launch Buttons**:
+   - Split single `ENTER` button into `ENTER METRO` (cyan neon) and `ENTER AMPANG` (magenta neon) in `.intro-actions`.
+   - Preserved `Enter` key listener to launch default active world.
+2. **Dynamic World Routing**:
+   - `index-BF0aHqAk.js` bundle updated to support `?map=metro` and `?map=ampang` URL parameters.
+   - `toolkit/lib/serve.js` enhanced to route both worlds seamlessly.
+3. **Mission, Race & Sigil Bounds Snapping for Ampang**:
+   - 100% of missions, races, and sigils verified inside map bounds.
+   - All 16 mission points, 57 race gate points, and 20 sigil coordinates cleanly projected to nearest navigable Ampang road centerlines.
+   - Dynamic in-bundle dataset switching ensures 0 out-of-bounds coordinates in Ampang while preserving original Metro coordinates.
+
+---
+
 # Milestone v1.0: Initial Release & Ampang Map
 
 **Shipped:** 2026-11-24
