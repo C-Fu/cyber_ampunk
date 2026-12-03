@@ -64,6 +64,28 @@ Notes on deploy:
 - `builds/ampang` is the Ampang base; `builds/metro` is the pristine capture (`deploy --pristine`). Both are rebuilt by the verification gate, so a PASS always refers to freshly deployed output.
 - `tools/serve.mjs` is a deprecated shim that forwards to `toolkit serve` (it prints a deprecation notice to stderr).
 
+## Authoring geometry with forma (TOOL-01)
+
+Landmark geometry is authored in **Forma-Pipe** (`tools/landmarks/<name>.forma`) and compiled by
+`forma-3d@0.4.2`, a pinned devDependency spawned as a binary — no repo module imports it
+(GPL-3.0 dev-tool boundary; see README).
+
+| Step | Command |
+|---|---|
+| prove the tool | `npm run check:forma` (pin + headless CLI + MCP `initialize`/`tools/list` handshake) |
+| validate one part | `node tools/check-forma-part.js tools/landmarks/<name>.forma <part> <minTris> <maxTris>` |
+| compile + lint | `node toolkit/index.js forma-build tools/landmarks/<name>.forma --out assets-src/landmarks --name <twr_x\|sign_y> --mode lods --lod1 tools/landmarks/<name>-lod1.forma` |
+| merge into kit | `node tools/merge-into-kit.js --mod mods/ampang --src assets-src/landmarks/<name>.opt.glb` |
+
+Rules the pipeline enforces: names must be `<twr_|sign_|bld_>…` and must already exist in
+`tools/landmarks/data.js`; strict eval must leave every part watertight with `min y = 0`
+(ground contact); `_MATID` per primitive from the palette-band partition; one shared material;
+`EXT_meshopt_compression` + `KHR_mesh_quantization`; lod0 ≤ 27 680 tris and lod1 ≤ lod0.
+
+The forma MCP server (`forma-3d-mcp`) is registered **globally** in the user-level OpenCode
+config — `opencode mcp add forma -- npx -y -p forma-3d@0.4.2 forma-3d-mcp`; the repo does not
+depend on that registration.
+
 ## Map system essentials
 
 - Landmarks are **kit tower entries**, not standalone GLBs: `map.json landmarks.assets` must name towers in `kit.json`; geometry must exist in `kit.glb` (add to the kit, don't ship separate files).

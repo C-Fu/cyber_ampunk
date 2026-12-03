@@ -6,6 +6,7 @@
   "scripts": {
     "manifest": "node tools/capture-manifest.js",
     "check:capture": "node tools/check-capture.js",
+    "check:forma": "node tools/check-forma-install.js",
     "audit:capture": "node tools/audit-capture.js",
     "emit:schemas": "node tools/schemas/emit.js",
     "deobfuscate": "bash tools/deobfuscate.sh",
@@ -29,6 +30,7 @@
     "@gltf-transform/core": "^4.5.1",
     "@gltf-transform/extensions": "^4.5.1",
     "@gltf-transform/functions": "^4.5.1",
+    "forma-3d": "0.4.2",
     "ktx2tools": "^1.1.0",
     "meshoptimizer": "^1.3.0",
     "playwright-core": "^1.65.1"
