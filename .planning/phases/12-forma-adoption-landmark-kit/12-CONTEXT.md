@@ -32,6 +32,12 @@ Out of scope: increased density/ambience, station platform/canopy/stair detail a
 - **D-09:** `kit.json`, `map.json`, minimap and landuse are **regenerated from the generator seed/road graph** — no hand-edits to those files for landmark registration. New landmarks enter the generator's data tables and the regeneration is deterministic from the same seed.
 - **D-10:** **Name resolution is a hard gate**: GLB node name = `kit.json lods[].node` = `map.json landmarks.assets` = `kit.json towers[].name` (for towers), plus ground connection (`min y` at the surface) and `lintglb` clean.
 
+### Amendments (post-planning, user-confirmed 2026-12-04)
+- **D-11 (landmark stride):** the **engine is authoritative**: landmark stride is **6** (`[assetIdx, x, yOff, z, scale, rotY]`), as used by the captured bundle, `generate-map.js` and `generate-minimap.js`. Plan 12-05 corrects `map-schema.js`'s documented/validated stride 5 to 6 so the schema agrees with the engine — do not change the generator to stride 5.
+- **D-12 (asset naming):** **all landmark assets use the `twr_` prefix** — `twr_kl_tower`, `twr_saloma_link`, `twr_ampang_point`, `twr_lrt_cempaka`, `twr_lrt_cahaya`, `twr_lrt_pandan_indah`, `twr_batu_caves` — matching the existing `twr_klcc`/`twr_cube` convention. No `sign_` names.
+- **D-13 (forma licensing):** forma-3d is **GPL-3.0-or-later** and is accepted **as a dev tool only** (devDependency + spawned CLI; never linked into shipped game output). Record the license in the README/dev docs. No authoring-route change needed.
+- **D-14 (gltf-validator):** remains **optional** (D-04); not added to devDependencies. If it is absent the gate must report `skipped (not installed)` — not a silent pass.
+
 ### Claude's Discretion
 - The exact forma script format/style for each landmark, CSG composition, polygon budget within 2–8k, LOD1 reduction ratio, material names/`_MATID` mapping, emitter data in generator tables, minimap/landuse regeneration flags, code-checker MCP server entry shape, and the spike's first selection (which landmark is the proof).
 
