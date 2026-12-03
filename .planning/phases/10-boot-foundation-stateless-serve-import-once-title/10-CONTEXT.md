@@ -41,6 +41,11 @@ Out of scope: the automated boot/selection contract tests (Phase 11 — VER-01/0
 ### Clarity note
 - **D-15:** `ENTER AMPUNK` labelling; the world cards use the captured still imagery; the card layout is a designer decision left to implementation (the user accepted "Cyberpunk editorial" as a direction, not a pixel spec).
 
+### Amendments (post-planning, user-confirmed 2026-12-03)
+- **D-16 (amends D-11):** **Record-both-worlds** is the accepted interpretation. Research (`10-RESEARCH.md` §1) shows the bundle reads `?map=` once at module-eval into the constant `Rm` and requests `/maps/metro/*` or `/maps/ampang/*` directly (no `?map` on asset fetches). Therefore `toolkit serve` becomes a **plain static file server** resolving only the request path (drop `activeMap`, `/__map/` → 404, `?map=` whitelist on the document request only → 400 for others). `toolkit deploy --map <w>` is **additive**: it validates both `maps/metro/` and `maps/ampang/` exist in the build and records `maps` + `default` in `<build>/mod-manifest.json`; it does **not** rename/delete either tree (both cards must resolve in one build). Reversibility: reversible — deploy flags and a manifest file.
+- **D-17 (metro identity deferral):** Phase 10's hard gate is `toolkit verify --scenario boot|drive --map-name ampang`. `--map-name metro` is expected to fail today because `builds/ampang/maps/metro/map.json` declares Ampang data; this is a **known content-identity divergence owned by Phase 11**, recorded in the Phase 10 summary, and **not** a Phase 10 regression. Do not restore metro content in Phase 10.
+- **D-18 (entry pin):** the hashed bundle path lives as a single inline `data-entry="/assets/index-BF0aHqAk.js"` attribute on the shell's loader `script` (no new mod-config schema); `toolkit deploy` fails loudly if that entry file is missing from the build.
+
 ### Claude's Discretion
 - Exact HTML/CSS of the shell (grid, scanlines, focus rings), the precisely chosen still images, wording polish of taglines (must still reflect each world), the exact mechanic of the "one import()" (inline classic script + injected module element vs blob-free dynamic import), the serve resolution mechanism (D-11 option), error-message copy.
 
