@@ -163,9 +163,11 @@ function sourceCheck() {
 }
 
 // Every spelling a browser or a hand-written URL can use to reach the shell.
-// Post-normalisation the first six all resolve to the root index document; the
-// last two normalise away from it (`/index.html/index.html`, `/index/index.html`)
-// and are therefore NOT documents — asserted separately.
+// Post-normalisation the first seven all resolve to the root index document; the
+// last one (`/index.html/../index.html`) normalises back to the root too. The
+// separate NON_DOCUMENT_MISREADS list below holds spellings that must NOT be
+// misread as a document (a trailing-slash directory, and traversal spellings
+// built with `..`); see that list's comment for the exact paths.
 const DOCUMENT_SPELLINGS = [
   '/',
   '/index.html',
@@ -176,12 +178,15 @@ const DOCUMENT_SPELLINGS = [
   '/./',
   '/index.html/../index.html',
 ];
+// Spellings that must NOT be served as a document: a trailing-slash directory
+// (`/index.html/`), and POSIX/Windows traversal spellings that resolve back to
+// the root index but whose raw form must not be treated as a document request
+// (`/maps/metro/../index.html`, `/maps/metro/..\index.html`).
 const NON_DOCUMENT_MISREADS = ['/index.html/', '/maps/metro/../index.html', '/maps/metro/..\\index.html'];
 
 async function probe(port, opts = {}) {
   const requireBothWorlds = opts.requireBothWorlds !== false;
   const isFixture = !!opts.fixture;
-  const fixtureMap = (w) => JSON.stringify({ name: w, tag: w === 'ampang' ? 'aaaaaaaaaa' : 'bbbb' });
   const requests = [];
   const markers = {};
   const errors = [];
@@ -474,7 +479,6 @@ function makeTraversalServer(root) {
 }
 
 async function selfCheck() {
-  const os = require('node:os');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'serve-fixture-'));
   const root = fs.realpathSync.native(tmp);
   fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><title>shell</title>');

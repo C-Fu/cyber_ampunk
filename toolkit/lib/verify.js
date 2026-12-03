@@ -313,7 +313,7 @@ async function waitForShellReady(page, wantedWorld, timeoutMs = 30000) {
       bootStatusState: bootStatus ? bootStatus.getAttribute('data-state') : null,
       canvases: document.querySelectorAll('canvas').length,
     };
-    try { snap.probeAppends = window.__shellProbe ? window.__shellProbe.appends : null; } catch { snapshotHolds = null; }
+    try { snap.probeAppends = window.__shellProbe ? window.__shellProbe.appends : null; } catch { /* probeAppends stays unset */ }
     return snap;
   }, wantedWorld).catch(() => ({ hasShell: false, shellCount: 0, dataShell: null, dataReady: null, buttonCount: 0, bothWorldButtonsEnabled: false, bootStatusState: null, canvases: 0 }));
 }
@@ -1068,7 +1068,7 @@ async function verify(dir, opts = {}) {
       mapJsonFetches: markers.mapJsonFetches === 1,
       // Shell builds must hand off their static shell; a shell-less build is the
       // direct-URL path (its proof is the URL + map path, not a handoff).
-      shellHandedOff: shellExpected ? result.shellHandedOff === true : result.shellHandedOff === true,
+      shellHandedOff: result.shellHandedOff === true,
       metroLogPresent: markers.metroLogPresent,
     };
     if (scenario === 'drive') {
