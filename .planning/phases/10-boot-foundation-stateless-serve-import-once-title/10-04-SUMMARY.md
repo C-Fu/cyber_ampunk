@@ -197,7 +197,14 @@ Both routed trees are present (`maps/metro/*`, `maps/ampang/*`) — deploy accep
 
 (Drive screenshot inspected: speedometer 0 km/h / gear 1, minimap, NITRO hint, sigil signal, in-car on the Ampang map.)
 
-### `node toolkit/index.js verify builds/ampang --scenario boot --map-name metro --pretty` → **PASS** (content-identity divergence recorded, not fixed)
+### `node toolkit/index.js verify builds/ampang --scenario boot --map-name metro --pretty` → **PASS under the old self-comparison; now FAIL (D-17)** — see `10-REVIEW-FIX.md`
+
+> **Superseded by the review-fix (CR-02).** This captured output is the *old* behaviour, where
+> `mapNameMatches` compared `maps/metro/map.json` to itself. The marker now requires the served name
+> to equal the requested world, so this command reports `verdict:"FAIL"` with
+> `maps/metro serves "ampang" data, expected world "metro"` on `builds/ampang`. The metro *loading*
+> path is not broken (path 200, boots, shell handed off, HUD); the metro *tree* holds Ampang
+> data — the divergence Phase 11 resolves with a pristine `builds/metro`.
 
 ```json
 {
