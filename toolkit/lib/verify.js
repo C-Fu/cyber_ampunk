@@ -577,12 +577,22 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
   const settleMs = opts.settleMs || 3000;
   const preShell = { shellReady: false, shellDataShell: null, shellDataReady: null, bothWorldButtonsEnabled: false, bootStatusStateAtReady: null, shellWasPresentAtPick: false };
   const mapFetches = [];
+  // CR-01: count bundle fetches from the RAW request stream, NOT the URL-deduped
+  // collector. `singleBundleRequest` must count *executions* of the hashed entry
+  // (a second import of the identical `/assets/index-<hash>.js` URL is exactly
+  // the import-once failure it guards), and `attachCollector` collapses repeated
+  // URLs to one entry. Every classified request increments; a same-URL re-import
+  // therefore reads 2 and fails the marker.
+  let bundleFetchCount = 0;
   page.on('request', (r) => {
     // Full URL, not pathname: a second fetch of the same path (cache-busted) is a
     // second map load, and must be counted as one.
     let u = r.url();
-    try { const x = new URL(u); u = x.pathname + x.search; } catch {}
+    let pathname = u;
+    try { const x = new URL(u); u = x.pathname + x.search; pathname = x.pathname; } catch {}
     if (/^\/maps\/[^/]+\/map\.json(\?|$)/.test(u)) mapFetches.push(u);
+    // Same-URL re-import (CR-01): classify by pathname (query ignored), raw count.
+    if (isHashedEntry(pathname) || (opts.entryPath && pathname === opts.entryPath)) bundleFetchCount += 1;
   });
   let mapBodies = [];
   page.on('response', (resp) => {
@@ -683,7 +693,9 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
     audioRunning: audioInstances.length >= 1 && audioInstances.every((s) => s === 'running'),
     audioInstances: audioInstances.length >= 1,
     audioNodesCreated: engineNodes > 0,
-    singleBundleRequest: bundleHits.length === 1,
+    // CR-01: gate on the raw execution count (never the deduped URL list), so a
+    // second import of the SAME entry URL fails the marker.
+    singleBundleRequest: bundleFetchCount === 1,
     noRenavigation: navigationsAfterDocument <= 0,
     hudRevealed: hud.revealed === true,
   };
@@ -719,6 +731,9 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
       gpuAdapterRequests: gpuProbe.calls ? gpuProbe.calls.requestAdapter : 0,
       mapFetches: mapFetches.map((p) => ({ path: p })),
       otherWorldFetches: otherHits,
+      // CR-01: raw count of classified bundle requests (deduped distinct URLs in
+      // `bundleRequests` can be fewer — that is the false-PASS this guards).
+      bundleFetchCount,
       bundleRequests: bundleHits.map((e) => e.pathname),
     },
     requests: [...new Set(entries.map((e) => e.pathname))].sort(),
@@ -734,6 +749,14 @@ async function runDirectUrlProbe(ctx, servePort, screenshotDir, world, opts) {
     await page.addInitScript(gpuInitScript);
     await page.addInitScript(baseInitScript);
     const collector = attachCollector(page);
+    // CR-01: raw (non-deduped) bundle-fetch counter — a same-URL re-import on the
+    // direct-URL path must also fail singleBundleRequest.
+    let bundleFetchCount = 0;
+    page.on('request', (r) => {
+      let pathname = r.url();
+      try { pathname = new URL(r.url()).pathname; } catch {}
+      if (isHashedEntry(pathname) || (opts.entryPath && pathname === opts.entryPath)) bundleFetchCount += 1;
+    });
     const url = `http://localhost:${servePort}/?map=${world}&nointro`;
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     const shellAtLoad = await page.evaluate(() => document.querySelectorAll('#title-shell').length).catch(() => -1);
@@ -749,7 +772,8 @@ async function runDirectUrlProbe(ctx, servePort, screenshotDir, world, opts) {
     const navigations = collector.navigations.filter((u) => !/^(about:|data:)/.test(u) && u !== url).length;
     const markers = {
       noShellOnDirect: shellAtLoad === 0 && shellAfter === 0,
-      singleBundleRequest: bundleHits.length === 1,
+      // CR-01: raw execution count (see runSelectScenario) — same-URL re-import fails.
+      singleBundleRequest: bundleFetchCount === 1,
       mapJsonFetches: pathHits.length === 1,
       mapPathMatches: pathHits.length === 1 && otherHits.length === 0,
       hudRevealed: hud.revealed === true,
@@ -766,6 +790,7 @@ async function runDirectUrlProbe(ctx, servePort, screenshotDir, world, opts) {
         hudRevealed: hud.revealed,
         mapFetches: pathHits.map((e) => ({ path: e.pathname, status: e.status })),
         otherWorldFetches: otherHits.map((e) => e.pathname),
+        bundleFetchCount,
         bundleRequests: bundleHits.map((e) => e.pathname),
         gpuAdapterRequests: gpuProbe.calls ? gpuProbe.calls.requestAdapter : 0,
         navigations: collector.navigations.slice(),
@@ -1133,7 +1158,7 @@ function titleDetail(name, r) {
     case 'audioRunning': return `AudioContext states ${JSON.stringify(r.probe && r.probe.audioStates)} (instances ${r.markers.audioInstances})`;
     case 'audioInstances': return `AudioContext instances ${r.probe && r.probe.audioStates ? r.probe.audioStates.length : 0}`;
     case 'audioNodesCreated': return `counts ${JSON.stringify(r.probe && r.probe.audioNodeCounts)}`;
-    case 'singleBundleRequest': return `bundle requests ${JSON.stringify(r.probe && r.probe.bundleRequests)}`;
+    case 'singleBundleRequest': return `bundle fetch executions ${r.probe && r.probe.bundleFetchCount}, distinct URLs ${JSON.stringify(r.probe && r.probe.bundleRequests)} (expected 1 execution)`;
     case 'noRenavigation': return `navigations ${JSON.stringify(r.probe && r.probe.navigations)}`;
     case 'hudRevealed': return 'the HUD never appeared';
     default: return '';
@@ -1154,7 +1179,7 @@ async function runDirectUrlScenario(ctx, servePort, screenshotDir, opts, runId) 
       if (value !== true) {
         const detail = name === 'mapJsonFetches' || name === 'mapPathMatches'
           ? `map fetches ${JSON.stringify(r.probe.mapFetches)} other worlds ${JSON.stringify(r.probe.otherWorldFetches)}`
-          : name === 'singleBundleRequest' ? `bundle requests ${JSON.stringify(r.probe.bundleRequests)}`
+          : name === 'singleBundleRequest' ? `bundle fetch executions ${r.probe.bundleFetchCount}, distinct URLs ${JSON.stringify(r.probe.bundleRequests)} (expected 1 execution)`
             : name === 'noShellOnDirect' ? `#title-shell count at load=${r.probe.shellAtLoad}, after HUD=${r.probe.shellAfter}`
               : name === 'noRenavigation' ? `navigations ${JSON.stringify(r.probe.navigations)}`
                 : name === 'gpuAdapterRequested' ? `navigator.gpu.requestAdapter calls=${r.probe.gpuAdapterRequests}` : '';

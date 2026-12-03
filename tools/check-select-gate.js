@@ -1,11 +1,13 @@
-// Negative self-checks for the selection gate (VER-02, BOOT-04). Four runs on
+// Negative self-checks for the selection gate (VER-02, BOOT-04). Five runs on
 // copies under gitignored builds/ — never on builds/ampang itself:
-//   control        clean build           → PASS
-//   double-import  a second bundle import → FAIL on singleBundleRequest
-//   silent-audio   audio node creation thrown away → FAIL on audioNodesCreated
-//                  (map/audio-boot must still succeed, so the failure is attributable)
-//   swapped-worlds maps/ampang holds the metro map → FAIL on mapNameMatches
-//                  while the path still resolves.
+//   control          clean build           → PASS
+//   double-import    a second, distinct-URL bundle import → FAIL on singleBundleRequest
+//   same-url-reimport  two requests to the IDENTICAL bundle URL (CR-01: the
+//                    deduped collector used to collapse them and PASS) → FAIL
+//   silent-audio     audio node creation thrown away → FAIL on audioNodesCreated
+//                    (map/audio-boot must still succeed, so the failure is attributable)
+//   swapped-worlds   maps/ampang holds the metro map → FAIL on mapNameMatches
+//                    while the path still resolves.
 const fs = require('node:fs');
 const path = require('node:path');
 const process = require('node:process');
@@ -15,6 +17,10 @@ const SRC = path.join('builds', 'ampang');
 const CASES = {
   // Injected before the shell's boot loader runs (two modules => two bundle fetches).
   'double-import': path.join('builds', 'verify-neg-double-import'),
+  // CR-01: two requests to the IDENTICAL bundle URL (no distinct URL at all). The
+  // deduped collector collapses them to one entry and the OLD marker PASSed; the
+  // raw execution count must now fail it.
+  'same-url-reimport': path.join('builds', 'verify-neg-same-url'),
   'silent-audio': path.join('builds', 'verify-neg-silent-audio'),
   // The ampang URL serves a tree whose map.json declares a different world:
   // the path resolves, the content is not the requested world.
@@ -27,10 +33,12 @@ function copyDir(from, to) {
 }
 
 // 1. Import-once is bypassed: the real boot loader stays untouched, and every
-//    world pick ALSO dispatches a second, independent module import of the same
-//    pinned entry (a click listener registered before one on `button.intro-
-//    button`). That is the "import again on the pick" failure import-once exists
-//    to prevent, and it is a second bundle request in the same task.
+//    world pick ALSO dispatches two independent module imports of the same pinned
+//    entry (a click listener registered before one on `button.intro-button`) —
+//    one at the EXACT same URL as the boot import (CR-01: the same-URL re-import
+//    the old URL-deduped collector collapsed to one entry) and one cache-busted
+//    (?reimport) as a distinct URL. Both are second bundle executions; the raw
+//    request counter the gate now reads must see more than one.
 function makeDoubleImport(file, entry) {
   const html = fs.readFileSync(file, 'utf8');
   const driver = `<script>
@@ -38,14 +46,20 @@ function makeDoubleImport(file, entry) {
     document.addEventListener('click', function (ev) {
       var b = ev.target && ev.target.closest ? ev.target.closest('button.intro-button[data-world]') : null;
       if (!b) return;
-      var el = document.createElement('script');
-      el.type = 'module';
-      // A second import of the same specifier is deduped by the module map; the
-      // "import again" failure a build regresses into is a genuinely new module
-      // request, so the fixture asks for the same entry under a fresh URL. It is
-      // still the bundle: the gate counts bundle requests, not module instances.
-      el.textContent = 'import(' + JSON.stringify(${JSON.stringify(entry)} + '?reimport') + ');';
-      document.body.appendChild(el);
+      // (a) CR-01 case: two network REQUESTS to the IDENTICAL entry URL. A plain
+      // second \`import()\` of the same specifier is folded by the browser module
+      // map into one fetch, so the "same URL counted twice" defect is reproduced
+      // deterministically with two \`fetch()\`es of the exact bundle URL (e.g. a
+      // duplicate modulepreload/preload next to the import). Both are requests for
+      // the hashed entry; URL-dedup folded them to one and the old marker PASSed.
+      fetch(${JSON.stringify(entry)}).catch(function () {});
+      fetch(${JSON.stringify(entry)}).catch(function () {});
+      // (b) distinct-URL case: the pre-existing cache-busted import, kept so the
+      // suite also proves a genuinely new URL counts as a second bundle fetch.
+      var rebust = document.createElement('script');
+      rebust.type = 'module';
+      rebust.textContent = 'import(' + JSON.stringify(${JSON.stringify(entry)} + '?reimport') + ');';
+      document.body.appendChild(rebust);
     }, true);
   })();
 </script>`;
@@ -54,6 +68,29 @@ function makeDoubleImport(file, entry) {
   // listener fires before the shell's own pick handler.
   const at = html.lastIndexOf('</script>');
   if (at === -1) throw new Error('double-import fixture: no script to anchor the driver');
+  const cut = at + '</script>'.length;
+  fs.writeFileSync(file, html.slice(0, cut) + '\n' + driver + html.slice(cut));
+}
+
+// 1b. CR-01 exact regression: on the pick, request the IDENTICAL bundle URL twice
+//    (no cache-buster, no distinct URL). The browser module map folds a repeat
+//    import() into one fetch, so this uses two fetch()es of the exact hashed entry
+//    — two real network requests to one URL. The old URL-deduped collector saw a
+//    single distinct URL and PASSed; the raw execution count must now FAIL.
+function makeSameUrlReimport(file, entry) {
+  const html = fs.readFileSync(file, 'utf8');
+  const driver = `<script>
+  (function () {
+    document.addEventListener('click', function (ev) {
+      var b = ev.target && ev.target.closest ? ev.target.closest('button.intro-button[data-world]') : null;
+      if (!b) return;
+      fetch(${JSON.stringify(entry)}).catch(function () {});
+      fetch(${JSON.stringify(entry)}).catch(function () {});
+    }, true);
+  })();
+</script>`;
+  const at = html.lastIndexOf('</script>');
+  if (at === -1) throw new Error('same-url fixture: no script to anchor the driver');
   const cut = at + '</script>'.length;
   fs.writeFileSync(file, html.slice(0, cut) + '\n' + driver + html.slice(cut));
 }
@@ -98,6 +135,8 @@ function makeSwappedWorlds(dir) {
 
   copyDir(SRC, CASES['double-import']);
   makeDoubleImport(path.join(CASES['double-import'], 'index.html'), entry);
+  copyDir(SRC, CASES['same-url-reimport']);
+  makeSameUrlReimport(path.join(CASES['same-url-reimport'], 'index.html'), entry);
   copyDir(SRC, CASES['silent-audio']);
   makeSilentAudio(path.join(CASES['silent-audio'], 'index.html'));
   copyDir(SRC, CASES['swapped-worlds']);
@@ -106,12 +145,14 @@ function makeSwappedWorlds(dir) {
   const run = async (dir) => verify(dir, { scenario: 'select', mapName: 'ampang' });
   const control = await run(SRC);
   const doubleImport = await run(CASES['double-import']);
+  const sameUrl = await run(CASES['same-url-reimport']);
   const silentAudio = await run(CASES['silent-audio']);
   const swapped = await run(CASES['swapped-worlds']);
 
   const cases = [
     { case: 'control', build: SRC, verdict: control.verdict, markers: control.markers, errors: control.errors },
-    { case: 'double-import', build: CASES['double-import'], verdict: doubleImport.verdict, markers: doubleImport.markers, errors: doubleImport.errors, bundleRequests: doubleImport.probe && doubleImport.probe.bundleRequests },
+    { case: 'double-import', build: CASES['double-import'], verdict: doubleImport.verdict, markers: doubleImport.markers, errors: doubleImport.errors, bundleFetchCount: doubleImport.probe && doubleImport.probe.bundleFetchCount, bundleRequests: doubleImport.probe && doubleImport.probe.bundleRequests },
+    { case: 'same-url-reimport', build: CASES['same-url-reimport'], verdict: sameUrl.verdict, markers: sameUrl.markers, errors: sameUrl.errors, bundleFetchCount: sameUrl.probe && sameUrl.probe.bundleFetchCount, bundleRequests: sameUrl.probe && sameUrl.probe.bundleRequests },
     { case: 'silent-audio', build: CASES['silent-audio'], verdict: silentAudio.verdict, markers: silentAudio.markers, errors: silentAudio.errors, audioNodeCounts: silentAudio.probe && silentAudio.probe.audioNodeCounts },
     { case: 'swapped-worlds', build: CASES['swapped-worlds'], verdict: swapped.verdict, markers: swapped.markers, errors: swapped.errors, observedMapName: swapped.observedMapName, declaredMapName: swapped.declaredMapName },
   ];
@@ -121,7 +162,19 @@ function makeSwappedWorlds(dir) {
   check('control PASS', control.verdict === 'PASS', `verdict=${control.verdict}`);
   check('double-import FAIL', doubleImport.verdict === 'FAIL', `verdict=${doubleImport.verdict}`);
   check('double-import singleBundleRequest === false', doubleImport.markers.singleBundleRequest === false,
-    `singleBundleRequest=${doubleImport.markers.singleBundleRequest} requests=${JSON.stringify(doubleImport.probe && doubleImport.probe.bundleRequests)}`);
+    `singleBundleRequest=${doubleImport.markers.singleBundleRequest} fetchCount=${doubleImport.probe && doubleImport.probe.bundleFetchCount} requests=${JSON.stringify(doubleImport.probe && doubleImport.probe.bundleRequests)}`);
+  // CR-01: the same-URL repeats must be COUNTED as executions, not collapsed to
+  // distinct URLs — the raw counter is the thing that made this marker fail.
+  check('double-import bundleFetchCount >= 2 (same-URL repeats counted)',
+    typeof (doubleImport.probe && doubleImport.probe.bundleFetchCount) === 'number' && doubleImport.probe.bundleFetchCount >= 2,
+    `fetchCount=${doubleImport.probe && doubleImport.probe.bundleFetchCount}`);
+  // CR-01 exact regression: two requests to the IDENTICAL URL. Distinct-URL list
+  // must stay length 1 (they are one URL); only the raw count exposes the repeat.
+  check('same-url-reimport FAIL', sameUrl.verdict === 'FAIL', `verdict=${sameUrl.verdict}`);
+  check('same-url-reimport singleBundleRequest === false', sameUrl.markers.singleBundleRequest === false,
+    `singleBundleRequest=${sameUrl.markers.singleBundleRequest} fetchCount=${sameUrl.probe && sameUrl.probe.bundleFetchCount} distinctUrls=${JSON.stringify(sameUrl.probe && sameUrl.probe.bundleRequests)}`);
+  check('same-url-reimport bundleFetchCount >= 2', (sameUrl.probe && sameUrl.probe.bundleFetchCount) >= 2,
+    `fetchCount=${sameUrl.probe && sameUrl.probe.bundleFetchCount}`);
   check('silent-audio FAIL', silentAudio.verdict === 'FAIL', `verdict=${silentAudio.verdict}`);
   check('silent-audio audioNodesCreated === false', silentAudio.markers.audioNodesCreated === false,
     `audioNodesCreated=${silentAudio.markers.audioNodesCreated} counts=${JSON.stringify(silentAudio.probe && silentAudio.probe.audioNodeCounts)}`);
@@ -138,6 +191,7 @@ function makeSwappedWorlds(dir) {
     positives: {
       control: control.verdict,
       'double-import': doubleImport.verdict,
+      'same-url-reimport': sameUrl.verdict,
       'silent-audio': silentAudio.verdict,
       'swapped-worlds': swapped.verdict,
     },
