@@ -1,37 +1,38 @@
 ---
-gsd_state_version: "1.0"
-milestone: v1.1
-milestone_name: Title World Selector & Gameplay Bounds Fixes
-status: complete
-last_updated: "2026-11-25T02:13:00.000Z"
-last_activity: 2026-11-25
+gsd_state_version: 1.0
+milestone: v2.0
+milestone_name: Title-First Boot & Ampang Map v2
+status: planning
+last_updated: "2026-12-03T10:10:17.905Z"
+last_activity: 2026-12-03
 progress:
-  total_phases: 3
-  completed_phases: 3
-  total_plans: 3
-  completed_plans: 3
-  percent: 100
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-11-25)
+See: .planning/PROJECT.md (updated 2026-12-03)
 
 **Core value:** Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the unmodified captured game build.
-**Current focus:** Milestone v1.1 Complete
+**Current focus:** Defining v2.0 requirements (Title-First Boot & Ampang Map v2)
 
 ## Current Position
 
-Phase: 9 (End-to-End Verification & Polish) — COMPLETE
-Plan: 1 of 1 complete
-Status: Complete (All 3 Phases Finished)
-Last activity: 2026-11-25 — Milestone v1.1 completed and verified end-to-end
+Phase: Not started (defining requirements)
+Plan: —
+Status: Defining requirements
+Last activity: 2026-12-03 — Milestone v2.0 started
 
 ## Performance Metrics
 
 **Velocity:**
+
 - Total plans completed: 21
 - Total phases completed: 6 / 6
 

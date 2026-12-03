@@ -8,15 +8,19 @@ A modding project for the captured "Threejs-Punk Drive" cyberpunk driving game (
 
 Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the unmodified captured game build — the map must load and be playable in the existing game without patching its bundle logic.
 
-## Current Milestone: v1.1 Title World Selector & Gameplay Bounds Fixes
+## Current Milestone: v2.0 Title-First Boot & Ampang Map v2
 
-**Goal:** Enable direct world selection (Metro vs Ampang) from the title screen and ensure all missions, checkpoints, and tokens are reachable and within map bounds.
+**Goal:** Make the title screen the true first thing the player sees — no 3D preload, no page reset when choosing a world, and deterministic content after the pick — then enrich the Ampang district with KL landmarks and dense cyberpunk detail authored with forma instead of Blender.
 
 **Target features:**
-- Dual-world launch buttons on title screen ("ENTER METRO" and "ENTER AMPANG")
-- Dynamic map loading / switching via URL query parameter or localStorage with serve-time router integration
-- Mission route and checkpoint bounds validation & clamping for both Metro and Ampang
-- Sigil (token) position adaptation / localized placement within Ampang map bounds
+- Title-first bootstrap: static title renders with no WebGPU renderer and no map.json/city-kit fetch
+- Click METRO / AMPUNK boots the chosen world in place (no `location.href` reload, no title re-init)
+- Deterministic map content after selection (fixes "wrong content after reload")
+- Display-only rename: button reads ENTER AMPUNK; internal world id stays `ampang` (`?map=ampang`, `/maps/ampang`)
+- Forma adoption: MCP server registered in OpenCode config + `forma-3d` dev dependency for headless GLB build/validate
+- New landmarks: KL Tower, Saloma Link, Ampang streetscape (Ampang Point, LRT station signage), Batu Caves (Murugan statue + rainbow stairs)
+- Polish: neon & signage density, building density & variation, detailed LRT stations with moving trains, street props & ambience
+- Minimap/landuse regenerated to match new geometry; bounds and placement remain valid
 
 ## Requirements
 
@@ -36,26 +40,33 @@ Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the unmodifi
 - ✓ Ampang/KLCC map v1: Jalan Ampang spine, street grid, LRT corridor, Petronas Twin Towers — Phase 6
 - ✓ Procedural minimap & landuse generation (zero-dependency PNG encoder) — Phase 6
 - ✓ Serve-time router for live map switching via `/__map/<name>` — Phase 6
+- ✓ Title screen dual-world selector (`ENTER METRO` / `ENTER AMPANG`) + `?map=` world routing — Phase 7
+- ✓ Ampang bounds snapping for 17 missions, 23 races, 54 sigils to navigable road centerlines — Phase 8
+- ✓ End-to-end verification of dual-world boot and bounds (100% of v1.1 requirements) — Phase 9
 
 ### Active
 
 <!-- Current scope. Building toward these. -->
 
-- [ ] Title screen UI split: "ENTER METRO" and "ENTER AMPANG" buttons with responsive cyberpunk styling
-- [ ] In-browser / query-param world switching (`?map=metro` / `?map=ampang`) integrated with the serve router
-- [ ] Mission waypoint and checkpoint bounds audit & bounds clamping for Ampang map
-- [ ] Sigil (token) relocation / placement fix ensuring all 54 sigils are reachable on road/walkway surfaces within map bounds
-- [ ] Comprehensive verification test suite verifying boot, title selection, and mission/sigil placement across both worlds
+- [ ] Title-first bootstrap: title renders before any 3D/map initialization
+- [ ] In-place world selection (no page reload / reset), with deterministic map content afterwards
+- [ ] Display-only "AMPUNK" world label (internal id remains `ampang`)
+- [ ] Forma MCP + repo tooling replaces Blender for landmark authoring
+- [ ] KL landmarks: KL Tower, Saloma Link, Ampang streetscape, Batu Caves
+- [ ] Density/ambience polish: neon, signage, buildings, LRT stations + trains, props, rain
+- [ ] Minimap/landuse regeneration matching new geometry
+- [ ] In-browser verification (toolkit verify + screenshots) for boot order and asset routing
 
 ### Out of Scope
 
 <!-- Explicit boundaries. Includes reasoning to prevent re-adding. -->
 
 - Patching the game's minified bundle logic — map changes go through data + assets (kit.glb, map.json), keeping the build byte-identical where possible
-- New missions/dialogue/NPC content — deferred to v2; map only for v1
-- Vehicle mods (liveries, Malaysian car styles) — deferred to v2
+- New missions/dialogue/NPC content — deferred; v2.0 is boot flow + map visuals
+- Vehicle mods (Malaysian liveries, custom car rigs) — deferred beyond v2.0
+- Rewriting existing metro mission/sigil lore into KL flavour — deferred
 - Redistributing the game or mods publicly — captured assets remain the original authors' (Anderson Mancini / Sunag); personal study/mod use only
-- Source rebuild from upstream threejs-conference — cleaner long-term but too much work for v1; keep as fallback if data-driven modding hits a wall
+- Source rebuild from upstream threejs-conference — cleaner long-term but too much work; keep as fallback if data-driven modding hits a wall
 
 ## Context
 
@@ -66,14 +77,18 @@ Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the unmodifi
 - Voice line filenames are FNV-1a hashes of `npcId|lineText`; assets referenced by hashed chunk names that change per rebuild.
 - Historical network blocker (Fortinet proxy MITM) is gone; threejspunk.com is directly reachable for future re-captures.
 - Engine docs will live in `.planning/research/` + `docs/`, formatted as Markdown + JSON schemas that tooling validates against.
+- **Boot order (v2.0 finding):** the bundle sizes the renderer from `?map=` before boot and always fetches `/maps/metro/*` first; `chooseWorld` in the intro overlay sets `?map=<w>` and does `location.href = ...` when the choice differs from the current world, which reloads the whole page. The serve router (`toolkit/lib/serve.js`) keeps a module-level `activeMap` — a process-global — so concurrent or reordered requests can swap worlds mid-load, matching the "wrong content after reload" symptom.
+- The Ampang map is generated by `tools/generate-map.js` (~500 lines, seeded `mulberry32`) which writes `map.json`, minimap and landuse; kit assets live under `mods/ampang/overlay/models/game/city/`.
+- World-facing label is **AMPUNK**; the internal id stays `ampang` so existing URLs, serve routes and data files keep working.
 
 ## Constraints
 
-- **Tech stack**: Node.js tooling (matches existing scripts); MCP server in Node; Blender (GLB/KTX2 export) for asset authoring; game build stays as captured (no rebuild).
+- **Tech stack**: Node.js tooling (matches existing scripts); MCP server in Node; **forma (`forma-3d`, MCP + CLI)** for landmark/kit mesh authoring (replaces Blender); game build stays as captured (no rebuild).
 - **Compatibility**: All map/data mods must load in the captured build unchanged — formats must match exactly what the bundle's loaders expect (validated via verification scripts + boot test).
 - **Legal/ownership**: Game assets and bundle are third-party copyrighted work; mods are for personal use; no public redistribution.
 - **Fragility**: Hashed filenames and WASM decoders are version-pinned; a future live-site rebuild invalidates bundle-derived knowledge — docs must record bundle offsets/names alongside semantic meaning.
-- **Performance**: New map must keep the game's draw-call/budget conventions (city-kit instancing, KTX2 textures) or it won't run smoothly on WebGPU.
+- **Performance (v2.0)**: Map v2 additions must stay within the captured build's draw-call budget — the title screen must not pay for world loading, and new kit pieces use instancing + KTX2 or GLB PBR.
+- **Tooling license**: forma is GPL-3.0 — used as a dev/build tool only; nothing from it is redistributed inside the game build.
 
 ## Key Decisions
 
@@ -84,7 +99,11 @@ Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the unmodifi
 | Full engine reference docs (not just map pipeline) | Deep understanding enables feature/expansion work beyond v1 | — Pending |
 | Docs as Markdown + machine-readable JSON schemas | Schemas let tooling validate mods; docs readable by agents and humans | — Pending |
 | Map-first sequencing: build map pipeline + just-in-time tooling, deepen docs in parallel | Sees the Ampang map working ASAP while building the foundation | — Pending |
-| Map only for v1 (missions/vehicles deferred to v2) | Reduce risk; prove the map pipeline before expanding content scope | — Pending |
+| Map only for v1 (missions/vehicles deferred to v2) | Reduce risk; prove the map pipeline before expanding content scope | ✓ Good |
+| Author landmarks with forma instead of Blender in v2.0 | ~90% smaller install, faster eval, first-class MCP + CLI, deterministic GLB export; B-rep boolean/subsurf coverage is enough for architectural kit | — Pending |
+| Title-first boot: defer all 3D/map init until a world is chosen | Removes wasted metro preload and makes world choice explicit | — Pending |
+| Display-only AMPUNK rename; keep `ampang` as the internal id | Avoids churn across URLs, serve routes, data files and tests | — Pending |
+| Minimap/landuse regenerated from generator data | Keeps in-game maps faithful to new geometry | — Pending |
 
 ## Evolution
 
@@ -104,4 +123,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-11-25 for Milestone v1.1 initialization*
+*Last updated: 2026-12-03 for Milestone v2.0 initialization*
