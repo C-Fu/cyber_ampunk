@@ -290,8 +290,18 @@ async function probe(port, opts = {}) {
   let worldPathIsolation = null;
   if (!requireBothWorlds || !ampangTree) {
     const why = !requireBothWorlds ? 'requireBothWorlds=false' : 'no maps/ampang tree in this build';
-    warnings.push(`worldPathIsolation skipped — ${why}`);
+    // WR-07: an explicitly SKIPPED isolation marker is NOT a pass. Mark it null
+    // (never `true`) and — when this build genuinely ships one world — report an
+    // `insufficient` status that a two-world gate must treat as blocking. The
+    // statelessness assertion is the core of BOOT-05; silence is not proof.
     markers.worldPathIsolationSkipped = why;
+    markers.worldPathIsolation = null;
+    warnings.push(`worldPathIsolation skipped — ${why}`);
+    // A single-world build (no maps/ampang tree) cannot prove cross-world
+    // isolation, but a gate that REQUIRES both worlds must never accept the skip.
+    if (requireBothWorlds && !ampangTree) {
+      errors.push(`insufficient: worldPathIsolation could not be proven — ${why} (a two-world gate requires it)`);
+    }
   } else {
     const fpOf = (r) => r.body.length + ':' + (r.body.length ? r.body.charCodeAt(0) + r.body.charCodeAt(r.body.length - 1) + r.body.charCodeAt(Math.floor(r.body.length / 2)) : 0);
     const base = {};

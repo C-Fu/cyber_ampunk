@@ -50,11 +50,18 @@ async function runServeContract(dir) {
     // `worldsByteDistinct` is descriptive (D-17: one map under two names is
     // legitimate), so it never gates.
     const failed = Object.entries(markers).filter(([k, v]) => typeof v === 'boolean' && v !== true && k !== 'worldsByteDistinct').map(([k]) => k);
+    // WR-07: worldPathIsolation is REQUIRED true (undefined/null is a failure — an
+    // unproven isolation is not a pass). The gate row must prove statelessness.
+    if (markers.worldPathIsolation !== true && !failed.includes('worldPathIsolation')) failed.push('worldPathIsolation');
     const skipped = Object.entries(markers).filter(([, v]) => v === 'skip').map(([k]) => k);
+    // An `insufficient:` error (e.g. a single-world build asked to prove isolation)
+    // always blocks the gate.
+    const insufficient = (r.errors || []).filter((e) => /^insufficient:/.test(String(e)));
     return {
-      verdict: failed.length || r.ok === false || r.verdict === 'FAIL' ? 'FAIL' : 'PASS',
+      verdict: failed.length || insufficient.length || r.ok === false || r.verdict === 'FAIL' ? 'FAIL' : 'PASS',
       failedMarkers: failed.length ? failed : r.ok === false ? [(r.errors || [])[0] || 'serve-contract failed'] : [],
       skippedMarkers: skipped,
+      ...(insufficient.length ? { errors: insufficient } : {}),
       durationMs: r.durationMs ?? Date.now() - started,
     };
   } catch (e) {
