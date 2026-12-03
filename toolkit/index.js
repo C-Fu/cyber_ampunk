@@ -12,7 +12,7 @@ const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'
 // Flags that take a value. Parsed ONCE here so a flag's value can never leak into
 // the positional list (WR-01: `deploy mods/ampang --map metro` must never read
 // 'metro' as the build dir). Every other `--flag` is a boolean.
-const FLAGS_WITH_VALUE = new Set(['--port', '--host', '--map', '--scenario', '--map-name', '--from', '--settle', '--only', '--mod']);
+const FLAGS_WITH_VALUE = new Set(['--port', '--host', '--map', '--scenario', '--map-name', '--from', '--settle', '--only', '--mod', '--build-dir']);
 function splitArgs(argv) {
   const flags = {};
   const pos = [];
@@ -91,6 +91,10 @@ verbs.deploy = (args) => {
     const from = args.flags.from || 'captures/live';
     if (!args.pos[0]) return { ok: false, pristine: true, error: 'usage: deploy --pristine [--from captures/live] <build-dir>' };
     return deployPristine(from, args.pos[0]);
+  }
+  if (args.flags.shell === true) {
+    if (!args.pos[0]) return { ok: false, shell: true, error: 'usage: deploy --shell <build-dir> [--from <shell-dir>]' };
+    return deployShell(args.flags.from || 'mods/ampang/overlay', args.pos[0]);
   }
   if (args.flags.map === 'ampang') {
     if (!(args.pos[0] && args.pos[1])) return { ok: false, error: 'usage: deploy <mod-dir> <build-dir> --map ampang' };

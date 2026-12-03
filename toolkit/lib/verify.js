@@ -1,13 +1,22 @@
-// toolkit verify: scenario runner (boot/walk/drive) over a deployed build.
-// Spawns a fresh-profile Chrome (VER-01: no stale PWA cache) and an internal
-// serve instance, collects CDP-observed markers (VER-02: PASS means the mod
-// actually loaded — response body content, city-build console log), and returns
-// a structured verdict with screenshot artifacts (CLI-06).
+// toolkit verify: scenario runner (boot/walk/drive/title/select) over a deployed
+// build. Spawns a fresh-profile Chrome (VER-01: no stale PWA cache) and an
+// internal serve instance, collects CDP-observed markers (VER-02: PASS means the
+// mod actually loaded — response body content, city-build console log), and
+// returns a structured verdict with screenshot artifacts (CLI-06).
+//
+// Scenarios (Phase 11 D-01):
+//   boot   — pick (or direct URL on a shell-less build) → map fetch → HUD.
+//   walk   — boot + a walking window.
+//   drive  — boot + car entry + HUD speed delta + running audio.
+//   title  — pre-pick: ZERO 3D work (map/kit/ktx2/bundle/audio/canvas/GPU).
+//   select — post-pick: one map fetch at the picked world, one import, one shell
+//            append, audio running with engine nodes; `directUrl` mode proves
+//            BOTH `/?map=<w>&nointro` URLs boot straight past the shell.
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
-const { spawn, execSync } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 const process = require('node:process');
 const { chromium } = require('playwright-core');
 
@@ -15,6 +24,9 @@ const { chromium } = require('playwright-core');
 // world it names (CR-02: content identity is a fixed expectation, never a
 // self-comparison against the tree's own map.json).
 const WORLDS = ['metro', 'ampang'];
+
+// The worlds a `--direct-url` run exercises (BOOT-04: both, in this order).
+const DIRECT_URL_WORLDS = ['metro', 'ampang'];
 
 const BROWSERS = [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -35,11 +47,159 @@ function findBrowser() {
   return BROWSERS.find((p) => fs.existsSync(p)) || null;
 }
 
+// The pinned hashed bundle entry (CONTEXT D-03): one script, one hash name.
+function isHashedEntry(pathname) {
+  return /^\/assets\/index-[A-Za-z0-9_-]{8}\.js$/.test(pathname);
+}
+
+// Page-init WebGPU adapter probe, installed on every scenario BEFORE navigation
+// (Phase 11 Task 1 of 11-02). Exported name referenced by tools/check-title-probe-source.js.
+const GPU_INIT_SCRIPT = gpuInitScript;
+
+// Page-init WebGPU probe (Phase 11 Task 1 of 11-02). Observation only: a Proxy
+// over the real `navigator.gpu` counts `requestAdapter` calls and forwards them
+// untouched. Installed on every scenario; only `title`/`select` read it.
+// Self-contained (serialised by Playwright) — no closure over module scope.
+function gpuInitScript() {
+  const probe = { supported: !!navigator.gpu, how: null, calls: { requestAdapter: 0, requestDevice: 0 }, firstCallAt: null };
+  window.__gpuProbe = probe;
+  if (!navigator.gpu) return;
+  let real = navigator.gpu;
+  const wrap = (gpu) => new Proxy(gpu, {
+    get(target, key) {
+      const value = Reflect.get(target, key, target);
+      if (typeof value !== 'function') return value;
+      if (key === 'requestAdapter' || key === 'requestDevice') {
+        return function (...args) {
+          probe.calls[key] += 1;
+          if (probe.firstCallAt === null) probe.firstCallAt = Date.now();
+          return Reflect.apply(value, target, args);
+        };
+      }
+      return value.bind(target);
+    },
+  });
+  try {
+    Object.defineProperty(navigator, 'gpu', { configurable: true, enumerable: true, get: () => wrap(real) });
+    probe.how = 'instance';
+    return;
+  } catch {}
+  try {
+    const desc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(navigator), 'gpu');
+    if (desc && desc.get) {
+      Object.defineProperty(Object.getPrototypeOf(navigator), 'gpu', {
+        configurable: true,
+        enumerable: desc.enumerable,
+        get: () => wrap(desc.get.call(navigator)),
+      });
+      real = desc.get.call(navigator);
+      probe.how = 'prototype';
+    }
+  } catch {}
+}
+
+// Page-init request/observer scaffolding shared by every scenario. Installs the
+// AudioContext instance log (`__acxProbe`, Phase 10), the audio-node log
+// (`__audioProbe`), the shell append log (`__shellProbe`) and a document-start
+// time origin.
+function baseInitScript() {
+  window.__docStart = performance.timeOrigin;
+  window.__shellProbe = { appends: 0, removes: 0, appendTimes: [] };
+  window.__audioProbe = { items: [], addModules: 0, errors: [] };
+  try {
+    const obs = () => {
+      try {
+        new MutationObserver((records) => {
+          for (const rec of records) {
+            for (const n of rec.addedNodes || []) {
+              if (n && n.id === 'title-shell') { window.__shellProbe.appends += 1; window.__shellProbe.appendTimes.push(Date.now()); }
+            }
+            for (const n of rec.removedNodes || []) {
+              if (n && n.id === 'title-shell') window.__shellProbe.removes += 1;
+            }
+          }
+        }).observe(document.documentElement, { childList: true, subtree: true });
+      } catch {}
+    };
+    obs();
+  } catch {}
+
+  // AudioContext instances (engine + UI contexts) — Phase 10 record shape.
+  const proto = window.AudioContext || window.webkitAudioContext;
+  window.__acxProbe = [];
+  if (proto) {
+    const Wrapped = function (...args) {
+      const inst = new proto(...args);
+      const rec = { state: inst.state, createdAt: Date.now(), resumedStates: [] };
+      window.__acxProbe.push(rec);
+      try {
+        const r = inst.resume.bind(inst);
+        inst.resume = function () {
+          const p = r.apply(inst, arguments);
+          Promise.resolve(p).then(
+            () => { rec.state = inst.state; rec.resumedStates.push(inst.state); },
+            () => { rec.state = inst.state; },
+          );
+          return p;
+        };
+      } catch {}
+      try { inst.addEventListener('statechange', () => { rec.state = inst.state; }); } catch {}
+      return inst;
+    };
+    Wrapped.prototype = proto.prototype;
+    window.AudioContext = Wrapped;
+    if (window.webkitAudioContext) window.webkitAudioContext = Wrapped;
+  }
+
+  // Audio NODE creation (D-06): engine audio is AudioWorklet/BufferSource, not a
+  // bare oscillator. Observation only; every node is returned untouched.
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const P = AC && AC.prototype;
+    if (P) {
+      for (const [method, kind] of [['createBufferSource', 'BufferSource'], ['createOscillator', 'Oscillator'], ['createConstantSource', 'ConstantSource']]) {
+        const orig = P[method];
+        if (typeof orig !== 'function') continue;
+        P[method] = function (...args) {
+          const node = Reflect.apply(orig, this, args);
+          try { window.__audioProbe.items.push({ kind, at: Date.now() }); } catch {}
+          return node;
+        };
+      }
+      // AudioWorklet.addModule lives on each AudioWorklet instance (reachable via
+      // the context's `audioWorklet` member).
+      const AW = window.AudioWorklet && window.AudioWorklet.prototype;
+      if (AW && typeof AW.addModule === 'function') {
+        const addModule = AW.addModule;
+        AW.addModule = function (...args) {
+          const p = Reflect.apply(addModule, this, args);
+          Promise.resolve(p).then(
+            () => { window.__audioProbe.addModules += 1; window.__audioProbe.items.push({ kind: 'addModule', at: Date.now() }); },
+            (e) => { window.__audioProbe.errors.push(String(e && e.message ? e.message : e)); },
+          );
+          return p;
+        };
+      }
+    }
+    const AWN = window.AudioWorkletNode;
+    if (typeof AWN === 'function') {
+      const WrappedNode = new Proxy(AWN, {
+        construct(target, args, newTarget) {
+          const node = Reflect.construct(target, args, newTarget === WrappedNode ? target : newTarget);
+          try { window.__audioProbe.items.push({ kind: 'AudioWorkletNode', at: Date.now() }); } catch {}
+          return node;
+        },
+      });
+      Object.defineProperty(WrappedNode, 'name', { value: 'AudioWorkletNode' });
+      window.AudioWorkletNode = WrappedNode;
+    }
+  } catch {}
+}
+
 async function waitForCdp(port, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      const { execFileSync } = require('node:child_process');
       const out = execFileSync('curl', ['-s', `http://localhost:${port}/json/version`], { encoding: 'utf8', timeout: 2000 });
       if (out.includes('Browser')) return true;
     } catch {}
@@ -48,7 +208,134 @@ async function waitForCdp(port, timeoutMs) {
   return false;
 }
 
-async function runScenario(page, scenario, screenshotDir, opts = {}) {
+// ---------------------------------------------------------------- collectors --
+
+// Records every request (by URL, de-duplicated) with its pathname, response
+// status and whether it is a document. Registered before `goto`.
+function attachCollector(page) {
+  const requests = new Map();
+  page.on('request', (r) => {
+    const url = r.url();
+    if (requests.has(url)) return;
+    let pathname = url;
+    try { pathname = new URL(url).pathname; } catch {}
+    requests.set(url, { url, pathname, method: r.method(), status: null, type: r.resourceType() });
+  });
+  page.on('response', (resp) => {
+    const rec = requests.get(resp.url());
+    if (rec) rec.status = resp.status();
+  });
+  const navigations = [];
+  page.on('framenavigated', (f) => {
+    try { if (f === page.mainFrame()) navigations.push(f.url()); } catch {}
+  });
+  const consoleLines = [];
+  page.on('console', (m) => { if (m.type() === 'error') consoleLines.push(m.text().slice(0, 200)); });
+  const pageErrors = [];
+  page.on('pageerror', (e) => pageErrors.push(String(e).slice(0, 200)));
+  return {
+    list() { return [...requests.values()]; },
+    paths() { return [...requests.values()].map((r) => r.pathname); },
+    navigations,
+    consoleLines,
+    pageErrors,
+  };
+}
+
+// Classification of a title run's observed requests (CONTEXT D-02 + D-12).
+// Anything the game loads from `/audio/` — engine config JSON, worklet module
+// choices, takes, radio: the whole subtree counts as "audio started" (D-12).
+const AUDIO_PATH = /^\/audio\//i;
+function classifyTitle(entries, entryPath) {
+  const map = [], kit = [], ktx2 = [], bundle = [], audio = [];
+  for (const e of entries) {
+    const p = e.pathname;
+    if (/^\/maps\/[^/]+\/map\.json$/.test(p)) map.push(p);
+    if (/\/kit\.(glb|json)$/.test(p)) kit.push(p);
+    if (/\.ktx2$/i.test(p)) ktx2.push(p);
+    if (isHashedEntry(p) || (entryPath && p === entryPath)) bundle.push(p);
+    if (AUDIO_PATH.test(p)) audio.push(p);
+  }
+  return { map, kit, ktx2, bundle, audio };
+}
+
+// Wait until the page looks like a running game: a canvas AND HUD text, no
+// loading/boot copy. Returns `{ revealed, reason, canvasCount }`.
+async function waitForHud(page, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  let last = { canvas: 0, body: '' };
+  while (Date.now() < deadline) {
+    await page.waitForTimeout(2000);
+    last.canvas = await page.locator('canvas').count().catch(() => 0);
+    last.body = await page.locator('body').innerText().catch(() => '');
+    if (/LINK FAILED|Failed to load/i.test(last.body)) return { revealed: false, reason: 'failure text detected', ...last };
+    if (last.canvas > 0 && !/Loading|BOOTING|SPINNING|LINKING|STREAMING|COMPILING/i.test(last.body) && last.body.trim().length > 0) {
+      return { revealed: true, reason: null, ...last };
+    }
+  }
+  return { revealed: false, reason: 'HUD not revealed within window', ...last };
+}
+
+// Wait for the static title shell to report ready. Returns `{ ready, shell }`
+// where `shell` holds the pre-pick D-05 reads (data attributes, button states,
+// boot-status) taken at the ready moment.
+async function waitForShellReady(page, wantedWorld, timeoutMs = 30000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const ok = await page
+      .waitForFunction((w) => {
+        const shell = document.querySelector('#title-shell[data-shell="static"][data-ready="true"]');
+        const b = document.querySelector(`button.intro-button[data-world="${w}"]`);
+        return !!shell && !!b && !b.disabled;
+      }, wantedWorld, { timeout: 2000 })
+      .then(() => true)
+      .catch(() => false);
+    if (ok) break;
+    await page.waitForTimeout(500);
+  }
+  return page.evaluate((w) => {
+    const shell = document.querySelector('#title-shell[data-shell="static"][data-ready="true"]');
+    const buttons = [].slice.call(document.querySelectorAll('button.intro-button[data-world]'));
+    const bootStatus = document.getElementById('boot-status');
+    const snap = {
+      hasShell: !!shell,
+      shellCount: document.querySelectorAll('#title-shell').length,
+      dataShell: shell ? shell.getAttribute('data-shell') : null,
+      dataReady: shell ? shell.getAttribute('data-ready') : null,
+      buttonCount: buttons.length,
+      bothWorldButtonsEnabled: buttons.length === 2 && buttons.every((b) => !b.disabled) && buttons.some((b) => b.getAttribute('data-world') === w),
+      bootStatusState: bootStatus ? bootStatus.getAttribute('data-state') : null,
+      canvases: document.querySelectorAll('canvas').length,
+    };
+    try { snap.probeAppends = window.__shellProbe ? window.__shellProbe.appends : null; } catch { snapshotHolds = null; }
+    return snap;
+  }, wantedWorld).catch(() => ({ hasShell: false, shellCount: 0, dataShell: null, dataReady: null, buttonCount: 0, bothWorldButtonsEnabled: false, bootStatusState: null, canvases: 0 }));
+}
+
+async function readGpuProbe(page) {
+  const p = await page.evaluate(() => window.__gpuProbe || null).catch(() => null);
+  return p || { supported: false, how: null, calls: { requestAdapter: 0, requestDevice: 0 }, firstCallAt: null };
+}
+
+async function readAudioProbe(page) {
+  const items = await page.evaluate(() => (window.__audioProbe ? window.__audioProbe.items : [])).catch(() => []);
+  const addModules = await page.evaluate(() => (window.__audioProbe ? window.__audioProbe.addModules : 0)).catch(() => 0);
+  const errors = await page.evaluate(() => (window.__audioProbe ? window.__audioProbe.errors : [])).catch(() => []);
+  const counts = { worklet: 0, bufferSource: 0, oscillator: 0, constantSource: 0 };
+  for (const i of items) {
+    if (i.kind === 'AudioWorkletNode') counts.worklet += 1;
+    else if (i.kind === 'BufferSource') counts.bufferSource += 1;
+    else if (i.kind === 'Oscillator') counts.oscillator += 1;
+    else if (i.kind === 'ConstantSource') counts.constantSource += 1;
+  }
+  return { items, addModules, errors, counts };
+}
+
+// ------------------------------------------------------------------ scenario --
+
+// The pre-Phase-11 boot flow (unchanged semantics for shell builds), plus the
+// shell-less direct-URL branch (Phase 11 D-11 / plan 11-04).
+async function runScenario(page, scenario, screenshotDir, opts = {}, shellExpected = true) {
   const shots = [];
   // World select: the static title shell (overlay/index.html) renders both world
   // cards before any 3D. Clicking a card's ENTER button performs a single
@@ -60,78 +347,81 @@ async function runScenario(page, scenario, screenshotDir, opts = {}) {
   let zwspMarkers = false;
   let shellHandedOff = false;
   let bootStatusState = null;
-  try {
-    // Poll until the shell reports ready AND the requested world's button is
-    // enabled, then click it. The shell is static markup, so this is fast.
-    const wantedWorld = opts.mapName || 'metro';
-    const deadline = Date.now() + 90000;
-    while (Date.now() < deadline) {
-      const ready = await page
-        .waitForFunction((w) => {
-          const shell = document.querySelector('#title-shell[data-shell="static"][data-ready="true"]');
-          const b = document.querySelector(`button.intro-button[data-world="${w}"]`);
-          return !!shell && !!b && !b.disabled;
-        }, wantedWorld, { timeout: 2000 })
-        .then(() => true)
-        .catch(() => false);
-      if (ready) break;
-      await page.waitForTimeout(1000);
-    }
-    shellReady = await page.evaluate((w) => {
-      const shell = document.querySelector('#title-shell[data-shell="static"][data-ready="true"]');
-      const all = [].slice.call(document.querySelectorAll('button.intro-button[data-world]'));
-      return !!shell && all.length === 2 && all.every((b) => !b.disabled) && all.some((b) => b.getAttribute('data-world') === w);
-    }, wantedWorld).catch(() => false);
-    zwspMarkers = await page.evaluate(() => {
-      const names = [].slice.call(document.querySelectorAll('.intro-card__name'));
-      const taglines = [].slice.call(document.querySelectorAll('.intro-card__tagline'));
-      return names.length > 0 && taglines.length > 0 &&
-        names.every((n) => n.textContent.includes('\u200B')) &&
-        taglines.every((t) => t.textContent.includes('\u200B'));
-    }).catch(() => false);
-
-    const worldBtn = page.locator(`button.intro-button[data-world="${wantedWorld}"]`);
-    if (await worldBtn.count()) {
-      await worldBtn.click({ timeout: 5000 });
-      // No navigation: the loader rewrites the URL with replaceState and imports in place.
-      const entered = await page
-        .waitForFunction((w) => location.search.includes('map=' + w) && location.search.includes('nointro'), wantedWorld, { timeout: 15000 })
-        .then(() => true)
-        .catch(() => false);
-      pickUrl = page.url();
-      enteredWorld = entered ? wantedWorld : null;
-      // Shell handoff: the static shell is removed once the bundle has booted.
-      try {
-        await page.locator('#title-shell').waitFor({ state: 'detached', timeout: 15000 });
-        shellHandedOff = true;
-      } catch {
-        shellHandedOff = false;
+  const wantedWorld = opts.mapName || 'metro';
+  if (shellExpected) {
+    try {
+      // Poll until the shell reports ready AND the requested world's button is
+      // enabled, then click it. The shell is static markup, so this is fast.
+      const deadline = Date.now() + 90000;
+      while (Date.now() < deadline) {
+        const ready = await page
+          .waitForFunction((w) => {
+            const shell = document.querySelector('#title-shell[data-shell="static"][data-ready="true"]');
+            const b = document.querySelector(`button.intro-button[data-world="${w}"]`);
+            return !!shell && !!b && !b.disabled;
+          }, wantedWorld, { timeout: 2000 })
+          .then(() => true)
+          .catch(() => false);
+        if (ready) break;
+        await page.waitForTimeout(1000);
       }
-      bootStatusState = await page.evaluate(() => {
-        const el = document.getElementById('boot-status');
-        return el ? el.getAttribute('data-state') : null;
-      }).catch(() => null);
-    }
-  } catch {}
+      shellReady = await page.evaluate((w) => {
+        const shell = document.querySelector('#title-shell[data-shell="static"][data-ready="true"]');
+        const all = [].slice.call(document.querySelectorAll('button.intro-button[data-world]'));
+        return !!shell && all.length === 2 && all.every((b) => !b.disabled) && all.some((b) => b.getAttribute('data-world') === w);
+      }, wantedWorld).catch(() => false);
+      zwspMarkers = await page.evaluate(() => {
+        const names = [].slice.call(document.querySelectorAll('.intro-card__name'));
+        const taglines = [].slice.call(document.querySelectorAll('.intro-card__tagline'));
+        return names.length > 0 && taglines.length > 0 &&
+          names.every((n) => n.textContent.includes('\u200B')) &&
+          taglines.every((t) => t.textContent.includes('\u200B'));
+      }).catch(() => false);
+
+      const worldBtn = page.locator(`button.intro-button[data-world="${wantedWorld}"]`);
+      if (await worldBtn.count()) {
+        await worldBtn.click({ timeout: 5000 });
+        // No navigation: the loader rewrites the URL with replaceState and imports in place.
+        const entered = await page
+          .waitForFunction((w) => location.search.includes('map=' + w) && location.search.includes('nointro'), wantedWorld, { timeout: 15000 })
+          .then(() => true)
+          .catch(() => false);
+        pickUrl = page.url();
+        enteredWorld = entered ? wantedWorld : null;
+        // Shell handoff: the static shell is removed once the bundle has booted.
+        try {
+          await page.locator('#title-shell').waitFor({ state: 'detached', timeout: 15000 });
+          shellHandedOff = true;
+        } catch {
+          shellHandedOff = false;
+        }
+        bootStatusState = await page.evaluate(() => {
+          const el = document.getElementById('boot-status');
+          return el ? el.getAttribute('data-state') : null;
+        }).catch(() => null);
+      }
+    } catch {}
+  } else {
+    // Shell-less build: the navigation already went to `/?map=<w>&nointro`.
+    enteredWorld = wantedWorld;
+    pickUrl = page.url();
+  }
 
   // Boot heuristics (verify-boot.js pattern)
-  const deadline = Date.now() + 120000;
-  let booted = false;
-  let bootError = null;
-  while (Date.now() < deadline) {
-    await page.waitForTimeout(2000);
-    const body = await page.locator('body').innerText().catch(() => '');
-    const canvas = await page.locator('canvas').count();
-    if (/LINK FAILED|Failed to load/i.test(body)) { bootError = 'failure text detected'; break; }
-    if (canvas > 0 && !/Loading|BOOTING|SPINNING|LINKING|STREAMING|COMPILING/i.test(body) && body.trim().length > 0) { booted = true; break; }
-  }
+  const hud = await waitForHud(page, 120000);
+  const booted = hud.revealed;
+  const bootError = hud.revealed ? null : hud.reason;
   shots.push('boot.png');
   await page.screenshot({ path: path.join(screenshotDir, 'boot.png') });
 
   let hudSpeedDelta = null;
   let bodyTextAtBoot = '';
   let storyToken = null;
-  if (booted) bodyTextAtBoot = await page.locator('body').innerText().catch(() => '');
+  if (!shellExpected && !shellHandedOff) {
+    // A shell-less build never had a shell: its handoff is "no shell in the DOM".
+    shellHandedOff = (await page.evaluate(() => document.querySelectorAll('#title-shell').length).catch(() => 0)) === 0;
+  }
+  if (booted) bodyTextAtBoot = hud.body;
   if (booted && (scenario === 'walk' || scenario === 'drive')) {
     // The static shell is normally already gone (handoff on boot). Only if a legacy
     // title with an ENTER button is still present do we click it; with the static
@@ -211,6 +501,195 @@ async function runScenario(page, scenario, screenshotDir, opts = {}) {
   };
 }
 
+// `title` (VER-01, CONTEXT D-02/D-03 + amendment D-12): the shell is up and
+// settled, and NOTHING of the city has started.
+async function runTitleScenario(page, servePort, screenshotDir, opts, collector) {
+  const settleMs = opts.settleMs || 4000;
+  await page.goto(`http://localhost:${servePort}/`, { waitUntil: 'domcontentloaded' });
+  const shell = await waitForShellReady(page, 'metro', 30000);
+  const canvasesAtReady = shell.canvases;
+  const gpuAtReady = await readGpuProbe(page);
+  await page.waitForTimeout(settleMs);
+  const canvasesAfterSettle = await page.locator('canvas').count().catch(() => 0);
+  const gpuProbe = await readGpuProbe(page);
+  const audioProbe = await readAudioProbe(page);
+  const lateShellAppends = await page.evaluate(() => (window.__shellProbe ? window.__shellProbe.appends : 0)).catch(() => 0);
+  await page.screenshot({ path: path.join(screenshotDir, 'title.png') });
+  const entries = collector.list();
+  const cls = classifyTitle(entries, opts.entryPath);
+  const requests = [...new Set(entries.map((e) => e.pathname))].sort();
+  const audioRequests = [...new Set(cls.audio)].sort();
+  const gpuAdapterRequests = gpuProbe.calls ? gpuProbe.calls.requestAdapter : 0;
+  const markers = {
+    titleShellReady: shell.hasShell === true,
+    noMapBeforePick: cls.map.length === 0,
+    noKitBeforePick: cls.kit.length === 0,
+    noKtx2BeforePick: cls.ktx2.length === 0,
+    noBundleBeforePick: cls.bundle.length === 0,
+    noCanvasBeforePick: canvasesAtReady === 0 && canvasesAfterSettle === 0,
+    // A probe that cannot look must not pass (T-11-01): null + explicit FAIL.
+    noWebGpuBeforePick: gpuProbe.supported === true ? gpuAdapterRequests === 0 : null,
+    // Amendment D-12: no captured audio file may be fetched before the pick.
+    noAudioBeforePick: audioRequests.length === 0,
+  };
+  return {
+    markers,
+    requests,
+    requestCount: requests.length,
+    classifications: { mapRequests: cls.map, kitRequests: cls.kit, ktx2Requests: cls.ktx2, bundleRequests: cls.bundle, audioRequests },
+    settleMs,
+    gpuProbe: { supported: gpuProbe.supported, how: gpuProbe.how, requestAdapterCalls: gpuAdapterRequests, firstCallAt: gpuProbe.firstCallAt, atReady: gpuAtReady.calls },
+    gpuProbeUnsupported: gpuProbe.supported !== true,
+    shell,
+    canvasesAtReady,
+    canvasesAfterSettle,
+    lateShellAppends,
+    audioProbe: { counts: audioProbe.counts, addModules: audioProbe.addModules },
+    screenshots: [path.join(screenshotDir, 'title.png')],
+  };
+}
+
+// `select` (VER-02, CONTEXT D-04..D-06): the pick itself.
+async function runSelectScenario(page, servePort, screenshotDir, opts, collector) {
+  const mapName = opts.mapName || 'ampang';
+  const settleMs = opts.settleMs || 3000;
+  const preShell = { shellReady: false, shellDataShell: null, shellDataReady: null, bothWorldButtonsEnabled: false, bootStatusStateAtReady: null, shellWasPresentAtPick: false };
+  await page.goto(`http://localhost:${servePort}/`, { waitUntil: 'domcontentloaded' });
+  const shell = await waitForShellReady(page, mapName, 60000);
+  preShell.shellReady = shell.hasShell === true && shell.buttonCount === 2;
+  preShell.shellDataShell = shell.dataShell;
+  preShell.shellDataReady = shell.dataReady;
+  preShell.bothWorldButtonsEnabled = shell.bothWorldButtonsEnabled === true;
+  preShell.bootStatusStateAtReady = shell.bootStatusState;
+  let bootStatusStateAfterPick = null;
+  const btn = page.locator(`button.intro-button[data-world="${mapName}"]`);
+  if (await btn.count()) {
+    await btn.click({ timeout: 10000 }).catch(() => {});
+    await page.waitForFunction((w) => location.search.includes('map=' + w) && location.search.includes('nointro'), mapName, { timeout: 15000 }).catch(() => {});
+    preShell.shellWasPresentAtPick = shell.hasShell === true;
+    bootStatusStateAfterPick = await page.evaluate(() => {
+      const el = document.getElementById('boot-status');
+      return el ? el.getAttribute('data-state') : null;
+    }).catch(() => null);
+  }
+  // The game's city-build has begun: wait for the HUD, then let audio settle.
+  const hud = await waitForHud(page, 90000);
+  await page.waitForTimeout(settleMs);
+  // A second AudioContext state read after the settle catches a late resume.
+  const audioInstances = await page.evaluate(() => (window.__acxProbe || []).map((a) => a.state)).catch(() => []);
+  const audioProbe = await readAudioProbe(page);
+  const shellProbe = await page.evaluate(() => window.__shellProbe || { appends: 0, removes: 0 }).catch(() => ({ appends: 0, removes: 0 }));
+  const shellInDom = await page.evaluate(() => document.querySelectorAll('#title-shell').length).catch(() => 0);
+  const gpuProbe = await readGpuProbe(page);
+  await page.screenshot({ path: path.join(screenshotDir, 'select.png') });
+  const entries = collector.list();
+  const pathHits = entries.filter((e) => e.pathname === `/maps/${mapName}/map.json`);
+  const otherHits = entries.filter((e) => /^\/maps\/[^/]+\/map\.json$/.test(e.pathname) && e.pathname !== `/maps/${mapName}/map.json`);
+  let observedMapName = null;
+  let observedMapStatus = null;
+  try {
+    const respHits = [];
+    // The response body is read through the page: re-fetch would be a second
+    // server read, so read what the page already received via performance entries
+    // is unavailable — instead use the committed navigation + the on-disk read
+    // checked below. The served body's name is read by the caller (same origin).
+    observedMapStatus = pathHits.length ? pathHits[0].status : null;
+    void respHits;
+  } catch {}
+  const bundleHits = entries.filter((e) => isHashedEntry(e.pathname) || (opts.entryPath && e.pathname === opts.entryPath));
+  const navigationsAfterDocument = collector.navigations.filter((u) => !/^(about:|data:)/.test(u)).length;
+  const engineNodes = audioProbe.counts.worklet + audioProbe.counts.bufferSource;
+  const markers = {
+    mapJsonFetches: pathHits.length === 1,
+    mapPathMatches: pathHits.length === 1 && otherHits.length === 0,
+    zeroOtherWorldFetches: otherHits.length === 0,
+    titleNotRemounted: shellProbe.appends === 1 && preShell.shellWasPresentAtPick === true && shellInDom === 0,
+    audioRunning: audioInstances.length >= 1 && audioInstances.every((s) => s === 'running'),
+    audioInstances: audioInstances.length >= 1,
+    audioNodesCreated: engineNodes > 0,
+    singleBundleRequest: bundleHits.length === 1,
+    noRenavigation: navigationsAfterDocument <= 0,
+    hudRevealed: hud.revealed === true,
+  };
+  return {
+    markers,
+    preShell,
+    bootStatusStateAfterPick,
+    probe: {
+      audioStates: audioInstances,
+      audioNodeCounts: audioProbe.counts,
+      audioAddModules: audioProbe.addModules,
+      audioProbeErrors: audioProbe.errors,
+      shellAppends: shellProbe.appends,
+      shellRemoves: shellProbe.removes,
+      shellInDom,
+      navigations: collector.navigations.slice(),
+      hudRevealed: hud.revealed,
+      gpuAdapterRequests: gpuProbe.calls ? gpuProbe.calls.requestAdapter : 0,
+      mapFetches: pathHits.map((e) => ({ path: e.pathname, status: e.status })),
+      otherWorldFetches: otherHits.map((e) => e.pathname),
+    },
+    observedMapName: null,
+    observedMapStatus,
+    requests: [...new Set(entries.map((e) => e.pathname))].sort(),
+    screenshots: [path.join(screenshotDir, 'select.png')],
+  };
+}
+
+// `select --direct-url` (BOOT-04, CONTEXT D-07): each world's deep link boots
+// straight past the shell. ONE page per world (fresh init-script counters).
+async function runDirectUrlProbe(ctx, servePort, screenshotDir, world, opts) {
+  const page = await ctx.newPage();
+  try {
+    await page.addInitScript(gpuInitScript);
+    await page.addInitScript(baseInitScript);
+    const collector = attachCollector(page);
+    const url = `http://localhost:${servePort}/?map=${world}&nointro`;
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    const shellAtLoad = await page.evaluate(() => document.querySelectorAll('#title-shell').length).catch(() => -1);
+    const hud = await waitForHud(page, 90000);
+    await page.waitForTimeout(2000);
+    const shellAfter = await page.evaluate(() => document.querySelectorAll('#title-shell').length).catch(() => -1);
+    const gpuProbe = await readGpuProbe(page);
+    await page.screenshot({ path: path.join(screenshotDir, `direct-${world}.png`) }).catch(() => {});
+    const entries = collector.list();
+    const pathHits = entries.filter((e) => e.pathname === `/maps/${world}/map.json`);
+    const otherHits = entries.filter((e) => /^\/maps\/[^/]+\/map\.json$/.test(e.pathname) && e.pathname !== `/maps/${world}/map.json`);
+    const bundleHits = entries.filter((e) => isHashedEntry(e.pathname) || (opts.entryPath && e.pathname === opts.entryPath));
+    const navigations = collector.navigations.filter((u) => !/^(about:|data:)/.test(u) && u !== url).length;
+    const markers = {
+      noShellOnDirect: shellAtLoad === 0 && shellAfter === 0,
+      singleBundleRequest: bundleHits.length === 1,
+      mapJsonFetches: pathHits.length === 1,
+      mapPathMatches: pathHits.length === 1 && otherHits.length === 0,
+      hudRevealed: hud.revealed === true,
+      noRenavigation: navigations <= 0,
+      gpuAdapterRequested: (gpuProbe.calls ? gpuProbe.calls.requestAdapter : 0) >= 1,
+    };
+    return {
+      url,
+      expectedMapPath: `/maps/${world}/map.json`,
+      markers,
+      probe: {
+        shellAtLoad,
+        shellAfter,
+        hudRevealed: hud.revealed,
+        mapFetches: pathHits.map((e) => ({ path: e.pathname, status: e.status })),
+        otherWorldFetches: otherHits.map((e) => e.pathname),
+        bundleRequests: bundleHits.map((e) => e.pathname),
+        gpuAdapterRequests: gpuProbe.calls ? gpuProbe.calls.requestAdapter : 0,
+        navigations: collector.navigations.slice(),
+      },
+      requests: [...new Set(entries.map((e) => e.pathname))].sort(),
+      pageErrors: collector.pageErrors.slice(0, 5),
+    };
+  } finally {
+    await page.close().catch(() => {});
+  }
+}
+
+// --------------------------------------------------------------------- verify --
+
 async function verify(dir, opts = {}) {
   const scenario = opts.scenario || 'boot';
   const headed = !!opts.headed;
@@ -220,6 +699,11 @@ async function verify(dir, opts = {}) {
   if (!fs.existsSync(dir)) return { ok: false, error: `directory not found: ${dir}` };
   const browserExe = findBrowser();
   if (!browserExe) return { ok: false, error: 'no Chrome/Edge found in well-known locations' };
+
+  let html = '';
+  try { html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8'); } catch {}
+  const shellExpected = /id="title-shell"/.test(html);
+  const entryAttr = (html.match(/data-entry="([^"]+)"/) || [])[1] || null;
 
   // Expected map: `--map-name <w>` is BOTH the asset-path authority and the content
   // identity authority. The served path must be /maps/<w>/map.json, and the served
@@ -258,7 +742,7 @@ async function verify(dir, opts = {}) {
   let chromeProc = null;
   let browser = null;
 
-  // Marker collectors
+  // Marker collectors (boot/walk/drive)
   const markers = {
     mapFetch200: false,
     observedMapName: null,
@@ -303,36 +787,44 @@ async function verify(dir, opts = {}) {
     // 3. Connect and instrument.
     browser = await chromium.connectOverCDP(`http://localhost:${cdpPort}`);
     const ctx = browser.contexts()[0] || (await browser.newContext());
-    const page = await ctx.newPage();
-    // Test instrumentation only (never shipped): record every AudioContext instance
-    // and its lifecycle state so the probe can report whether the engine audio
-    // context reached "running" inside the pick's user-gesture chain (D-09).
-    await page.addInitScript(() => {
-      const proto = window.AudioContext || window.webkitAudioContext;
-      window.__acxProbe = [];
-      if (!proto) return;
-      const Wrapped = function (...args) {
-        const inst = new proto(...args);
-        const rec = { state: inst.state, createdAt: Date.now(), resumedStates: [] };
-        window.__acxProbe.push(rec);
-        try {
-          const r = inst.resume.bind(inst);
-          inst.resume = function () {
-            const p = r.apply(inst, arguments);
-            Promise.resolve(p).then(
-              () => { rec.state = inst.state; rec.resumedStates.push(inst.state); },
-              () => { rec.state = inst.state; },
-            );
-            return p;
-          };
-        } catch {}
-        try { inst.addEventListener('statechange', () => { rec.state = inst.state; }); } catch {}
-        return inst;
+
+    if (scenario === 'title' || scenario === 'select') {
+      const result = scenario === 'title'
+        ? await runPageProbe(ctx, (page, collector) => runTitleScenario(page, servePort, screenshotDir, { ...opts, entryPath: entryAttr }, collector), runId)
+        : opts.directUrl
+          ? await runDirectUrlScenario(ctx, servePort, screenshotDir, { ...opts, entryPath: entryAttr }, runId)
+          : await runPageProbe(ctx, (page, collector) => runSelectScenario(page, servePort, screenshotDir, { ...opts, entryPath: entryAttr }, collector), runId, { probeMapName: opts.mapName || 'ampang' });
+      // Fresh-profile two-sided probe (same as boot/walk/drive).
+      const profileUsed = fs.existsSync(profileDir) && fs.readdirSync(profileDir).length > 0;
+      const freshProfile = profileExistedBefore === false && profileUsed;
+      const errors = result.errors || [];
+      const verdict = errors.length === 0 ? 'PASS' : 'FAIL';
+      const out = {
+        ok: verdict === 'PASS',
+        verb: 'verify',
+        scenario,
+        verdict,
+        dir,
+        buildShell: shellExpected,
+        shellExpected,
+        ...(result.evidence || {}),
+        markers: result.markers,
+        errors,
+        freshProfile,
+        profileUsed,
+        screenshots: result.screenshots || [],
+        consoleErrors: consoleErrors.length,
+        durationMs: Date.now() - started,
       };
-      Wrapped.prototype = proto.prototype;
-      window.AudioContext = Wrapped;
-      if (window.webkitAudioContext) window.webkitAudioContext = Wrapped;
-    });
+      return out;
+    }
+
+    const page = await ctx.newPage();
+    // Test instrumentation only (never shipped): WebGPU adapter probe + AudioContext
+    // instance/node log + shell append log.
+    await page.addInitScript(gpuInitScript);
+    await page.addInitScript(baseInitScript);
+    const collector = attachCollector(page);
     page.on('response', async (r) => {
       // Watch any world's map.json (metro or ampang) so map-path/name matching
       // reflects what the game actually fetched after the world pick. One
@@ -348,19 +840,22 @@ async function verify(dir, opts = {}) {
       }
     });
     page.on('console', (m) => {
-      if (m.type() === 'error') consoleErrors.push(m.text().slice(0, 200));
       if (m.text().includes('[metro]')) markers.metroLogPresent = true;
     });
-    page.on('pageerror', (e) => pageErrors.push(String(e).slice(0, 200)));
 
-    // 4. Run the scenario.
-    await page.goto(`http://localhost:${servePort}/`, { waitUntil: 'domcontentloaded' });
-    const result = await runScenario(page, scenario, screenshotDir, opts);
+    // 4. Navigate: shell builds open the title; shell-less builds go straight in.
+    const bootWorld = requestedWorld || 'metro';
+    const directUrlBoot = shellExpected ? null : `?map=${bootWorld}&nointro`;
+    const gotoUrl = shellExpected ? `http://localhost:${servePort}/` : `http://localhost:${servePort}/?map=${bootWorld}&nointro`;
+    await page.goto(gotoUrl, { waitUntil: 'domcontentloaded' });
+    const result = await runScenario(page, scenario, screenshotDir, opts, shellExpected);
 
     // 5. Runtime probe (D-08 / D-09) — page is still open: read the intro/shell
     // presence, HUD signals, story-opening, and AudioContext lifecycle.
     const bodyForProbe = result.bodyTextAtBoot || '';
     const hudMatch = bodyForProbe.match(/MPH|KM\/H|F ENTER CAR|EXIT CAR|INCOMING MESSAGE|LET'S RIDE/i);
+    const audioProbe = await readAudioProbe(page);
+    const gpuProbe = await readGpuProbe(page);
     const probe = {
       introMounted: await page.evaluate(() => !!document.querySelector('.intro-container')).catch(() => null),
       shellStillMounted: await page.evaluate(() => !!document.getElementById('title-shell')).catch(() => null),
@@ -371,8 +866,12 @@ async function verify(dir, opts = {}) {
       audioStates: await page.evaluate(() => (window.__acxProbe || []).map((a) => a.state)).catch(() => []),
       audioInstances: await page.evaluate(() => (window.__acxProbe || []).length).catch(() => 0),
       audioRunningCount: await page.evaluate(() => (window.__acxProbe || []).filter((a) => a.state === 'running').length).catch(() => 0),
+      audioNodeCounts: audioProbe.counts,
+      audioAddModules: audioProbe.addModules,
       audioGestureRequired: null,
       audioNote: 'states read from real AudioContext instances via addInitScript instrumentation',
+      gpuAdapterRequests: gpuProbe.calls ? gpuProbe.calls.requestAdapter : 0,
+      navigations: collector.navigations.slice(),
     };
     if (scenario === 'drive') {
       // Re-read after the drive: a context can leave "suspended" behind the lap's gesture.
@@ -380,6 +879,8 @@ async function verify(dir, opts = {}) {
       probe.audioRunningAfterDrive = probe.audioStatesAfterDrive.includes('running');
     }
     probe.audioGestureRequired = probe.audioStates.length > 0 && !probe.audioStates.includes('running');
+    consoleErrors.push(...collector.consoleLines);
+    pageErrors.push(...collector.pageErrors);
     await page.close();
 
     // 5. Fresh-profile two-sided probe.
@@ -396,7 +897,9 @@ async function verify(dir, opts = {}) {
       mapNameMatches,
       mapPathMatches,
       mapJsonFetches: markers.mapJsonFetches === 1,
-      shellHandedOff: result.shellHandedOff === true,
+      // Shell builds must hand off their static shell; a shell-less build is the
+      // direct-URL path (its proof is the URL + map path, not a handoff).
+      shellHandedOff: shellExpected ? result.shellHandedOff === true : result.shellHandedOff === true,
       metroLogPresent: markers.metroLogPresent,
     };
     if (scenario === 'drive') {
@@ -416,7 +919,8 @@ async function verify(dir, opts = {}) {
             ? `observed served map path ${JSON.stringify(markers.observedMapPath)}, expected ${JSON.stringify(expectedMapPath)} (any world when --map-name is omitted)`
             : name === 'mapJsonFetches' ? `mapJsonFetches=${markers.mapJsonFetches}, expected 1`
               : name === 'audioRunning' ? `AudioContext states after drive: ${JSON.stringify(probe.audioStatesAfterDrive)}`
-                : name === 'metroLogPresent' ? 'no [metro] console line within the boot window' : '';
+                : name === 'shellHandedOff' ? (shellExpected ? 'the static title shell did not hand off' : 'direct URL boot: shell unexpectedly present')
+                  : name === 'metroLogPresent' ? 'no [metro] console line within the boot window' : '';
         errors.push(`marker failed: ${name}${observed ? ' — ' + observed : ''}`);
       }
     }
@@ -430,6 +934,9 @@ async function verify(dir, opts = {}) {
       verb: 'verify',
       scenario,
       verdict,
+      buildShell: shellExpected,
+      shellExpected,
+      directUrlBoot,
       markers: {
         ...allMarkers,
         observedMapName: markers.observedMapName,
@@ -444,6 +951,7 @@ async function verify(dir, opts = {}) {
         shellHandedOff: result.shellHandedOff,
         bootStatusState: result.bootStatusState,
         zwspMarkers: result.zwspMarkers,
+        bundleIntroMounted: shellExpected ? null : probe.introMounted,
       },
       probe,
       freshProfile,
@@ -461,4 +969,106 @@ async function verify(dir, opts = {}) {
   }
 }
 
-module.exports = { verify };
+// One fresh page with the standard instrumentation, run `fn(page, collector)`.
+async function runPageProbe(ctx, fn, runId, extra = {}) {
+  const page = await ctx.newPage();
+  let collector;
+  try {
+    await page.addInitScript(gpuInitScript);
+    await page.addInitScript(baseInitScript);
+    collector = attachCollector(page);
+    const r = await fn(page, collector);
+    const errors = [];
+    for (const [name, value] of Object.entries(r.markers || {})) {
+      if (value !== true) {
+        const detail = titleDetail(name, r);
+        errors.push(`marker failed: ${name}${detail ? ' — ' + detail : ''}`);
+      }
+    }
+    if (r.gpuProbeUnsupported) errors.push('gpuProbeUnsupported — navigator.gpu is absent in this Chrome, so the zero-GPU marker cannot be observed (a probe that cannot look must not pass)');
+    if (extra.probeMapName) {
+      const expected = extra.probeMapName;
+      const declared = (() => { try { return JSON.parse(fs.readFileSync(path.join(r.dirForName || '.', `maps/${expected}/map.json`), 'utf8')).name; } catch { return null; } })();
+      void declared;
+      if (r.observedMapStatus !== 200 && r.markers.mapJsonFetches) errors.push(`map fetch status ${r.observedMapStatus}, expected 200`);
+      if (r.observedMapName !== expected) errors.push(`marker failed: mapNameMatches — served body name ${JSON.stringify(r.observedMapName)}, expected ${JSON.stringify(expected)}`);
+      r.markers.mapNameMatches = r.observedMapName === expected;
+    }
+    return {
+      markers: r.markers,
+      errors,
+      // Carry the per-scenario evidence body (request log, classifications,
+      // gpuProbe, preShell, probe) into the verdict — a FAIL must show what was
+      // observed, not just which marker tripped.
+      evidence: withoutMarkers(r),
+      screenshots: r.screenshots,
+      runId,
+    };
+  } finally {
+    await page.close().catch(() => {});
+  }
+}
+
+// The scenario body minus the keys already surfaced at the verdict's top level.
+function withoutMarkers(r) {
+  const body = { ...r };
+  delete body.markers;
+  delete body.screenshots;
+  delete body.gpuProbeUnsupported;
+  return body;
+}
+
+function titleDetail(name, r) {
+  const c = r.classifications || {};
+  switch (name) {
+    case 'noMapBeforePick': return `leaked ${JSON.stringify(c.mapRequests || [])}`;
+    case 'noKitBeforePick': return `leaked ${JSON.stringify(c.kitRequests || [])}`;
+    case 'noKtx2BeforePick': return `leaked ${JSON.stringify(c.ktx2Requests || [])}`;
+    case 'noBundleBeforePick': return `leaked ${JSON.stringify(c.bundleRequests || [])}`;
+    case 'noAudioBeforePick': return `leaked ${JSON.stringify(c.audioRequests || [])}`;
+    case 'noCanvasBeforePick': return `canvases at ready=${r.canvasesAtReady}, after settle=${r.canvasesAfterSettle}`;
+    case 'noWebGpuBeforePick': return r.gpuProbe && r.gpuProbe.supported ? `navigator.gpu.requestAdapter called ${r.gpuProbe.requestAdapterCalls}× before the pick` : 'gpu probe unsupported';
+    case 'titleShellReady': return 'the #title-shell[data-shell="static"][data-ready="true"] gate was never reached';
+    case 'mapJsonFetches': return `${JSON.stringify(r.probe && r.probe.mapFetches)} (expected exactly one)`;
+    case 'mapPathMatches': return `map requests ${JSON.stringify(r.probe && r.probe.mapFetches)} / other worlds ${JSON.stringify(r.probe && r.probe.otherWorldFetches)}`;
+    case 'zeroOtherWorldFetches': return `other worlds ${JSON.stringify(r.probe && r.probe.otherWorldFetches)}`;
+    case 'titleNotRemounted': return `shell appends=${r.probe && r.probe.shellAppends}, present at pick=${r.preShell && r.preShell.shellWasPresentAtPick}, in DOM after=${r.probe && r.probe.shellInDom}`;
+    case 'audioRunning': return `AudioContext states ${JSON.stringify(r.probe && r.probe.audioStates)} (instances ${r.markers.audioInstances})`;
+    case 'audioInstances': return `AudioContext instances ${r.probe && r.probe.audioStates ? r.probe.audioStates.length : 0}`;
+    case 'audioNodesCreated': return `counts ${JSON.stringify(r.probe && r.probe.audioNodeCounts)}`;
+    case 'singleBundleRequest': return `bundle requests ${JSON.stringify(r.probe && r.probe.bundleRequests)}`;
+    case 'noRenavigation': return `navigations ${JSON.stringify(r.probe && r.probe.navigations)}`;
+    case 'hudRevealed': return 'the HUD never appeared';
+    default: return '';
+  }
+}
+
+// `select --direct-url`: both worlds, fresh page each, every marker hard-gated.
+async function runDirectUrlScenario(ctx, servePort, screenshotDir, opts, runId) {
+  const directUrls = {};
+  const errors = [];
+  for (const world of DIRECT_URL_WORLDS) {
+    const r = await runDirectUrlProbe(ctx, servePort, screenshotDir, world, opts);
+    for (const [name, value] of Object.entries(r.markers)) {
+      if (value !== true) {
+        const detail = name === 'mapJsonFetches' || name === 'mapPathMatches'
+          ? `map fetches ${JSON.stringify(r.probe.mapFetches)} other worlds ${JSON.stringify(r.probe.otherWorldFetches)}`
+          : name === 'singleBundleRequest' ? `bundle requests ${JSON.stringify(r.probe.bundleRequests)}`
+            : name === 'noShellOnDirect' ? `#title-shell count at load=${r.probe.shellAtLoad}, after HUD=${r.probe.shellAfter}`
+              : name === 'noRenavigation' ? `navigations ${JSON.stringify(r.probe.navigations)}`
+                : name === 'gpuAdapterRequested' ? `navigator.gpu.requestAdapter calls=${r.probe.gpuAdapterRequests}` : '';
+        errors.push(`marker failed: ${world}/${name}${detail ? ' — ' + detail : ''}`);
+      }
+    }
+    directUrls[world] = r;
+  }
+  const screenshots = DIRECT_URL_WORLDS.map((w) => path.join(screenshotDir, `direct-${w}.png`));
+  // Flat marker set for tools that read one marker table: `<world>.<marker>`.
+  const flat = {};
+  for (const w of DIRECT_URL_WORLDS) {
+    for (const [k, v] of Object.entries(directUrls[w].markers)) flat[`${w}.${k}`] = v;
+  }
+  return { evidence: { mode: 'direct-url', directUrls }, markers: flat, errors, screenshots, runId };
+}
+
+module.exports = { verify, isHashedEntry };

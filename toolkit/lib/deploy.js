@@ -32,9 +32,13 @@ function walkFiles(dir, base, acc) {
 }
 
 function deployDirectory(sourceDir, overlayDir, buildDir, opts = {}) {
-  fs.rmSync(buildDir, { recursive: true, force: true });
-  fs.mkdirSync(path.dirname(path.resolve(buildDir)), { recursive: true });
-  fs.cpSync(sourceDir, buildDir, { recursive: true });
+  // `opts.noClean`: apply the overlay ON TOP of an existing build (the capture
+  // copy already written by an earlier step) instead of wiping it first.
+  if (!opts.noClean) {
+    fs.rmSync(buildDir, { recursive: true, force: true });
+    fs.mkdirSync(path.dirname(path.resolve(buildDir)), { recursive: true });
+    fs.cpSync(sourceDir, buildDir, { recursive: true });
+  }
   if (overlayDir === null || overlayDir === undefined) {
     return { ok: true, copiedFiles: walkFiles(buildDir, buildDir, []).length, appliedFiles: [] };
   }
@@ -174,12 +178,14 @@ function deploy(modDir, buildDir, opts = {}) {
 }
 
 // Capture-only copy with an overlay, but NO mod.json requirement, NO routed-tree
-// requirement and NO mod manifest: the shell-only "game" world for the title
-// scenario (Phase 11 D-14). `?map=` still names metro|ampang, but this build only
-// carries one tree — the shell loads, the cards render, and NOTHING of the city
-// (map/kit/GPU) may be fetched before the pick.
+// requirement and NO mod manifest: the title-only build for the title scenario
+// (Phase 11 D-14). It is a copy of the SHELL directory (`mods/ampang/overlay`),
+// whose `data-entry` pins a hashed bundle that this build does not ship — so the
+// title cards render, and NOTHING of the city (map/kit/GPU/bundle) may be fetched
+// before the pick. `?map=` still names metro|ampang in the URL, but no world tree
+// is needed to prove the zero-3D gate.
 function deployShell(dir, buildDir) {
-  if (!buildDir) return { ok: false, shell: true, error: 'usage: deploy --shell <build-dir>' };
+  if (!buildDir) return { ok: false, shell: true, error: 'usage: deploy --shell <build-dir> [--from <shell-dir>]' };
   if (!fs.existsSync(CAPTURE)) return { ok: false, shell: true, error: `capture not found: ${CAPTURE}` };
   if (!fs.existsSync(dir)) return { ok: false, shell: true, error: `source not found: ${dir}` };
   const dirReal = path.resolve(fs.realpathSync.native(dir));
@@ -187,8 +193,14 @@ function deployShell(dir, buildDir) {
   if (dirReal.toLowerCase() === buildReal.toLowerCase()) {
     return { ok: false, shell: true, error: `refusing to deploy onto the source itself (${buildDir})` };
   }
-  const copy = deployDirectory(dir, null, buildDir);
+  // Capture (all lazy chunks, decoders, worklets) + the overlay's shell files.
+  // The overlay's `maps/` is NOT copied: a title-only build ships one (capture)
+  // world tree — the shell must not have any preloaded world to reach for.
+  const copy = deployDirectory(CAPTURE, null, buildDir);
   if (!copy.ok) return { ok: false, shell: true, error: copy.error };
+  // Keep the capture's own world tree; apply the overlay's shell files on top.
+  const overlay = deployDirectory(CAPTURE, dir, buildDir, { skipTop: ['maps'], noClean: true });
+  if (!overlay.ok) return { ok: false, shell: true, error: overlay.error };
   let html = '';
   try { html = fs.readFileSync(path.join(buildDir, 'index.html'), 'utf8'); } catch {}
   const hasTitleShell = /id="title-shell"/.test(html);
@@ -268,7 +280,7 @@ function deployAmpangBase(modDir, buildDir) {
   fs.cpSync(modMaps, path.join(buildDir, 'maps'), { recursive: true });
 
   // 2. Overlay everything else (shell, assets, models, title art) on top.
-  const rest = deployDirectory(overlayDir, overlayDir, buildDir, { skipTop: ['maps'] });
+  const rest = deployDirectory(overlayDir, overlayDir, buildDir, { skipTop: ['maps'], noClean: true });
   if (!rest.ok) return { ok: false, build: buildDir, error: rest.error };
 
   const entryCheck = checkEntry(buildDir);
