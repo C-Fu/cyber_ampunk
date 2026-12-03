@@ -58,7 +58,15 @@ function checkEntry(buildDir) {
   const m = html.match(/data-entry="([^"]+)"/);
   if (!m) return { ok: false, error: 'index.html has no data-entry (boot loader attribute)' };
   const entry = m[1];
-  const onDisk = path.join(buildDir, entry.replace(/^\/+/, ''));
+  // Contain the entry under the build dir (WR-06): a tampered overlay carrying
+  // data-entry="/../package.json" (or a backslash variant) must not certify as a
+  // valid boot entry just because that file exists somewhere on disk.
+  const buildRoot = path.resolve(buildDir);
+  const onDisk = path.resolve(buildRoot, entry.replace(/^[\/\\]+/, ''));
+  const withinBuild = (x) => x === buildRoot || x.toLowerCase().startsWith(buildRoot.toLowerCase() + path.sep);
+  if (!withinBuild(onDisk)) {
+    return { ok: false, error: 'data-entry escapes the build dir: ' + entry };
+  }
   if (!fs.existsSync(onDisk)) {
     return { ok: false, error: 'data-entry points at a missing asset: ' + entry };
   }
