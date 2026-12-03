@@ -86,9 +86,10 @@ function serve(dirArg, portArg, hostArg) {
 
     // The *file* (not the spelling) decides what the request is. On a
     // case-insensitive FS (Windows/macOS) `/INDEX.HTML` reads the same on-disk
-    // file, so containment is checked against the realpath, case-folded. A
-    // `..`-climbing path that normalises back onto the shell also reads the same
-    // realpath, so it lands on the same whitelist check.
+    // file, so containment + identity are checked against the realpath,
+    // case-folded. Every document spelling — `/`, `/index.html`, `/./index.html`,
+    // `//index.html`, `/INDEX.HTML` — resolves to the same `resolvedIndex` and
+    // therefore hits the same whitelist check.
     const f = path.resolve(root, '.' + p);
     let rootReal = root;
     let fReal = f;
