@@ -156,7 +156,14 @@ function deploy(modDir, buildDir, opts = {}) {
     .filter((e) => e.isDirectory()).map((e) => e.name).sort();
   let modName = path.basename(modDir);
   try { modName = JSON.parse(fs.readFileSync(path.join(modDir, 'mod.json'), 'utf8')).name || modName; } catch {}
-  const buildDefaultMap = 'metro';
+  // IN-05: derive the default world from the worlds actually shipped. The capture
+  // default is metro; prefer it only when present. Otherwise fall back to `--map`
+  // when it names a shipped world, then to the first shipped world (null only if a
+  // build genuinely has no maps). A mod shipping ONLY overlay/maps/ampang must not
+  // advertise a default world (metro) that the build does not contain.
+  const buildDefaultMap = maps.includes('metro')
+    ? 'metro'
+    : (opts.map && maps.includes(opts.map) ? opts.map : (maps[0] || null));
   const manifest = {
     mod: modName,
     buildDefaultMap,

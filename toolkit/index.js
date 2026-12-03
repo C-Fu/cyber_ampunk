@@ -68,8 +68,11 @@ verbs.verify = async (args) => {
   const dir = args.pos[0];
   if (!dir) return { ok: false, error: VERIFY_USAGE };
   // `--scenario serve` is the browser-free stateless serve contract (BOOT-05):
-  // one implementation (lib/serve-contract.js), two entry points.
-  if (args.flags.scenario === 'serve') return serveContract(dir);
+  // one implementation (lib/serve-contract.js), two entry points. IN-06: keep the
+  // INVOKED verb (`verify`) in the reported output — serveContract() labels its
+  // own result `verb: 'serve-contract'`, which surprises a consumer keying on the
+  // command that was actually run.
+  if (args.flags.scenario === 'serve') return { ...(await serveContract(dir)), verb: 'verify' };
   const settleRaw = args.flags.settle;
   const settleMs = settleRaw === undefined ? undefined : Number(settleRaw);
   if (settleRaw !== undefined && !(settleMs > 0)) return { ok: false, verb: 'verify', error: `invalid --settle: ${settleRaw} (milliseconds)` };
