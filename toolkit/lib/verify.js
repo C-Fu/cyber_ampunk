@@ -133,20 +133,23 @@ function baseInitScript() {
   if (proto) {
     const Wrapped = function (...args) {
       const inst = new proto(...args);
-      const rec = { state: inst.state, createdAt: Date.now(), resumedStates: [] };
+      // WR-08: record whether 'running' was EVER observed (a context can be running
+      // at the settle instant without ever having produced nodes, or can flicker
+      // running->suspended). `runningSeen` is a transition record, not a snapshot.
+      const rec = { state: inst.state, createdAt: Date.now(), resumedStates: [], runningSeen: inst.state === 'running' };
       window.__acxProbe.push(rec);
       try {
         const r = inst.resume.bind(inst);
         inst.resume = function () {
           const p = r.apply(inst, arguments);
           Promise.resolve(p).then(
-            () => { rec.state = inst.state; rec.resumedStates.push(inst.state); },
+            () => { rec.state = inst.state; rec.resumedStates.push(inst.state); if (inst.state === 'running') rec.runningSeen = true; },
             () => { rec.state = inst.state; },
           );
           return p;
         };
       } catch {}
-      try { inst.addEventListener('statechange', () => { rec.state = inst.state; }); } catch {}
+      try { inst.addEventListener('statechange', () => { rec.state = inst.state; if (inst.state === 'running') rec.runningSeen = true; }); } catch {}
       return inst;
     };
     Wrapped.prototype = proto.prototype;
@@ -633,6 +636,9 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
   await page.waitForTimeout(settleMs);
   // A second AudioContext state read after the settle catches a late resume.
   const audioInstances = await page.evaluate(() => (window.__acxProbe || []).map((a) => a.state)).catch(() => []);
+  // WR-08: per-instance liveness, not just the instant state — `runningSeen` is a
+  // transition record (running reached at least once), `resumedStates` the resume log.
+  const audioRecords = await page.evaluate(() => (window.__acxProbe || []).map((a) => ({ state: a.state, runningSeen: a.runningSeen === true, resumedStates: a.resumedStates || [] }))).catch(() => []);
   const audioProbe = await readAudioProbe(page);
   // Shell lifecycle (D-05 "not re-mounted"). The shell ships in the document, so
   // the proof is: it WAS in the DOM before the pick, script never appended one
@@ -709,7 +715,16 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
     mapNameMatches: observedMapName === expected,
     [`zero${otherWorld === 'metro' ? 'Metro' : 'Ampang'}Fetches`]: otherHits.length === 0,
     titleNotRemounted: appendedShells === 0 && preShell.shellWasPresentAtPick === true && shellRemoved,
-    audioRunning: audioInstances.length >= 1 && audioInstances.every((s) => s === 'running'),
+    // WR-08: require a positive liveness PROOF, not just an instant snapshot:
+    //   - at least one AudioContext was created,
+    //   - every context was observed 'running' at some point (runningSeen — a
+    //     statechange/resume transition record, not only the settle-instant state),
+    //   - the ENGINE audio graph actually produced nodes (a running context with
+    //     zero nodes is silence, not working audio).
+    audioRunning: audioInstances.length >= 1
+      && audioRecords.length >= 1
+      && audioRecords.every((r) => r.runningSeen === true && r.state === 'running')
+      && engineNodes > 0,
     audioInstances: audioInstances.length >= 1,
     audioNodesCreated: engineNodes > 0,
     // CR-01: gate on the raw execution count (never the deduped URL list), so a
@@ -738,6 +753,9 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
     observedMapStatus: servedMap ? servedMap.status : null,
     probe: {
       audioStates: audioInstances,
+      // WR-08: per-instance transition records (runningSeen / resumedStates), not
+      // just the instant state, so audioRunning is evidence-backed.
+      audioRecords,
       audioNodeCounts: audioProbe.counts,
       audioAddModules: audioProbe.addModules,
       audioProbeErrors: audioProbe.errors,
@@ -1182,7 +1200,7 @@ function titleDetail(name, r) {
     case 'zeroMetroFetches': return `metro map fetches ${JSON.stringify(r.probe && r.probe.otherWorldFetches)}`;
     case 'zeroAmpangFetches': return `ampang map fetches ${JSON.stringify(r.probe && r.probe.otherWorldFetches)}`;
     case 'titleNotRemounted': return `shell appends by script=${r.probe && r.probe.shellAppends}, present at pick=${r.preShell && r.preShell.shellWasPresentAtPick}, removed after handoff=${r.probe && r.probe.shellRemoved}, in DOM after=${r.probe && r.probe.shellInDom}`;
-    case 'audioRunning': return `AudioContext states ${JSON.stringify(r.probe && r.probe.audioStates)} (instances ${r.markers.audioInstances})`;
+    case 'audioRunning': return `AudioContext states ${JSON.stringify(r.probe && r.probe.audioStates)} runningSeen ${JSON.stringify((r.probe && r.probe.audioRecords || []).map((a) => a.runningSeen))} nodes ${JSON.stringify(r.probe && r.probe.audioNodeCounts)} (instances ${r.markers.audioInstances})`;
     case 'audioInstances': return `AudioContext instances ${r.probe && r.probe.audioStates ? r.probe.audioStates.length : 0}`;
     case 'audioNodesCreated': return `counts ${JSON.stringify(r.probe && r.probe.audioNodeCounts)}`;
     case 'singleBundleRequest': return `bundle fetch executions ${r.probe && r.probe.bundleFetchCount}, distinct URLs ${JSON.stringify(r.probe && r.probe.bundleRequests)} (expected 1 execution)`;
