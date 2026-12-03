@@ -1,10 +1,11 @@
 ---
 phase: "10"
 slug: "boot-foundation-stateless-serve-import-once-title"
-status: draft
+status: approved
 shadcn_initialized: false
 preset: none
 created: "2026-12-03"
+reviewed_at: "2026-12-03"
 ---
 
 # Phase 10 — UI Design Contract
