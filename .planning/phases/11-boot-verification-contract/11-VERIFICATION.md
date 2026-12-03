@@ -92,7 +92,7 @@ direct URL `?map=metro&nointro`.
 ### BOOT-05 — serve resolves the map from the request path only
 
 - **Command:** gate row 10 (`serveContract('builds/ampang')`, browser-free); `node tools/check-serve-contract.js --self-check`.
-- **Verdict:** PASS. All gating markers true; `worldsByteDistinct` recorded as informational.
+- **Verdict:** PASS. All gating markers true; `worldsByteDistinct` recorded as informational. `worldPathIsolation` is a REQUIRED gate marker: `run-verify-gate` fails the row unless it is exactly `true`. If a build lacks the second world tree the probe records `worldPathIsolation:null` and an `insufficient:` error, which fails the gate (an unproven isolation is not a pass).
 - **Negative self-check observed (all four cases, `final-serve-self.json`):**
   - `real-serve` → **PASS**
   - `pre-phase10-activeMap-server` → **FAIL** with `badWorldRejected`, `controlEndpointGone`, `unknownMapPath404`, `worldPathIsolation` all **false**
@@ -103,21 +103,23 @@ direct URL `?map=metro&nointro`.
 ### VER-01 — title-first test asserts no map/kit/GPU activity before the world pick
 
 - **Command:** gate row 1; `node tools/check-title-gate.js` (control + two leaked fixtures).
-- **Verdict:** PASS — `titleShellReady`, `noMapBeforePick`, `noKitBeforePick`, `noKtx2BeforePick`, `noBundleBeforePick`, `noCanvasBeforePick`, `noWebGpuBeforePick`, `noAudioBeforePick` all true (8/8 on `builds/ampang` and on `builds/game`).
+- **Verdict:** PASS — `titleShellReady`, `noMapBeforePick`, `noKitBeforePick`, `noKtx2BeforePick`, `noBundleBeforePick`, `noCanvasBeforePick`, `noWebGpuBeforePick`, `gpuProbeLive`, `noAudioBeforePick` all true (9/9 on `builds/ampang` and on `builds/game`). `noWebGpuBeforePick` and `gpuProbeLive` both require the probe to have actually installed (`gpuProbe.how !== null`); a probe that cannot wrap `navigator.gpu` fails closed instead of reporting a false zero.
 - **Negative self-check observed (`final-title-gate.json`):**
-  - `control` (`builds/ampang`) → **PASS**, all 8 true
+  - `control` (`builds/ampang`) → **PASS**, all 9 true
   - `leaked` (`builds/verify-neg-title`) → **FAIL**, `noMapBeforePick:false` (`leaked ["/maps/ampang/map.json"]`), `noCanvasBeforePick:false`
   - `leaked-audio` (`builds/verify-neg-title-audio`) → **FAIL**, `noAudioBeforePick:false` (`leaked ["/audio/engine/v8.json"]`)
 - **Artifact:** `builds/verify-artifacts/final-title-gate.json`.
 
 ### VER-02 — selection test: one map fetch, zero other-world fetches, name AND path match, title not re-mounted, audio running
 
-- **Command:** gate row 2 (`verify builds/ampang --scenario select --map-name ampang`); `node tools/check-select-gate.js` (control + three broken fixtures).
+- **Command:** gate row 2 (`verify builds/ampang --scenario select --map-name ampang`); `node tools/check-select-gate.js` (control + five broken fixtures).
 - **Verdict:** PASS — 11/11 markers on the control: `mapJsonFetches`, `mapPathMatches`, `mapNameMatches`, `zeroMetroFetches`, `titleNotRemounted`, `audioRunning`, `audioInstances`, `audioNodesCreated`, `singleBundleRequest`, `noRenavigation`, `hudRevealed`.
 - **Negative self-check observed (`final-select-gate.json`) — each fixture fails for its intended marker:**
   - `control` → **PASS**
-  - `double-import` → **FAIL**: `singleBundleRequest:false` (requests `["/assets/index-BF0aHqAk.js","/assets/index-BF0aHqAk.js"]`), plus the second map fetch it causes (`mapJsonFetches:false`)
-  - `silent-audio` → **FAIL**: `audioNodesCreated:false` (counts `{"worklet":0,"bufferSource":0,"oscillator":0,"constantSource":0}`) with `mapPathMatches:true` — failure attributable to audio alone
+  - `double-import` → **FAIL**: `singleBundleRequest:false` (raw bundle fetch count 4 — two same-URL `fetch()`es plus the cache-busted `?reimport` import), plus the second map fetch it causes (`mapJsonFetches:false`)
+  - `same-url-reimport` → **FAIL**: `singleBundleRequest:false` with raw `bundleFetchCount` ≥ 2 while the distinct-URL list stays length 1 (`["/assets/index-BF0aHqAk.js"]`) — the exact URL-dedup false-PASS that `singleBundleRequest` now counts raw executions to catch
+  - `reload` → **FAIL**: `noRenavigation:false` with `documentReloaded:true` (a same-pathname `location.reload()` that produces zero real URL navigations — only Navigation Timing `type==='reload'` exposes it)
+  - `silent-audio` → **FAIL**: `audioNodesCreated:false` and `audioRunning:false` (states `["running"]`, `runningSeen [true]`, counts all `0`) with `mapPathMatches:true` — failure attributable to audio alone
   - `swapped-worlds` → **FAIL**: `mapNameMatches:false` (`body="metro"`) with `mapPathMatches:true` — path and name are independently checked
 - **Artifact:** `builds/verify-artifacts/final-select-gate.json`.
 - **World identity both directions:** `verify builds/ampang --map-name metro` **FAILS** (`maps/metro serves "ampang" data, expected world "metro"`, D-17); `verify builds/metro --map-name metro` **PASSES**.
@@ -136,7 +138,7 @@ direct URL `?map=metro&nointro`.
   `missing build metro: builds\metro — deploy it first: node toolkit/index.js deploy --pristine --from captures/live builds/metro`
   — the gate refuses to silently run fewer rows than it promises. Build restored afterwards.
 - `node tools/check-gate-scripts.js` → `verify:gate:true` / `verify:gate:selftest:true`, exit 0.
-- `node tools/check-gpu-probe-live.js` → exit 0 (live `navigator.gpu.requestAdapter` observed).
+- `node tools/check-gpu-probe-live.js` → exit 0 (live `navigator.gpu.requestAdapter` observed). GPU-probe liveness is now also folded into the gate itself: the `ampang/title` row fails unless `gpuProbeLive` is true.
 
 ## MCP compatibility
 
@@ -177,9 +179,12 @@ Deviation 1). `mods/ampang/overlay/assets/index-BF0aHqAk.js` was not edited.
 ## Open notes (non-blocking)
 
 - The capture-splice repair is signature-matched to this capture's exact bytes. A re-captured
-  bundle must re-derive it; if the signature changes, `bundleRepairs` stays empty and the boot
-  fails loudly rather than being silently rewritten.
-- Audibility of engine audio is still a human listen; the machine side is `audioRunning` +
+  bundle must re-derive it; `deployPristine` now fails loudly (not silently) when: there is no
+  `index-*.js` bundle, the bundle is still repairable after the pass, or the broken splice
+  footprint (`…,VT=new Map(…)` followed by a `\n})();\n` closer) survives — with a message to
+  update `repairCaptureSplice`.
+- Audibility of engine audio is still a human listen; the machine side is `audioRunning`
+  (requires every context `runningSeen` + state `running` + `engineNodes > 0`) +
   `audioInstances` + `audioNodesCreated`.
 
 ## Requirement coverage
