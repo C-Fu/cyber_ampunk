@@ -51,7 +51,7 @@ Command table (the pre-`rm` run and the clean rebuild produced identical verdict
 | `node toolkit/index.js deploy mods/ampang builds/ampang --map ampang --pretty` | `ok:true`, both map trees present, `entry:/assets/index-BF0aHqAk.js` |
 | `node toolkit/index.js verify builds/ampang --scenario boot --map-name ampang --pretty` | **PASS** (all 8 markers + `zwspMarkers`) |
 | `node toolkit/index.js verify builds/ampang --scenario drive --map-name ampang --pretty` | **PASS** (incl. `hudSpeedDelta`, `audioRunning`) |
-| `node toolkit/index.js verify builds/ampang --scenario boot --map-name metro --pretty` | **FAIL (correct)** — `mapNameMatches` now fails with `maps/metro serves "ampang" data, expected world "metro"` (D-17 wrong tree, see below). The earlier "PASS" was a false positive: the name marker compared `maps/metro/map.json` to itself. |
+| `node toolkit/index.js verify builds/ampang --scenario boot --map-name metro --pretty` | **FAIL (correct)** — `mapNameMatches` fails with `maps/metro serves "ampang" data, expected world "metro"` (D-17 wrong tree). The earlier "PASS" was a false positive: the name marker compared `maps/metro/map.json` to itself. **The metro *loading* path itself is not broken** — it fetches `/maps/metro/map.json` (200), boots, hands off the shell and renders the HUD; only the content-identity marker fails because that tree holds Ampang data. |
 | concurrency probe (1 server, 2 clients) | `ok:true`, `/__map/ampang` 404, `/?map=foo` 400, both valid worlds 200 |
 
 **D-17 in the gate.** The metro probe on `builds/ampang` runs but **FAILS**: the served
@@ -82,8 +82,13 @@ No fallback was needed (no bundle patch, no story re-trigger, no audio escalatio
   expected world "metro"`). Phase 11 owns the fix (a pristine metro build under `builds/metro`).
 - **D-11(b) literal rename** — `deploy --map` records the default world and validates both routed
   trees rather than renaming/deleting the other tree (documented in STATE.md and 10-01-SUMMARY).
-- **Game stylesheet side effect** — the retained `/assets/index-EZerhYt4.css` preloads a missing
-  `/audio/engine/v8.wav` (404 noise pre-pick only; no bundle/map/model/KTX2 request). Follow-up.
+- **Game stylesheet side effect — RESOLVED (review-fix).** The overlay's title page previously
+  linked `/assets/index-EZerhYt4.css`, which (a) fought the shell's inline CSS and (b) was believed
+  to preload a missing `/audio/engine/v8.wav`. The review-fix phase removed the `<link>`: a headless
+  Chrome probe at 1280/768/390 now shows zero HTTP errors pre-pick (22 requests, no `v8.wav`), one
+  stylesheet (the inline block), and the UI-SPEC tagline at 16px/1.5 Gloock. The bundle re-injects
+  the game sheet itself after a world pick, so the in-game HUD is unaffected. See
+  `10-REVIEW-FIX.md`.
 - **UI-SPEC detail deviations** (all visual, recorded in 10-02-SUMMARY §UI-SPEC conformance).
 
 ## human_verification
