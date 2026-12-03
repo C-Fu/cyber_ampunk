@@ -12,7 +12,7 @@ const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'
 // Flags that take a value. Parsed ONCE here so a flag's value can never leak into
 // the positional list (WR-01: `deploy mods/ampang --map metro` must never read
 // 'metro' as the build dir). Every other `--flag` is a boolean.
-const FLAGS_WITH_VALUE = new Set(['--port', '--host', '--map', '--scenario', '--map-name']);
+const FLAGS_WITH_VALUE = new Set(['--port', '--host', '--map', '--scenario', '--map-name', '--from', '--settle', '--only', '--mod']);
 function splitArgs(argv) {
   const flags = {};
   const pos = [];
@@ -48,8 +48,9 @@ const verbs = {
 const { extract } = require('./lib/extract.js');
 const { validate } = require('./lib/validate.js');
 const { pack } = require('./lib/pack.js');
-const { deploy } = require('./lib/deploy.js');
+const { deploy, deployPristine, deployShell, deployAmpangBase } = require('./lib/deploy.js');
 const { serve } = require('./lib/serve.js');
+const { serveContract } = require('./lib/serve-contract.js');
 const { verify } = require('./lib/verify.js');
 const { doctor } = require('./lib/doctor.js');
 const { lintGlb, selftest: lintSelftest } = require('./lib/lintglb.js');
@@ -62,22 +63,41 @@ verbs.lintglb = (args) => {
   const file = args.pos[0];
   return file ? lintGlb(file) : { ok: false, error: 'usage: lintglb <glb> [--selftest]' };
 };
+const VERIFY_USAGE = 'usage: verify <dir> [--scenario boot|walk|drive|title|select|serve] [--map-name <w>] [--direct-url] [--settle <ms>] [--num <name>] [--headed]';
 verbs.verify = async (args) => {
   const dir = args.pos[0];
-  if (!dir) return { ok: false, error: 'usage: verify <dir> [--scenario boot|walk|drive] [--map-name <name>] [--headed]' };
+  if (!dir) return { ok: false, error: VERIFY_USAGE };
+  // `--scenario serve` is the browser-free stateless serve contract (BOOT-05):
+  // one implementation (lib/serve-contract.js), two entry points.
+  if (args.flags.scenario === 'serve') return serveContract(dir);
+  const settleRaw = args.flags.settle;
+  const settleMs = settleRaw === undefined ? undefined : Number(settleRaw);
+  if (settleRaw !== undefined && !(settleMs > 0)) return { ok: false, verb: 'verify', error: `invalid --settle: ${settleRaw} (milliseconds)` };
   return verify(dir, {
     scenario: args.flags.scenario,
     mapName: args.flags['map-name'],
+    directUrl: args.flags['direct-url'] === true,
+    settleMs,
     headed: args.flags.headed === true,
   });
 };
+verbs['serve-contract'] = async (args) => serveContract(args.pos[0] || 'builds/ampang');
 
 verbs.extract = (args) => (args.pos[0] ? extract(args.pos[0]) : { ok: false, error: 'usage: extract <file>' });
 verbs.validate = (args) => (args.pos[0] ? validate(args.pos[0]) : { ok: false, error: 'usage: validate <file>' });
 verbs.pack = (args) => (args.pos[0] ? pack(args.pos[0]) : { ok: false, error: 'usage: pack <mod-dir>' });
 verbs.deploy = (args) => {
+  if (args.flags.pristine === true) {
+    const from = args.flags.from || 'captures/live';
+    if (!args.pos[0]) return { ok: false, pristine: true, error: 'usage: deploy --pristine [--from captures/live] <build-dir>' };
+    return deployPristine(from, args.pos[0]);
+  }
+  if (args.flags.map === 'ampang') {
+    if (!(args.pos[0] && args.pos[1])) return { ok: false, error: 'usage: deploy <mod-dir> <build-dir> --map ampang' };
+    return deploy(args.pos[0], args.pos[1], { map: 'ampang' });
+  }
   if (!(args.pos[0] && args.pos[1])) return { ok: false, error: 'usage: deploy <mod-dir> <build-dir> [--map metro|ampang]' };
-  return deploy(args.pos[0], args.pos[1], { map: args.flags.map });
+  return deploy(args.pos[0], args.pos[1]);
 };
 verbs.serve = async (args) => {
   const result = await serve(args.pos[0], args.flags.port, args.flags.host);

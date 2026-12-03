@@ -1,12 +1,20 @@
 // toolkit deploy: copy the pristine capture into a generated build directory and
 // apply a mod overlay on top (CLI-04). The capture is READ-ONLY in this flow.
 //
-// Routed-tree contract (Phase 10, D-16): the produced build must carry BOTH world
-// trees — maps/metro/ and maps/ampang/ — because the static title shell offers both
-// cards in one build. `--map <w>` is the build's *default world intent*, recorded in
-// <build>/mod-manifest.json; it never renames or deletes a tree. The serve side is
-// stateless and path-only, so the bundle's own `/maps/<world>/…` requests resolve
-// directly against these directories.
+// Build kinds (Phase 11 D-10/D-14):
+//   deploy <mod> <dir>                      — capture + overlay, world(s) as the
+//                                             overlay leaves them (the capture's
+//                                             metro); no world is invented.
+//   deploy <mod> <dir> --map ampang         — Ampang base: capture assets, the
+//                                             mod's maps/ REPLACED wholesale (one
+//                                             world: ampang), shell on top.
+//   deploy --pristine [--from src] <dir>    — verbatim capture (builds/metro).
+//   deploy --shell <dir>                    — capture + overlay index.html only,
+//                                             the title-only build for VER-01.
+//   deploy --ampang <dir>                   — alias of `deploy mods/ampang <dir>
+//                                             --map ampang`.
+// The serve side is stateless and path-only, so the bundle's own
+// `/maps/<world>/…` requests resolve directly against these directories.
 const fs = require('node:fs');
 const path = require('node:path');
 const { log } = require('./output.js');
@@ -23,16 +31,21 @@ function walkFiles(dir, base, acc) {
   return acc;
 }
 
-function applyOverlay(modDir, buildDir) {
-  const overlayDir = path.join(modDir, 'overlay');
-  if (!fs.existsSync(overlayDir)) {
-    return { ok: false, error: `no overlay/ directory in ${modDir}` };
+function deployDirectory(sourceDir, overlayDir, buildDir, opts = {}) {
+  fs.rmSync(buildDir, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(path.resolve(buildDir)), { recursive: true });
+  fs.cpSync(sourceDir, buildDir, { recursive: true });
+  if (overlayDir === null || overlayDir === undefined) {
+    return { ok: true, copiedFiles: walkFiles(buildDir, buildDir, []).length, appliedFiles: [] };
   }
+  const skipTop = new Set(opts.skipTop || []);
   const applied = [];
+  if (!fs.existsSync(overlayDir)) return { ok: false, error: `no overlay directory: ${overlayDir}` };
   for (const f of walkFiles(overlayDir, overlayDir, [])) {
     if (f.rel.includes('..') || path.isAbsolute(f.rel)) {
       return { ok: false, error: `unsafe overlay path: ${f.rel}` };
     }
+    if (skipTop.has(f.rel.split('/')[0])) continue;
     const target = path.join(buildDir, f.rel);
     const resolved = path.resolve(target);
     if (!resolved.startsWith(path.resolve(buildDir) + path.sep)) {
@@ -42,7 +55,15 @@ function applyOverlay(modDir, buildDir) {
     fs.copyFileSync(f.full, target);
     applied.push(f.rel);
   }
-  return { ok: true, applied };
+  return { ok: true, copiedFiles: walkFiles(buildDir, buildDir, []).length, appliedFiles: applied };
+}
+
+// The bundle path as pinned on disk (or null when the overlay carries no entry).
+function readEntry(buildDir) {
+  try {
+    const m = fs.readFileSync(path.join(buildDir, 'index.html'), 'utf8').match(/data-entry="([^"]+)"/);
+    return m ? m[1] : null;
+  } catch { return null; }
 }
 
 // The boot loader pins the hashed bundle path in one attribute (D-18). Deploy keeps
@@ -82,48 +103,257 @@ function deploy(modDir, buildDir, opts = {}) {
   if (opts.map !== undefined && !WORLDS.includes(opts.map)) {
     return { ok: false, error: `unknown --map: ${opts.map} (only metro|ampang)` };
   }
-  fs.rmSync(buildDir, { recursive: true, force: true });
-  fs.mkdirSync(path.dirname(path.resolve(buildDir)), { recursive: true });
-  fs.cpSync(CAPTURE, buildDir, { recursive: true });
-  const result = applyOverlay(modDir, buildDir);
-  if (!result.ok) return { ok: false, build: buildDir, error: result.error };
 
-  // Routed-tree check: the title shell's two cards both need their tree.
-  const missing = WORLDS.filter((w) => !fs.existsSync(path.join(buildDir, 'maps', w, 'map.json')));
-  if (missing.length) {
-    return {
-      ok: false,
-      build: buildDir,
-      error: `build is missing maps/<world>/map.json for ${missing.join(', ')} — the title shell needs both worlds`,
-    };
+  // `--map ampang` produces the Ampang base (one world, replaced wholesale).
+  if (opts.map === 'ampang') return deployAmpangBase(modDir, buildDir);
+
+  // Without `--map` the build keeps the capture's own world (metro) and the mod
+  // overlay sits on top, EXCEPT `maps/` — a mod that ships a world of its own
+  // (ampang) replaces the worlds wholesale there too, with the same URL/name
+  // integrity check. Module-scope code, shaders, data and the shell are merged.
+  const overlayDir = path.join(modDir, 'overlay');
+  const modMaps = path.join(overlayDir, 'maps');
+  let modWorlds = [];
+  if (fs.existsSync(modMaps)) {
+    modWorlds = fs.readdirSync(modMaps, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+    // A world directory must carry its map.json (a bare directory would be a 404
+    // world at a whitelisted URL).
+    for (const w of modWorlds) {
+      if (!fs.existsSync(path.join(modMaps, w, 'map.json'))) {
+        return { ok: false, error: `${modMaps}/${w} has no map.json — a world directory must carry its map` };
+      }
+    }
   }
+  const source = modWorlds.length ? { source: CAPTURE, replaceMapsFrom: modMaps } : { source: CAPTURE };
+  let copy;
+  if (source.replaceMapsFrom) {
+    // Capture first, then the mod's worlds replace the capture's maps/ wholesale.
+    copy = deployDirectory(source.source, null, buildDir);
+    if (copy.ok) {
+      fs.rmSync(path.join(buildDir, 'maps'), { recursive: true, force: true });
+      fs.cpSync(source.replaceMapsFrom, path.join(buildDir, 'maps'), { recursive: true });
+    }
+  } else {
+    copy = deployDirectory(source.source, null, buildDir);
+  }
+  if (!copy.ok) return { ok: false, build: buildDir, error: copy.error };
+  const rest = deployDirectory(overlayDir, overlayDir, buildDir, source.replaceMapsFrom ? { skipTop: ['maps'] } : {});
+  if (!rest.ok) return { ok: false, build: buildDir, error: rest.error };
+  copy.appliedFiles = rest.appliedFiles;
+  const applied = copy.appliedFiles;
 
   const entryCheck = checkEntry(buildDir);
   if (!entryCheck.ok) return { ok: false, build: buildDir, error: entryCheck.error };
   const entry = entryCheck.entry;
 
+  const maps = fs.readdirSync(path.join(buildDir, 'maps'), { withFileTypes: true })
+    .filter((e) => e.isDirectory()).map((e) => e.name).sort();
   let modName = path.basename(modDir);
   try { modName = JSON.parse(fs.readFileSync(path.join(modDir, 'mod.json'), 'utf8')).name || modName; } catch {}
-  const buildDefaultMap = opts.map || 'metro';
+  const buildDefaultMap = 'metro';
   const manifest = {
     mod: modName,
     buildDefaultMap,
-    maps: { metro: 'maps/metro', ampang: 'maps/ampang' },
+    worlds: maps,
     entry,
     deployedAt: new Date().toISOString(),
   };
   fs.writeFileSync(path.join(buildDir, 'mod-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
-  log(`[deploy] routed trees ok; default world ${buildDefaultMap}; entry ${entry}`);
+  log(`[deploy] overlay applied; worlds ${maps.join(', ')}; entry ${entry}`);
 
   return {
     ok: true,
     build: buildDir,
+    worlds: maps,
     copiedFiles: walkFiles(buildDir, buildDir, []).length,
-    appliedFiles: result.applied,
+    appliedFiles: applied,
     entry,
     buildDefaultMap,
     manifest: 'mod-manifest.json',
   };
 }
 
-module.exports = { deploy, walkFiles };
+// Capture-only copy with an overlay, but NO mod.json requirement, NO routed-tree
+// requirement and NO mod manifest: the shell-only "game" world for the title
+// scenario (Phase 11 D-14). `?map=` still names metro|ampang, but this build only
+// carries one tree — the shell loads, the cards render, and NOTHING of the city
+// (map/kit/GPU) may be fetched before the pick.
+function deployShell(dir, buildDir) {
+  if (!buildDir) return { ok: false, shell: true, error: 'usage: deploy --shell <build-dir>' };
+  if (!fs.existsSync(CAPTURE)) return { ok: false, shell: true, error: `capture not found: ${CAPTURE}` };
+  if (!fs.existsSync(dir)) return { ok: false, shell: true, error: `source not found: ${dir}` };
+  const dirReal = path.resolve(fs.realpathSync.native(dir));
+  const buildReal = path.resolve(buildDir);
+  if (dirReal.toLowerCase() === buildReal.toLowerCase()) {
+    return { ok: false, shell: true, error: `refusing to deploy onto the source itself (${buildDir})` };
+  }
+  const copy = deployDirectory(dir, null, buildDir);
+  if (!copy.ok) return { ok: false, shell: true, error: copy.error };
+  let html = '';
+  try { html = fs.readFileSync(path.join(buildDir, 'index.html'), 'utf8'); } catch {}
+  const hasTitleShell = /id="title-shell"/.test(html);
+  if (!hasTitleShell) {
+    return { ok: false, shell: true, build: buildDir, error: `${dir}/index.html has no #title-shell — not a shell build` };
+  }
+  const entryMatch = html.match(/data-entry="([^"]+)"/);
+  const mapsDir = path.join(buildDir, 'maps');
+  const maps = fs.existsSync(mapsDir)
+    ? fs.readdirSync(mapsDir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort()
+    : [];
+  const manifest = {
+    kind: 'shell-only',
+    source: dir.split(path.sep).join('/'),
+    entry: entryMatch ? entryMatch[1] : null,
+    maps,
+    deployedAt: new Date().toISOString(),
+  };
+  fs.writeFileSync(path.join(buildDir, 'mod-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
+  log(`[deploy] shell-only build: #title-shell present; maps ${maps.length ? maps.join(', ') : '(none)'}`);
+  return {
+    ok: true,
+    build: buildDir,
+    shell: true,
+    source: dir,
+    copiedFiles: copy.copiedFiles,
+    hasTitleShell,
+    entry: manifest.entry,
+    maps,
+    manifest: 'mod-manifest.json',
+  };
+}
+
+// The `ampang` visual base: the raw capture (all assets the mod expects) with the
+// MOD'S maps/ replaced wholesale — no leftover `maps/metro` tree carrying a second
+// (metro) world. This is what `builds/ampang` is: one world, named ampang, title
+// shell on top, entry rewritten to the mod's bundle. Routing the same map to both
+// trees (the old deploy) meant a "metro" pick in the Ampang build was an Ampang
+// map under a metro URL — a second world that does not exist in the mod.
+function deployAmpangBase(modDir, buildDir) {
+  if (!fs.existsSync(modDir)) return { ok: false, error: `mod dir not found: ${modDir}` };
+  if (!fs.existsSync(CAPTURE)) return { ok: false, error: `capture not found: ${CAPTURE}` };
+  if (!fs.existsSync(path.join(modDir, 'mod.json'))) return { ok: false, error: `mod.json not found in ${modDir}` };
+  const overlayDir = path.join(modDir, 'overlay');
+  const modMaps = path.join(overlayDir, 'maps');
+  const overlayWorlds = fs.existsSync(modMaps)
+    ? fs.readdirSync(modMaps, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name)
+    : [];
+  for (const w of overlayWorlds) {
+    const probe = path.join(modMaps, w, 'map.json');
+    if (!fs.existsSync(probe)) {
+      return { ok: false, error: `${modMaps}/${w} has no map.json — a world directory must carry its map` };
+    }
+  }
+  // URL/name integrity for the world this build serves as its default: the
+  // ampang tree must declare itself ampang (a mislabelled default would be
+  // caught by the deploy gate before the build ever boots).
+  const ampangMap = path.join(modMaps, 'ampang', 'map.json');
+  if (!fs.existsSync(ampangMap)) {
+    return { ok: false, error: `${ampangMap} not found — an Ampang build needs the Ampang world` };
+  }
+  let ampangName = null;
+  try { ampangName = JSON.parse(fs.readFileSync(ampangMap, 'utf8')).name; } catch {}
+  if (ampangName !== 'ampang') {
+    return { ok: false, error: `${ampangMap} declares name "${ampangName}", not "ampang" — the Ampang build must serve the Ampang world` };
+  }
+  if (overlayWorlds.length === 0) {
+    return { ok: false, error: `${modDir}/overlay/maps has no world directory (${modDir} → --map ampang needs maps/ampang)` };
+  }
+
+  const copy = deployDirectory(CAPTURE, null, buildDir);
+  if (!copy.ok) return { ok: false, build: buildDir, error: copy.error };
+
+  // 1. Replace the worlds wholesale (request-path resolution needs exactly the
+  //    worlds this build ships — nothing more, nothing stale).
+  fs.rmSync(path.join(buildDir, 'maps'), { recursive: true, force: true });
+  fs.cpSync(modMaps, path.join(buildDir, 'maps'), { recursive: true });
+
+  // 2. Overlay everything else (shell, assets, models, title art) on top.
+  const rest = deployDirectory(overlayDir, overlayDir, buildDir, { skipTop: ['maps'] });
+  if (!rest.ok) return { ok: false, build: buildDir, error: rest.error };
+
+  const entryCheck = checkEntry(buildDir);
+  if (!entryCheck.ok) return { ok: false, build: buildDir, error: entryCheck.error };
+  const maps = fs.readdirSync(path.join(buildDir, 'maps'), { withFileTypes: true })
+    .filter((e) => e.isDirectory()).map((e) => e.name).sort();
+  return finishAmpangBuild(modDir, buildDir, rest.appliedFiles, copy.copiedFiles, entryCheck.entry, maps);
+}
+
+function finishAmpangBuild(modDir, buildDir, applied, copiedFiles, entry, maps) {
+  let modName = path.basename(modDir);
+  try { modName = JSON.parse(fs.readFileSync(path.join(modDir, 'mod.json'), 'utf8')).name || modName; } catch {}
+  const manifest = {
+    mod: modName,
+    kind: 'ampang-base',
+    buildDefaultMap: 'ampang',
+    worlds: maps,
+    entry,
+    deployedAt: new Date().toISOString(),
+  };
+  fs.writeFileSync(path.join(buildDir, 'mod-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
+  log(`[deploy] ampang base: world ${maps.join(', ')}; entry ${entry}`);
+  return { ok: true, build: buildDir, kind: 'ampang-base', worlds: maps, entry, copiedFiles, appliedFiles: applied, manifest: 'mod-manifest.json' };
+}
+
+// Pristine capture-only build (Phase 11 D-10/D-11): a verbatim copy of the
+// captured site, with NO mod.json, NO overlay, NO data-entry rewrite and NO
+// second routed tree. This is what `builds/metro` is — the real purchased metro
+// content, walked and driven through the direct URL `/?map=metro&nointro`
+// (the capture has no title shell, so there is no other entry path).
+function deployPristine(captureDir, buildDir) {
+  const source = captureDir || CAPTURE;
+  if (!buildDir) return { ok: false, pristine: true, error: 'usage: deploy --pristine [--from captures/live] <build-dir>' };
+  if (!fs.existsSync(source)) return { ok: false, pristine: true, error: `capture not found: ${source}` };
+  const capReal = path.resolve(fs.realpathSync.native(source));
+  const buildReal = path.resolve(buildDir);
+  const sameResolved = capReal.toLowerCase() === buildReal.toLowerCase();
+  if (sameResolved) {
+    return { ok: false, pristine: true, error: `refusing to deploy onto the capture itself (${buildDir}) — captures/live is read-only` };
+  }
+  const repoRoot = path.resolve(__dirname, '..', '..');
+  const within = (x) => x.toLowerCase() === repoRoot.toLowerCase() || x.toLowerCase().startsWith(repoRoot.toLowerCase() + path.sep);
+  if (!within(buildReal)) {
+    return { ok: false, pristine: true, error: `build dir must live inside the repo (${repoRoot}): ${buildDir}` };
+  }
+  if (capReal.toLowerCase().startsWith(buildReal.toLowerCase() + path.sep)) {
+    return { ok: false, pristine: true, error: `build dir must not contain the capture: ${buildDir}` };
+  }
+
+  const copy = deployDirectory(source, null, buildDir);
+  if (!copy.ok) return { ok: false, pristine: true, error: copy.error };
+
+  let html = '';
+  try { html = fs.readFileSync(path.join(buildDir, 'index.html'), 'utf8'); } catch {}
+  const entryMatch = html.match(/data-entry="([^"]+)"/);
+  const mapsDir = path.join(buildDir, 'maps');
+  const maps = fs.existsSync(mapsDir)
+    ? fs.readdirSync(mapsDir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort()
+    : [];
+  const inventory = {
+    hasTitleShell: /id="title-shell"/.test(html),
+    entry: entryMatch ? entryMatch[1] : null,
+    moduleScript: /type="module"/.test(html),
+    maps,
+    bundleHeadScriptCount: (html.match(/src="\/assets\/index-/g) || []).length,
+  };
+  const manifest = {
+    kind: 'pristine-capture',
+    source: source.split(path.sep).join('/'),
+    maps,
+    entry: inventory.entry,
+    deployedAt: new Date().toISOString(),
+  };
+  fs.writeFileSync(path.join(buildDir, 'mod-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
+  log(`[deploy] pristine capture build: no shell (${!inventory.hasTitleShell}); maps ${maps.join(', ')}; direct URL ?map=<w>&nointro`);
+
+  return {
+    ok: true,
+    build: buildDir,
+    pristine: true,
+    source,
+    copiedFiles: copy.copiedFiles,
+    ...inventory,
+    manifest: 'mod-manifest.json',
+  };
+}
+
+module.exports = { deploy, deployPristine, deployShell, deployAmpangBase, deployDirectory, walkFiles };

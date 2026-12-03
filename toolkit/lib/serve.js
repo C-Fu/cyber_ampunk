@@ -133,11 +133,16 @@ function serve(dirArg, portArg, hostArg) {
     server.listen(port, host, () => {
       const addr = server.address() || {};
       const boundHost = addr.address || host || 'localhost';
-      resolve({
+      const startup = {
         ok: true, serving: true, dir: root, port,
         host: boundHost,
         url: `http://${boundHost === '::' || boundHost === '0.0.0.0' ? 'localhost' : boundHost}:${port}/`,
-      });
+      };
+      // Hand the listening http.Server to programmatic callers (serve-contract
+      // needs to close it). Non-enumerable so the `toolkit serve` startup JSON is
+      // byte-identical to before.
+      Object.defineProperty(startup, 'server', { value: server, enumerable: false });
+      resolve(startup);
     });
   });
 }

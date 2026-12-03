@@ -10,6 +10,8 @@
     "emit:schemas": "node tools/schemas/emit.js",
     "deobfuscate": "bash tools/deobfuscate.sh",
     "validate:schemas": "node tools/validate-schemas.js",
+    "serve:contract": "node toolkit/index.js serve-contract builds/ampang",
+    "serve:contract:selftest": "node tools/check-serve-contract.js --self-check",
     "roundtrip": "node tools/roundtrip-map.js",
     "tk": "node toolkit/index.js",
     "mcp": "node mcp/server.js"

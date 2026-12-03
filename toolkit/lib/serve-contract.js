@@ -1,0 +1,440 @@
+// toolkit serve-contract: browser-free proof of the stateless serve contract
+// (BOOT-05, Phase 11 D-08/D-09). No Chrome, no WebGPU: it starts the real
+// toolkit/lib/serve.js on a free loopback port, drives requests with node:http,
+// and folds in the CR-01 document-spelling suite (formerly
+// serve-contract.selfcheck.js) — two files for one contract would let the
+// spelling class drift. Returns a verdict in the same shape as verify():
+//   { ok, verb, dir, port, verdict, markers, requests, errors, durationMs, ... }
+// Exit authority lives with the caller (CLI verb / tools/check-serve-contract.js).
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+const { serve } = require('./serve.js');
+
+const WORLDS = ['metro', 'ampang'];
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = http.createServer();
+    srv.listen(0, '127.0.0.1', () => { const p = srv.address().port; srv.close(() => resolve(p)); });
+    srv.on('error', reject);
+  });
+}
+
+// One GET, raw request path (no client-side canonicalisation — the server must
+// classify whatever a browser or a hand-written URL can send). Map JSON in a mod
+// build can be ~200 KB; keep a generous cap (the JSON `name` is at the head).
+function request(port, rawPath) {
+  return new Promise((resolve) => {
+    const req = http.request({ host: '127.0.0.1', port, path: rawPath, method: 'GET' }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (d) => { if (body.length < 4 * 1024 * 1024) body += d; });
+      res.on('end', () => resolve({ status: res.statusCode, body }));
+    });
+    req.on('error', (e) => resolve({ status: 0, body: '', error: String(e && e.message ? e.message : e) }));
+    req.end();
+  });
+}
+
+async function startServer(dir, host = '127.0.0.1') {
+  const port = await freePort();
+  const started = await serve(dir, String(port), host);
+  if (!started.ok) return { ok: false, error: started.error, port };
+  // serve.js hands back its http.Server on a non-enumerable property so CLI
+  // startup JSON is unchanged; fall back to a local re-listen only if absent.
+  const server = started.server;
+  return {
+    ok: true,
+    port,
+    close: async () => {
+      if (!server) return;
+      await new Promise((r) => {
+        try { if (typeof server.closeAllConnections === 'function') server.closeAllConnections(); } catch {}
+        server.close(() => r());
+        setTimeout(r, 2000).unref?.();
+      });
+    },
+  };
+}
+
+// D-09: source-level review assertion. Strip comments, then require that no
+// `activeMap` identifier and no `/__map/` route string survive in code.
+function sourceCheck() {
+  const file = path.join(__dirname, 'serve.js');
+  let src = '';
+  try { src = fs.readFileSync(file, 'utf8'); } catch { return { activeMapOccurrences: -1, controlRouteOccurrences: -1, commentOnly: false, error: 'serve.js unreadable' }; }
+  const code = src
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+  const activeMapOccurrences = (code.match(/\bactiveMap\b/g) || []).length;
+  const controlRouteOccurrences = (code.match(/\/__map\//g) || []).length;
+  return {
+    activeMapOccurrences,
+    controlRouteOccurrences,
+    // The words may appear in comments (explaining what was removed) — that is
+    // what makes the zero counts meaningful. Their absence from the raw text
+    // proves the grep has nothing to ignore (and that this check can see code).
+    commentOnly: /activeMap/.test(src) && activeMapOccurrences === 0,
+    rawActiveMapOccurrences: (src.match(/\bactiveMap\b/g) || []).length,
+    rawControlRouteOccurrences: (src.match(/\/__map\//g) || []).length,
+    bytes: src.length,
+  };
+}
+
+// Every spelling a browser or a hand-written URL can use to reach the shell.
+// Post-normalisation the first six all resolve to the root index document; the
+// last two normalise away from it (`/index.html/index.html`, `/index/index.html`)
+// and are therefore NOT documents — asserted separately.
+const DOCUMENT_SPELLINGS = [
+  '/',
+  '/index.html',
+  '/./index.html',
+  '//index.html',
+  '/INDEX.HTML',
+  '/Index.Html',
+  '/./',
+  '/index.html/../index.html',
+];
+const NON_DOCUMENT_MISREADS = ['/index.html/', '/maps/metro/../index.html', '/maps/metro/..\\index.html'];
+
+async function probe(port, opts = {}) {
+  const requireBothWorlds = opts.requireBothWorlds !== false;
+  const isFixture = !!opts.fixture;
+  const fixtureMap = (w) => JSON.stringify({ name: w, tag: w === 'ampang' ? 'aaaaaaaaaa' : 'bbbb' });
+  const requests = [];
+  const markers = {};
+  const errors = [];
+  const warnings = [];
+  const check = (name, pass, detail) => {
+    markers[name] = !!pass;
+    if (!pass) errors.push(`marker failed: ${name}${detail ? ' — ' + detail : ''}`);
+  };
+  const doGet = async (p) => {
+    const r = await request(port, p);
+    requests.push({ method: 'GET', path: p, status: r.status });
+    return r;
+  };
+
+  // 1. Document 200 + shell marker when this build carries one.
+  const root = await doGet('/');
+  const hasShellOnDisk = !!opts.hasShell;
+  check('documentOk', root.status === 200 && root.body.length > 0 &&
+    (!hasShellOnDisk || root.body.includes('id="title-shell"')),
+    `GET / → ${root.status}${hasShellOnDisk && !root.body.includes('id="title-shell"') ? ' (missing #title-shell)' : ''}`);
+
+  // 2. Unknown world → 400, for EVERY document spelling (CR-01 class). A 400 must
+  // also NAME the refused world (the body is the operator's diagnosis).
+  const spellingRows = [];
+  let namedWrong = null;
+  for (const sp of DOCUMENT_SPELLINGS) {
+    const r = await doGet(sp + '?map=foo');
+    spellingRows.push({ path: sp + '?map=foo', status: r.status, named: /foo/.test(r.body) });
+    if (r.status !== 400) errors.push(`spelling: ${sp}?map=foo → ${r.status}, expected 400`);
+    else if (!/foo/.test(r.body) && namedWrong !== false) namedWrong = sp;
+  }
+  check('badWorldRejected', spellingRows.every((r) => r.status === 400),
+    `statuses ${JSON.stringify(spellingRows.map((r) => r.status))} for ${spellingRows.length} spellings`);
+  check('badWorldNamed', spellingRows.every((r) => r.status === 400 && r.named),
+    namedWrong ? `${namedWrong}?map=foo did not name the world` : 'every 400 names the refused world');
+
+  // 2b. The same spellings accept a real world — the 400 is about the world,
+  // not the spelling.
+  const validRows = [];
+  for (const sp of DOCUMENT_SPELLINGS) {
+    const r = await doGet(sp + '?map=ampang');
+    validRows.push({ path: sp + '?map=ampang', status: r.status });
+    if (r.status !== 200) errors.push(`spelling: ${sp}?map=ampang → ${r.status}, expected 200`);
+  }
+  check('documentSpellingsOk', validRows.every((r) => r.status === 200),
+    `statuses ${JSON.stringify(validRows.map((r) => r.status))}`);
+
+  // 3. Spellings that normalise AWAY from the document must never be served as
+  // the shell. (They are ordinary asset paths: 404, or 200 only if a real file
+  // happens to live there — the body must not be the shell.)
+  const misreadRows = [];
+  let misreadShell = false;
+  for (const sp of NON_DOCUMENT_MISREADS) {
+    const r = await doGet(sp);
+    misreadRows.push({ path: sp, status: r.status });
+    if (r.status === 200 && hasShellOnDisk && r.body.includes('id="title-shell"')) {
+      misreadShell = true;
+      errors.push(`spelling: ${sp} served the shell; a non-document spelling reached the document`);
+    }
+  }
+  check('nonDocumentMisreadsNotShell', !misreadShell,
+    misreadRows.map((r) => `${r.path}→${r.status}`).join(', '));
+
+  // 4. The former map-switch control endpoint is gone.
+  const c1 = await doGet('/__map/ampang');
+  const c2 = await doGet('/__map/');
+  const c3 = await doGet('/__map/metro?map=metro');
+  check('controlEndpointGone', c1.status === 404 && c2.status === 404 && c3.status === 404,
+    `statuses ${c1.status}/${c2.status}/${c3.status}`);
+
+  // 5. Unknown map path → 404.
+  const u1 = await doGet('/maps/foo/map.json');
+  const u2 = await doGet('/maps/../maps/foo/map.json');
+  check('unknownMapPath404', u1.status === 404 && u2.status === 404, `statuses ${u1.status}/${u2.status}`);
+
+  // 5b. The whitelist governs DOCUMENTS only: a map.json URL that merely carries
+  // ?map=foo is still a map request. Traversal out of the root is refused.
+  const nonDoc = await doGet(`/maps/${isFixture ? 'metro' : 'metro'}/map.json?map=foo`);
+  check('whitelistGovernsDocumentsOnly', nonDoc.status === 200, `/maps/metro/map.json?map=foo → ${nonDoc.status}, expected 200`);
+  const trav = [];
+  for (const sp of ['/../serve-contract-secret.txt', '/maps/../../serve-contract-secret.txt', '/%2e%2e/serve-contract-secret.txt']) {
+    const r = await doGet(sp);
+    trav.push({ path: sp, status: r.status, leaked: /LEAKED/.test(r.body) });
+    if (r.status === 200 || /LEAKED/.test(r.body)) errors.push(`traversal: ${sp} → ${r.status}${/LEAKED/.test(r.body) ? ' (content leaked)' : ''}`);
+  }
+  check('traversalRefused', trav.every((r) => r.status !== 200 && !r.leaked), trav.map((r) => `${r.path}→${r.status}`).join(', '));
+
+  // 6. Valid documents for both worlds. In fixture mode maps/ampang exists (the
+  // staged two-world dir), so this is a real read; in a real build it is the
+  // routed tree.
+  const a = await doGet('/?map=ampang');
+  const m = await doGet('/?map=metro');
+  check('ampangDocumentOk', a.status === 200, `status ${a.status}`);
+  check('metroDocumentOk', m.status === 200, `status ${m.status}`);
+
+  // 7. Request-path-only resolution — the actual statelessness assertion.
+  // The retired `activeMap` global let a `?map=metro` document request decide
+  // what a LATER `/maps/ampang/map.json` returned. So: first pin each world's
+  // bytes with no preceding document request; then hammer the other world's
+  // document between reads; every read must still match its own pinned bytes.
+  // This proves the answer comes from the request path, not from history.
+  // (`worldsByteDistinct` records whether the two trees differ; a mod build whose
+  // overlay routes the same map to both trees is byte-identical (D-17) and still
+  // passes — content identity is verify --map-name’s job, CR-02.)
+  const ampangTree = opts.hasAmpangTree !== false;
+  let worldPathIsolation = null;
+  if (!requireBothWorlds || !ampangTree) {
+    const why = !requireBothWorlds ? 'requireBothWorlds=false' : 'no maps/ampang tree in this build';
+    warnings.push(`worldPathIsolation skipped — ${why}`);
+    markers.worldPathIsolationSkipped = why;
+  } else {
+    const fpOf = (r) => r.body.length + ':' + (r.body.length ? r.body.charCodeAt(0) + r.body.charCodeAt(r.body.length - 1) + r.body.charCodeAt(Math.floor(r.body.length / 2)) : 0);
+    const base = {};
+    let all200 = true;
+    for (const w of ['metro', 'ampang']) {
+      const r = await doGet(`/maps/${w}/map.json`);
+      if (r.status !== 200) all200 = false;
+      base[w] = { status: r.status, bytes: r.body.length, fp: fpOf(r) };
+    }
+    const observed = [];
+    let stable = true;
+    for (let i = 0; i < 3; i++) {
+      for (const [doc, read] of [['metro', 'ampang'], ['ampang', 'metro']]) {
+        await doGet(`/?map=${doc}`); // a document request must not steer the next read
+        const r = await doGet(`/maps/${read}/map.json`);
+        const row = { after: doc, read, status: r.status, bytes: r.body.length, fp: fpOf(r), match: fpOf(r) === base[read].fp };
+        observed.push(row);
+        if (r.status !== 200 || !row.match) stable = false;
+      }
+    }
+    const distinct = base.metro.fp !== base.ampang.fp;
+    markers.worldsByteDistinct = distinct;
+    worldPathIsolation = all200 && stable;
+    markers.worldPathIsolation = worldPathIsolation;
+    if (!worldPathIsolation) {
+      errors.push(`marker failed: worldPathIsolation — ${!all200 ? 'a world path did not serve 200' : 'a document request steered a later map read (server state)'} (${JSON.stringify(observed)})`);
+    }
+    if (!distinct && all200) warnings.push('worldPathIsolation: maps/metro and maps/ampang are byte-identical in this build (path-only resolution proven by steering probes; content identity is verify --map-name’s job)');
+  }
+
+  // 8. D-09 source check (grep-level, supplementary evidence — T-11-04).
+  const src = opts.sourceCheck || sourceCheck();
+  markers.serveHasNoMapState = src.activeMapOccurrences === 0 && src.controlRouteOccurrences === 0 && src.bytes > 0;
+  if (!markers.serveHasNoMapState) {
+    errors.push(`marker failed: serveHasNoMapState — activeMap×${src.activeMapOccurrences}, /__map/×${src.controlRouteOccurrences}`);
+  }
+
+  return { markers, requests, errors, warnings, sourceCheck: src, spellingRows, misreadRows, worldPathIsolation };
+}
+
+async function serveContract(dir, opts = {}) {
+  const started = Date.now();
+  const errors = [];
+  const warnings = [];
+  if (!dir || !fs.existsSync(dir)) return { ok: false, verb: 'serve-contract', dir: dir || null, verdict: 'FAIL', markers: {}, requests: [], errors: [`directory not found: ${dir}`], durationMs: Date.now() - started };
+
+  // Serve under the directory's REAL casing: Windows os.tmpdir() is all-caps on
+  // disk but lower-cased by Node, and serve.js case-folds to judge root-ness, so
+  // the root request only classifies as a document under the real name.
+  let root = dir;
+  try { root = fs.realpathSync.native(dir); } catch {}
+
+  let hasShell = false;
+  try { hasShell = fs.readFileSync(path.join(root, 'index.html'), 'utf8').includes('id="title-shell"'); } catch {}
+  const hasAmpangTree = fs.existsSync(path.join(root, 'maps', 'ampang', 'map.json'));
+
+  const srv = await startServer(root);
+  if (!srv.ok) return { ok: false, verb: 'serve-contract', dir, verdict: 'FAIL', markers: {}, requests: [], errors: [`serve failed to start: ${srv.error}`], durationMs: Date.now() - started };
+
+  let result;
+  try {
+    result = await probe(srv.port, {
+      requireBothWorlds: opts.requireBothWorlds !== false,
+      hasShell,
+      hasAmpangTree,
+      sourceCheck: sourceCheck(),
+      fixture: !!opts.fixture,
+    });
+  } finally {
+    await srv.close();
+  }
+
+  errors.push(...result.errors);
+  warnings.push(...result.warnings);
+  const verdict = errors.length === 0 ? 'PASS' : 'FAIL';
+  return {
+    ok: verdict === 'PASS',
+    verb: 'serve-contract',
+    dir,
+    port: srv.port,
+    verdict,
+    markers: result.markers,
+    worldPathIsolationSkipped: result.markers.worldPathIsolationSkipped || null,
+    sourceCheck: result.sourceCheck,
+    requestCount: result.requests.length,
+    requests: result.requests.map((r) => `${r.method} ${r.path} → ${r.status}`),
+    warnings,
+    errors,
+    durationMs: Date.now() - started,
+  };
+}
+
+function throwawayServer(handler) {
+  return new Promise((resolve) => {
+    const srv = http.createServer(handler);
+    srv.listen(0, '127.0.0.1', () => {
+      resolve({
+        port: srv.address().port,
+        close: () => new Promise((r) => { try { srv.closeAllConnections(); } catch {} srv.close(() => r()); }),
+      });
+    });
+  });
+}
+
+// ---- wrong-server fixtures (--self-check): prove each marker can go FALSE ----
+function sleep(ms) { return new Promise((r) => { const t = setTimeout(r, ms); t.unref(); }); }
+
+// Pre-Phase-10 serve: a process-global `activeMap` chosen by `?map=`, and a
+// `/__map/` control endpoint. Documents always 200 (no whitelist), every asset
+// path 200 (no 404 discipline), and a map read ignores its own path.
+function makeActiveMapServer() {
+  const state = { activeMap: 'metro' };
+  return async (req, res) => {
+    const p = req.url.split('?')[0];
+    const q = new URL(req.url, 'http://x').searchParams;
+    const send = (code, body, type = 'text/html') => { res.writeHead(code, { 'Content-Type': type }); res.end(body); };
+    if (p.startsWith('/__map/')) return send(200, p.split('/')[2] || 'metro', 'text/plain');
+    if (q.get('map') !== null) state.activeMap = q.get('map');
+    if (/\/maps\/(metro|ampang)\/map\.json$/.test(p)) {
+      await sleep(5);
+      return send(200, JSON.stringify({ name: state.activeMap }), 'application/json');
+    }
+    return send(200, '<!doctype html><title>shell</title>');
+  };
+}
+
+// A whitelist that only guards the literal `/index.html` (the CR-01 bug).
+function makeLiteralOnlyServer() {
+  return (req, res) => {
+    const p = req.url.split('?')[0];
+    const q = new URL(req.url, 'http://x').searchParams;
+    const send = (code, body, type = 'text/html') => { res.writeHead(code, { 'Content-Type': type }); res.end(body); };
+    if (p.startsWith('/__map/')) { res.writeHead(404); return res.end(); }
+    if (p.startsWith('/maps/')) {
+      if (!/\/maps\/(metro|ampang)\/map\.json$/.test(p)) { res.writeHead(404); return res.end(); }
+      const w = p.split('/')[2];
+      return send(200, JSON.stringify({ name: w, tag: w === 'ampang' ? 'aaaaaaaaaa' : 'bbbb' }), 'application/json');
+    }
+    if (DOCUMENT_SPELLINGS.includes(p)) {
+      const w = q.get('map');
+      if (w !== null && !['metro', 'ampang'].includes(w) && p === '/index.html') { res.writeHead(400); return res.end(`bad world: ${w}`); }
+      return send(200, '<!doctype html><title>shell</title>');
+    }
+    res.writeHead(404); return res.end();
+  };
+}
+
+// A server that leaks files above its root (no realpath containment).
+function makeTraversalServer(root) {
+  return (req, res) => {
+    const p = decodeURIComponent(req.url.split('?')[0]);
+    const send = (code, body, type = 'text/html') => { res.writeHead(code, { 'Content-Type': type }); res.end(body); };
+    if (p.startsWith('/__map/')) { res.writeHead(404); return res.end(); }
+    if (/\/maps\/(metro|ampang)\/map\.json$/.test(p)) {
+      const w = p.split('/')[2];
+      return send(200, JSON.stringify({ name: w, tag: w === 'ampang' ? 'aaaaaaaaaa' : 'bbbb' }), 'application/json');
+    }
+    if (p.startsWith('/maps/')) { res.writeHead(404); return res.end(); }
+    if (DOCUMENT_SPELLINGS.includes(p)) {
+      const q = new URL(req.url, 'http://x').searchParams;
+      const w = q.get('map');
+      if (w !== null && !['metro', 'ampang'].includes(w)) { res.writeHead(400); return res.end(`bad world: ${w}`); }
+      return send(200, '<!doctype html><title>shell</title>');
+    }
+    // No containment: resolve straight against the root.
+    const file = path.join(root, p);
+    if (fs.existsSync(file) && fs.statSync(file).isFile()) return send(200, fs.readFileSync(file), 'text/plain');
+    res.writeHead(404); return res.end();
+  };
+}
+
+async function selfCheck() {
+  const os = require('node:os');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'serve-fixture-'));
+  const root = fs.realpathSync.native(tmp);
+  fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><title>shell</title>');
+  for (const w of ['metro', 'ampang']) {
+    fs.mkdirSync(path.join(root, 'maps', w), { recursive: true });
+    fs.writeFileSync(path.join(root, 'maps', w, 'map.json'), JSON.stringify({ name: w, tag: w === 'ampang' ? 'aaaaaaaaaa' : 'bbbb' }));
+  }
+  fs.writeFileSync(path.join(path.dirname(root), 'serve-contract-secret.txt'), 'LEAKED');
+
+  const CASES = [
+    { name: 'real-serve', markers: null },
+    { name: 'pre-phase10-activeMap-server', markers: ['badWorldRejected', 'controlEndpointGone', 'unknownMapPath404', 'worldPathIsolation'] },
+    { name: 'literal-only-whitelist', markers: ['badWorldRejected'] },
+    { name: 'traversal-leak', markers: ['traversalRefused'] },
+  ];
+  const cases = [];
+  let ok = true;
+  try {
+    for (const c of CASES) {
+      let verdict;
+      if (c.name === 'real-serve') {
+        verdict = await serveContract(root, { fixture: true });
+      } else {
+        const handler = c.name === 'pre-phase10-activeMap-server' ? makeActiveMapServer()
+          : c.name === 'literal-only-whitelist' ? makeLiteralOnlyServer()
+            : makeTraversalServer(root);
+        const srv = await throwawayServer(handler);
+        let result;
+        try { result = await probe(srv.port, { hasShell: false, hasAmpangTree: true, fixture: true }); } finally { await srv.close(); }
+        verdict = { verdict: result.errors.length ? 'FAIL' : 'PASS', markers: result.markers, errors: result.errors };
+      }
+      const expectPass = c.name === 'real-serve';
+      let caseOk = expectPass ? verdict.verdict === 'PASS' : true;
+      const rows = [];
+      for (const m of (c.markers || [])) {
+        const observed = verdict.markers[m];
+        const passed = observed === false;
+        if (!passed) caseOk = false;
+        rows.push({ marker: m, observed, expected: false, pass: passed });
+      }
+      if (!caseOk) ok = false;
+      cases.push({ case: c.name, verdict: verdict.verdict, expected: expectPass ? 'PASS' : 'markers FALSE', pass: caseOk, markers: rows, errors: caseOk ? [] : verdict.errors.slice(0, 4) });
+    }
+  } finally {
+    try { fs.rmSync(path.join(path.dirname(root), 'serve-contract-secret.txt'), { force: true }); } catch {}
+    try { fs.rmSync(root, { recursive: true, force: true }); } catch {}
+  }
+  console.log(JSON.stringify({ selfCheck: ok ? 'PASS' : 'FAIL', cases }, null, 2));
+  process.exit(ok ? 0 : 1);
+}
+
+module.exports = { serveContract, probe, sourceCheck, selfCheck, DOCUMENT_SPELLINGS, NON_DOCUMENT_MISREADS, freePort, request };

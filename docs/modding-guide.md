@@ -41,13 +41,23 @@ list → validate → pack → deploy → verify:
 | pack | `node toolkit/index.js pack <mod>` | `pack_deploy` (pack + deploy) |
 | deploy | `node toolkit/index.js deploy <mod> <build> [--map metro\|ampang]` | `pack_deploy` (pack + deploy) |
 | serve | `node toolkit/index.js serve <build> --port 8899 [--host 0.0.0.0]` — stateless; document requests with an unknown `?map=` return 400 | (manual) |
-| verify | `node toolkit/index.js verify <build> --scenario boot\|walk\|drive [--map-name metro\|ampang]` | `verify_boot` |
+| verify | `node toolkit/index.js verify <build> --scenario boot\|walk\|drive\|title\|select\|serve [--map-name metro\|ampang] [--direct-url]` | `verify_boot` |
+| serve contract | `node toolkit/index.js serve-contract <build>` (browser-free; same verdict as `verify --scenario serve`) | — |
 
 Notes on deploy:
 
-- The deployed build must carry **both** `maps/metro/` and `maps/ampang/` — the title shell offers both worlds, and the bundle selects the tree by the document URL, not by server state. `deploy` refuses a build missing either routed tree.
-- `--map metro|ampang` records the build's **default world** in `<build>/mod-manifest.json` (`buildDefaultMap`). It is **metadata only**: no runtime path reads it yet (the title shell offers both cards; the bundle selects the tree from the URL), so it does not change which world boots. It never renames, moves or deletes a map tree.
 - `deploy` also validates that the overlay's `index.html` carries a `data-entry="/assets/<bundle>.js"` attribute and that the entry exists in the build, and writes `entry` into the manifest.
+- Build kinds (each carries a `kind` in `<build>/mod-manifest.json`):
+
+  | Command | Build | Worlds it carries |
+  |---|---|---|
+  | `deploy <mod> <build>` | capture + overlay modules/shell; the mod's `maps/` replace the capture's wholesale when it has any | whatever the mod ships |
+  | `deploy <mod> <build> --map ampang` (or `deploy --ampang <build>`) | Ampang base: capture assets, the mod's `maps/` **replaced wholesale**, shell on top, entry rewritten | `maps/ampang/` (+ `maps/metro/` only if the mod ships one) |
+  | `deploy --shell <build> [--from <dir>]` | title-only build: a verbatim copy of the overlay directory (no capture, no city assets) | none |
+  | `deploy --pristine [--from captures/live] <build>` | verbatim capture copy, no overlay, no `mod.json`, no `data-entry` | `maps/metro/` only (`kind: "pristine-capture"`) |
+
+- `--map ampang` requires the overlay's `maps/ampang/map.json` to declare `name: "ampang"` — a build must never serve a world under the wrong URL. The old "both routed trees" rule is retired: every world a build ships is a world its title cards can offer, and stateless serving selects the tree from the bundle's own `/maps/<world>/` URL.
+- `builds/ampang` is the Ampang base; `builds/metro` is the pristine capture (`deploy --pristine`). Both are rebuilt by the verification gate, so a PASS always refers to freshly deployed output.
 - `tools/serve.mjs` is a deprecated shim that forwards to `toolkit serve` (it prints a deprecation notice to stderr).
 
 ## Map system essentials
@@ -77,7 +87,7 @@ spelling of the document request (`/`, `/index.html`, `/./index.html`, `//index.
 `/INDEX.HTML` on a case-insensitive file system). The server resolves the request to its file
 (normalise, decode once, case-fold the realpath) and classifies it as a document by extension, so a
 raw-string comparison cannot be bypassed. Non-document requests (`/maps/…`, `/assets/…`) are not
-subject to the whitelist. `toolkit/lib/serve-contract.selfcheck.js` exercises all spellings.
+subject to the whitelist. The whole spelling class is a machine-checkable gate: `node toolkit/index.js serve-contract <build>` (or `node tools/check-serve-contract.js`) drives the real server with no browser and exits non-zero if any marker fails; `node tools/check-serve-contract.js --self-check` proves each marker *can* fail by pointing it at deliberately wrong servers (the pre-Phase-10 `activeMap` server, a literal-only whitelist, a root-escaping server).
 
 See `docs/engine/map-discovery-verdict.md` for the bundle evidence.
 

@@ -8,8 +8,8 @@
 {"path":"assets/draco_wasm_wrapper-fZCQGLGb.js","sha256":"8bb2952d2ba7d67e1414f8df819410cb0434a666be53f671fff75f68843d76f6","bytes":58456}
 {"path":"assets/engineSampler.worklet-CiauAed6.js","sha256":"9e3c666e713e52c34598ed487a3b38af77932a5b81bdc941105422e9b9909035","bytes":14036}
 {"path":"assets/engineSynth.worklet-tkiTUezc.js","sha256":"6af52b575a99e49fc04af9a3cce55e6997af4385f5b7d4c13cd1d96894bd2060","bytes":6177}
-{"path":"assets/index-BF0aHqAk.js","sha256":"53571b9e31724b1350b3adedbd0a06689d54d77513e027482bab3aace80ecb8e","bytes":2028933}
-{"path":"assets/index-EZerhYt4.css","sha256":"d24f05d22aabdfa95cd0ece33b1c802b9d8e0114b379a45560cd2adf24773e0a","bytes":256305}
+{"path":"assets/index-BF0aHqAk.js","sha256":"cf75b87b217a86505b03c3bc0b7e7e014f2ddef54dcee76a751cf2a18eae9a15","bytes":2036597}
+{"path":"assets/index-EZerhYt4.css","sha256":"9af83b50a3899983e6e87536243239f4f99ba3ddd55275fdda91ea22013bed47","bytes":256735}
 {"path":"assets/loadVehicleRig-Bg1NjwK0.js","sha256":"f0e3bc321dce63e9eebe1d8734336458fd111819504eca7d0955951ea1b25aaa","bytes":661}
 {"path":"assets/rapier-CGfTHJBj.js","sha256":"7c30b7302c1b6203317f0466404403ab563d4c2fd16486136e7b8f11ad30a57b","bytes":3089156}
 {"path":"audio/engine/v12.json","sha256":"f8be5eccabd7b90fef29b40488ed6248767e4685cbbead81071db4054cd7fac7","bytes":3540}
@@ -199,6 +199,7 @@
 {"path":"audio/voice/rio/fdc75805.mp3","sha256":"93e082af5af391b92649d5f6a2b1b1f1b26b482961a14bb7c50617c264497c93","bytes":43092}
 {"path":"custom_noise.webp","sha256":"4c65d7c41c126a5662fea82318cea3ca6778e9ebcf5e42362e6080de4cf04ad0","bytes":16692}
 {"path":"custom_perlin.webp","sha256":"a61440777841c434f81dd53baead30674f08cb17600cd02a30599ca1228a9afa","bytes":89878}
+{"path":"cyber_ampunk_banner.webp","sha256":"b9c8509eb33c2d1049803898516e4de360509ec84b08972f6b04f5400f25c727","bytes":621876}
 {"path":"engine.mp3","sha256":"09f20bfe5780b7c2b7ea316d7d39566563875f1ac10fe8aeea1a1ca7b3c86436","bytes":117028}
 {"path":"fonts/gloock-cyrillic-ext.woff2","sha256":"c115fbb2205ddd3d99817562ecaafffd4dda6c6b1b120de3cc38a4cadbf4836c","bytes":1148}
 {"path":"fonts/gloock-latin-ext.woff2","sha256":"89effc4607918017e5345a03fb8d29af3e1e4b6d28e0f42dfb9a074d370c9edb","bytes":9016}
