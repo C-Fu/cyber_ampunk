@@ -9,6 +9,32 @@ const { emitResult } = require('./lib/output.js');
 
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
 
+// Flags that take a value. Parsed ONCE here so a flag's value can never leak into
+// the positional list (WR-01: `deploy mods/ampang --map metro` must never read
+// 'metro' as the build dir). Every other `--flag` is a boolean.
+const FLAGS_WITH_VALUE = new Set(['--port', '--host', '--map', '--scenario', '--map-name']);
+function splitArgs(argv) {
+  const flags = {};
+  const pos = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith('--')) {
+      const name = a.slice(2);
+      if (FLAGS_WITH_VALUE.has(a)) {
+        const v = argv[i + 1];
+        if (v === undefined || v.startsWith('--')) return { flags, pos, error: `flag ${a} requires a value` };
+        flags[name] = v;
+        i += 1;
+      } else {
+        flags[name] = true;
+      }
+    } else {
+      pos.push(a);
+    }
+  }
+  return { flags, pos };
+}
+
 const verbs = {
   version: () => ({
     ok: true,
@@ -30,45 +56,31 @@ const { lintGlb, selftest: lintSelftest } = require('./lib/lintglb.js');
 
 verbs.doctor = () => doctor();
 verbs.lintglb = (args) => {
-  if (process.argv.includes('--selftest')) {
+  if (args.flags.selftest) {
     return { ok: lintSelftest(), verb: 'lintglb', selftest: 'run' };
   }
-  const file = args.find((a) => !a.startsWith('--'));
+  const file = args.pos[0];
   return file ? lintGlb(file) : { ok: false, error: 'usage: lintglb <glb> [--selftest]' };
 };
 verbs.verify = async (args) => {
-  const argv = process.argv.slice(2);
-  const flag = (name) => {
-    const i = argv.indexOf(name);
-    return i !== -1 ? argv[i + 1] : undefined;
-  };
-  const dir = args.find((a) => !a.startsWith('--'));
+  const dir = args.pos[0];
   if (!dir) return { ok: false, error: 'usage: verify <dir> [--scenario boot|walk|drive] [--map-name <name>] [--headed]' };
   return verify(dir, {
-    scenario: flag('--scenario'),
-    mapName: flag('--map-name'),
-    headed: argv.includes('--headed'),
+    scenario: args.flags.scenario,
+    mapName: args.flags['map-name'],
+    headed: args.flags.headed === true,
   });
 };
 
-verbs.extract = (args) => (args[0] ? extract(args[0]) : { ok: false, error: 'usage: extract <file>' });
-verbs.validate = (args) => (args[0] ? validate(args[0]) : { ok: false, error: 'usage: validate <file>' });
-verbs.pack = (args) => (args[0] ? pack(args[0]) : { ok: false, error: 'usage: pack <mod-dir>' });
+verbs.extract = (args) => (args.pos[0] ? extract(args.pos[0]) : { ok: false, error: 'usage: extract <file>' });
+verbs.validate = (args) => (args.pos[0] ? validate(args.pos[0]) : { ok: false, error: 'usage: validate <file>' });
+verbs.pack = (args) => (args.pos[0] ? pack(args.pos[0]) : { ok: false, error: 'usage: pack <mod-dir>' });
 verbs.deploy = (args) => {
-  if (!(args[0] && args[1])) return { ok: false, error: 'usage: deploy <mod-dir> <build-dir> [--map metro|ampang]' };
-  const argv = process.argv.slice(2);
-  const i = argv.indexOf('--map');
-  const map = i !== -1 ? argv[i + 1] : undefined;
-  return deploy(args[0], args[1], { map });
+  if (!(args.pos[0] && args.pos[1])) return { ok: false, error: 'usage: deploy <mod-dir> <build-dir> [--map metro|ampang]' };
+  return deploy(args.pos[0], args.pos[1], { map: args.flags.map });
 };
-verbs.serve = async (rawArgs) => {
-  // Parse --port / --host out of the raw argv (flags are stripped from positional args).
-  const argv = process.argv.slice(2);
-  const flag = (name) => {
-    const i = argv.indexOf(name);
-    return i !== -1 ? argv[i + 1] : undefined;
-  };
-  const result = await serve(rawArgs[0], flag('--port'), flag('--host'));
+verbs.serve = async (args) => {
+  const result = await serve(args.pos[0], args.flags.port, args.flags.host);
   if (result.ok) {
     // Long-running verb: print the startup object, keep serving, log to stderr.
     process.stdout.write(JSON.stringify({ verb: 'serve', ...result }, null, 0) + '\n');
@@ -78,10 +90,14 @@ verbs.serve = async (rawArgs) => {
 };
 
 async function main() {
-  const argv = process.argv.slice(2);
-  const pretty = argv.includes('--pretty');
-  const positional = argv.filter((a) => !a.startsWith('--'));
-  const verb = positional[0];
+  const parsed = splitArgs(process.argv.slice(2));
+  const pretty = parsed.flags.pretty === true;
+  if (parsed.error) {
+    emitResult({ ok: false, verb: parsed.pos[0] || null, error: parsed.error }, pretty);
+    return;
+  }
+  const { flags, pos } = parsed;
+  const verb = pos[0];
 
   if (!verb) {
     emitResult({ ok: false, verb: null, error: 'no verb given', usage: 'node toolkit/index.js <verb> [args] [--pretty]', verbs: Object.keys(verbs) }, pretty);
@@ -90,7 +106,7 @@ async function main() {
   if (!handler) {
     emitResult({ ok: false, verb, error: `unknown verb: ${verb}`, verbs: Object.keys(verbs) }, pretty);
   }
-  const result = await handler(positional.slice(1));
+  const result = await handler({ pos: pos.slice(1), flags });
   if (result === null) return; // long-running verb already emitted its startup object
   emitResult({ verb, ...result }, pretty);
 }
