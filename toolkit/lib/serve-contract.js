@@ -61,13 +61,92 @@ async function startServer(dir, host = '127.0.0.1') {
 
 // D-09: source-level review assertion. Strip comments, then require that no
 // `activeMap` identifier and no `/__map/` route string survive in code.
+//
+// WR-05: a regex comment-stripper is unsound — `const re = /https?:\\/\\//;` is
+// NOT a comment, and a naive `//…` strip consumes the rest of that line, hiding
+// any code after it (`activeMap`, `/__map/`) and producing a false-clean grep.
+// Strip comments with a small scanner that tracks string, template and REGEX
+// literal state, plus block/line comments, so only real comments are removed.
+function stripComments(src) {
+  let out = '';
+  let i = 0;
+  const n = src.length;
+  // `prevSig` = last non-space code char, used to decide whether a `/` starts a
+  // regex literal or is a division operator.
+  let prevSig = '';
+  const regexAllowed = () => prevSig === '' || /[({[=,:;!&|?+\-*%<>~^]/.test(prevSig) || /^(return|typeof|instanceof|in|of|new|delete|void|throw|case|do|else)$/.test(prevSig);
+  const readQuoted = (q) => {
+    out += src[i]; i += 1; // opening quote
+    while (i < n) {
+      const ch = src[i];
+      out += ch;
+      if (ch === '\\') { i += 1; if (i < n) out += src[i]; i += 1; continue; }
+      i += 1;
+      if (ch === q) return;
+    }
+  };
+  while (i < n) {
+    const c = src[i];
+    const next = src[i + 1];
+    if (c === '/' && next === '/') {
+      // line comment: drop to end of line (keep the newline)
+      i += 2;
+      while (i < n && src[i] !== '\n') i += 1;
+      continue;
+    }
+    if (c === '/' && next === '*') {
+      // block comment: drop through the closing */
+      i += 2;
+      while (i < n && !(src[i] === '*' && src[i + 1] === '/')) i += 1;
+      i += 2;
+      continue;
+    }
+    if (c === '"' || c === "'") { readQuoted(c); prevSig = 's'; continue; }
+    if (c === '`') {
+      // template literal: copy verbatim, handling ${ … } nesting crudely by
+      // tracking backtick state (nested templates re-enter via readQuoted-free path)
+      out += c; i += 1;
+      while (i < n) {
+        const ch = src[i];
+        if (ch === '\\') { out += ch; i += 1; if (i < n) { out += src[i]; i += 1; } continue; }
+        if (ch === '`') { out += ch; i += 1; break; }
+        // A `//` or `/* */` inside ${ } is code; leaving it intact is safe for the
+        // grep (it is code, not a comment we must strip). Copy verbatim.
+        out += ch; i += 1;
+      }
+      prevSig = 's';
+      continue;
+    }
+    if (c === '/' && regexAllowed()) {
+      // regex literal: copy verbatim including the `//` it may contain
+      out += c; i += 1;
+      let inClass = false;
+      while (i < n) {
+        const ch = src[i];
+        if (ch === '\\') { out += ch; i += 1; if (i < n) { out += src[i]; i += 1; } continue; }
+        out += ch; i += 1;
+        if (ch === '[') inClass = true;
+        else if (ch === ']') inClass = false;
+        else if (ch === '/' && !inClass) break;
+        else if (ch === '\n') break; // unterminated; bail at line end
+      }
+      // flags
+      while (i < n && /[a-z]/i.test(src[i])) { out += src[i]; i += 1; }
+      prevSig = '/';
+      continue;
+    }
+    out += c;
+    if (!/\s/.test(c)) prevSig = c;
+    i += 1;
+  }
+  return out;
+}
+
 function sourceCheck() {
   const file = path.join(__dirname, 'serve.js');
   let src = '';
   try { src = fs.readFileSync(file, 'utf8'); } catch { return { activeMapOccurrences: -1, controlRouteOccurrences: -1, commentOnly: false, error: 'serve.js unreadable' }; }
-  const code = src
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+  const code = stripComments(src);
   const activeMapOccurrences = (code.match(/\bactiveMap\b/g) || []).length;
   const controlRouteOccurrences = (code.match(/\/__map\//g) || []).length;
   return {
@@ -403,6 +482,24 @@ async function selfCheck() {
   ];
   const cases = [];
   let ok = true;
+  // WR-05 self-check: the comment stripper must NOT hide code after a `//` that
+  // lives inside a regex literal (or a string). A false-clean strip would make the
+  // serveHasNoMapState grep worthless. These unit cases run first.
+  const stripperCases = [
+    { name: 'regex-// keeps trailing code', src: 'const re = /https?:\\/\\//; const activeMap = 1;', mustKeep: 'activeMap' },
+    { name: 'string-// keeps code', src: 'const s="// activeMap"; const q=1;', mustKeep: 'activeMap' },
+    { name: 'line comment removed', src: 'const x=1; // activeMap\nconst y=2;', mustDrop: 'activeMap' },
+    { name: 'block comment removed', src: '/* activeMap */ const z=3;', mustDrop: 'activeMap' },
+    { name: 'regex /__map/ kept', src: 'const r=/\\/__map\\//;', mustKeep: '__map' },
+  ];
+  for (const sc of stripperCases) {
+    const stripped = stripComments(sc.src);
+    const keepOk = !sc.mustKeep || stripped.includes(sc.mustKeep);
+    const dropOk = !sc.mustDrop || !stripped.includes(sc.mustDrop);
+    const pass = keepOk && dropOk;
+    if (!pass) ok = false;
+    cases.push({ case: `stripper:${sc.name}`, verdict: pass ? 'PASS' : 'FAIL', expected: 'PASS', pass, markers: [{ marker: sc.mustKeep ? `keep:${sc.mustKeep}` : `drop:${sc.mustDrop}`, observed: stripped, expected: 'see name', pass }], errors: [] });
+  }
   try {
     for (const c of CASES) {
       let verdict;
@@ -437,4 +534,4 @@ async function selfCheck() {
   process.exit(ok ? 0 : 1);
 }
 
-module.exports = { serveContract, probe, sourceCheck, selfCheck, DOCUMENT_SPELLINGS, NON_DOCUMENT_MISREADS, freePort, request };
+module.exports = { serveContract, probe, sourceCheck, stripComments, selfCheck, DOCUMENT_SPELLINGS, NON_DOCUMENT_MISREADS, freePort, request };
