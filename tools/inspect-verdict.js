@@ -19,7 +19,11 @@ const { spawnSync } = require('node:child_process');
 
 function pick(obj) {
   if (!obj || typeof obj !== 'object') return { verdict: null, ok: null, markers: null, errors: [] };
-  const verdict = obj.verdict ?? (obj.selfCheck ?? null) ?? (obj.gate ?? null) ?? (obj.ok === true ? 'PASS' : null);
+  // WR-06: a verdict is PASS/FAIL (or a selfCheck/ok signal) — never a `gate`
+  // name. `gate` is the LABEL of the check that produced the object (e.g.
+  // 'title', 'select', 'phase-11'), so treating it as the verdict mislabels a
+  // passing gate as its own name and exits 1.
+  const verdict = obj.verdict ?? (obj.selfCheck ?? null) ?? (obj.ok === true ? 'PASS' : null);
   const markers = obj.markers ?? null;
   const errors = Array.isArray(obj.errors) ? obj.errors : [];
   return { verdict: verdict ?? null, ok: obj.ok === undefined ? null : obj.ok, markers, errors };
@@ -42,19 +46,29 @@ function summarize(obj, source) {
     : [];
   // selfcheck/pass-state shapes: a `cases` array of {pass} rows and/or an `ok`.
   const failedCases = Array.isArray(obj && obj.cases) ? obj.cases.filter((c) => c && c.pass === false).map((c) => c.case) : [];
+  // WR-06: the self-check gate scripts (title/select) emit `assertions:[{holds}]`
+  // plus `cases:[{pass}]` and a `gate` LABEL, but no top-level verdict/ok. A clean
+  // assertion set is the gate's own PASS signal — count failed assertions so
+  // isPass can honour that shape without mistaking the label for a verdict.
+  const assertions = Array.isArray(obj && obj.assertions) ? obj.assertions : null;
+  const failedAssertions = assertions ? assertions.filter((a) => a && a.holds === false).map((a) => a.name) : [];
   const okFlag = obj && typeof obj.ok === 'boolean' ? obj.ok : (p.ok === true ? true : null);
-  return { source, verdict: p.verdict, ok: okFlag, failedMarkers: failed, failedCases, errors: p.errors.slice(0, 10) };
+  return { source, verdict: p.verdict, ok: okFlag, failedMarkers: failed, failedCases, failedAssertions, errors: p.errors.slice(0, 10) };
 }
 
 // A verdict counts as PASS only on the strong reading of its own shape:
 //   { verdict: 'PASS', ok !== false }   or   { ok: true }   or   { selfCheck: 'PASS' }
-//   or (gate scripts) { ok: true, cases: [... all pass ...] }
+//   or (gate scripts) a present `assertions`/`cases` table whose rows all hold.
+// A `gate` LABEL (title/select/phase-11) is never a verdict (WR-06).
 function isPass(obj, summary) {
   if (!obj || typeof obj !== 'object') return false;
   if (summary.failedMarkers.length || summary.failedCases.length) return false;
   if (obj.ok === false) return false;
   if (summary.verdict === 'PASS' && obj.ok !== false) return true;
   if (obj.ok === true) return true;
+  // Gate-script shape: an assertion table that all holds (and, if also present, a
+  // cases table with none failing — checked above) is the gate's own PASS.
+  if (Array.isArray(obj.assertions) && obj.assertions.length > 0 && summary.failedAssertions.length === 0) return true;
   return false;
 }
 
