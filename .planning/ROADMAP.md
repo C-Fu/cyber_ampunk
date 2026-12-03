@@ -46,6 +46,7 @@
   4. A direct URL (`/?map=ampang&nointro` or `/?map=metro&nointro`) skips the title shell and boots straight into that world.
   5. The existing boot, walk and drive scenarios still pass on both metro and Ampang after the boot refactor.
 **Plans:** `11-01-PLAN.md` (serve contract), `11-02-PLAN.md` (title zero-3D gate), `11-03-PLAN.md` (select + direct-URL gates), `11-04-PLAN.md` (two-world gate runner, pristine metro, MCP + docs)
+**Status:** Complete — verified, `11-VERIFICATION.md` (passed); gate `npm run verify:gate` 10/10 from clean builds.
 
 ### Phase 12: forma Adoption & Landmark Kit
 **Goal:** forma is the repo's authoring tool (devDependency + MCP server + `forma-build` verb routed through the kit merge contract), and five KL landmarks — KL Tower, Saloma Link, Ampang Point, named LRT stations, Batu Caves — are authored, registered and placed within Ampang bounds with minimap/landuse regenerated from the same generator seed.

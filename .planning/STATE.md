@@ -2,9 +2,9 @@
 gsd_state_version: 1.0
 milestone: v2.0
 milestone_name: Title-First Boot & Ampang Map v2
-status: executing
-last_updated: "2026-12-04T00:00:00.000Z"
-last_activity: 2026-12-04 — Phase 11 plans executed (serve contract, title zero-3D gate, select + direct-URL gates, two-world gate runner, pristine metro build)
+status: verified
+last_updated: "2026-12-04T05:00:00.000Z"
+last_activity: 2026-12-04 — Phase 11 executed and verified (boot verification contract gate PASS 10/10 from clean builds)
 progress:
   total_phases: 4
   completed_phases: 2
@@ -19,13 +19,13 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-03)
 
 **Core value:** Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the unmodified captured game build — the map must load and be playable without patching the bundle logic.
-**Current focus:** v2.0 "Title-First Boot & Ampang Map v2" — Phase 11 executed (boot verification contract); verification in progress.
+**Current focus:** v2.0 "Title-First Boot & Ampang Map v2" — Phase 11 verified (`11-VERIFICATION.md`: passed); next is Phase 12.
 
 ## Current Position
 
 Phase: 11 — Boot Verification Contract
 Plan: complete (11-01 … 11-04)
-Status: Executed — verification via `11-VERIFICATION.md` and `npm run verify:gate`
+Status: Verified (11-VERIFICATION.md — passed; gate 10/10 from clean builds)
 Last activity: 2026-12-04 — Phase 11 plans executed (serve contract, title zero-3D gate, select/direct-URL gates, two-world gate runner, pristine metro build + D-17 resolution)
 
 ## Performance Metrics
@@ -41,14 +41,14 @@ Last activity: 2026-12-04 — Phase 11 plans executed (serve contract, title zer
 |---|---|---|---|
 | v1.0 | 1–6 | 21 | Complete |
 | v1.1 | 7–9 | — | Complete |
-| v2.0 | 10–13 | 8 (4 + 4) | Phase 10 verified; Phase 11 executed |
+| v2.0 | 10–13 | 8 (4 + 4) | Phases 10 and 11 verified |
 
 **v2.0 Phase Tracker:**
 
 | Phase | Requirements | Status |
 |---|---|---|
 | 10 — Boot Foundation | BOOT-01/02/03/06, BRAND-01/02/03 | Complete (verified) |
-| 11 — Boot Verification Contract | BOOT-04/05, VER-01/02/05 | Executed (4 plans) — gate `npm run verify:gate` |
+| 11 — Boot Verification Contract | BOOT-04/05, VER-01/02/05 | Complete (verified 10/10) — gate `npm run verify:gate` |
 | 12 — forma Adoption & Landmark Kit | TOOL-01..04, LANDMARK-01..06, VER-06 | Not started |
 | 13 — Density Polish, Motion & Budget Verification | DENSITY-01..05, VER-03/04 | Not started |
 
@@ -83,9 +83,8 @@ Last activity: 2026-12-04 — Phase 11 plans executed (serve contract, title zer
 
 ### Last Session Summary
 
-Executed Phase 11 (4 plans): `serve-contract` (13 gating server markers + negative self-checks), `verify --scenario title` (zero-3D gate with a live GPU probe and 7 "nothing has started" markers), `verify --scenario select` (one bundle import, one map fetch at the picked world, served-body name, shell never re-mounted, audio running with engine nodes, no re-navigation) and `select --direct-url`, a shell-less boot path for pristine builds, `tools/run-verify-gate.js` (`npm run verify:gate`, ten rows across both worlds, exit 2 on a missing build), the pristine `builds/metro` (with the capture-splice repair), and MCP `verify_boot` gaining an optional `scenario` (default `boot`, proven backwards compatible).
+Executed and verified Phase 11 (4 plans): `serve-contract` (13 gating server markers + negative self-checks), `verify --scenario title` (zero-3D gate with a live GPU probe and 7 "nothing has started" markers), `verify --scenario select` (one bundle import, one map fetch at the picked world, served-body name, shell never re-mounted, audio running with engine nodes, no re-navigation) and `select --direct-url`, a shell-less boot path for pristine builds, `tools/run-verify-gate.js` (`npm run verify:gate`, ten rows across both worlds, exit 2 on a missing build), the pristine `builds/metro` (with the capture-splice repair), and MCP `verify_boot` gaining an optional `scenario` (default `boot`, proven backwards compatible). From clean builds the gate is 10/10 PASS; every negative self-check fails for its intended marker; `check:capture` unmutated (333/333).
 
 ### Next Steps
 
-1. Run `npm run verify:gate` from freshly deployed builds and record `11-VERIFICATION.md`.
-2. `/gsd-plan-phase 12` — forma Adoption & Landmark Kit.
+1. `/gsd-plan-phase 12` — forma Adoption & Landmark Kit.
