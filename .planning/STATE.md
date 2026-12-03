@@ -2,15 +2,14 @@
 gsd_state_version: 1.0
 milestone: v2.0
 milestone_name: Title-First Boot & Ampang Map v2
-status: ready_to_plan
-last_updated: "2026-12-03T10:30:00.000Z"
-last_activity: 2026-12-03
+status: planning
+last_updated: "2026-12-03T13:15:43.869Z"
+last_activity: 2026-12-03 — v2.0 roadmap created (Phases 10–13, 30/30 requirements mapped)
 progress:
   total_phases: 4
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
-  percent: 0
 ---
 
 # Project State
