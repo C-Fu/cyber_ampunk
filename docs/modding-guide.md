@@ -46,7 +46,7 @@ list → validate → pack → deploy → verify:
 Notes on deploy:
 
 - The deployed build must carry **both** `maps/metro/` and `maps/ampang/` — the title shell offers both worlds, and the bundle selects the tree by the document URL, not by server state. `deploy` refuses a build missing either routed tree.
-- `--map metro|ampang` records the build's **default world** in `<build>/mod-manifest.json` (`buildDefaultMap`). It never renames, moves or deletes a map tree; the world is chosen client-side by the title shell.
+- `--map metro|ampang` records the build's **default world** in `<build>/mod-manifest.json` (`buildDefaultMap`). It is **metadata only**: no runtime path reads it yet (the title shell offers both cards; the bundle selects the tree from the URL), so it does not change which world boots. It never renames, moves or deletes a map tree.
 - `deploy` also validates that the overlay's `index.html` carries a `data-entry="/assets/<bundle>.js"` attribute and that the entry exists in the build, and writes `entry` into the manifest.
 - `tools/serve.mjs` is a deprecated shim that forwards to `toolkit serve` (it prints a deprecation notice to stderr).
 
@@ -72,7 +72,12 @@ There is no `/__map/` route and no `activeMap` global (both were removed in v2.0
 can be steered to another world's tree and concurrent clients cannot leak state. The world is
 chosen client-side by the title shell, which rewrites the URL with
 `history.replaceState(null, '', '/?map=<world>&nointro')` and then imports the bundle once.
-Documents carrying an unknown `?map=` value return `400 bad world: <value>`.
+Documents carrying an unknown `?map=` value return `400 bad world: <value>` — for **every**
+spelling of the document request (`/`, `/index.html`, `/./index.html`, `//index.html`,
+`/INDEX.HTML` on a case-insensitive file system). The server resolves the request to its file
+(normalise, decode once, case-fold the realpath) and classifies it as a document by extension, so a
+raw-string comparison cannot be bypassed. Non-document requests (`/maps/…`, `/assets/…`) are not
+subject to the whitelist. `toolkit/lib/serve-contract.selfcheck.js` exercises all spellings.
 
 See `docs/engine/map-discovery-verdict.md` for the bundle evidence.
 
