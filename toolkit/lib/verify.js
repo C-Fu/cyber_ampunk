@@ -11,6 +11,11 @@ const { spawn, execSync } = require('node:child_process');
 const process = require('node:process');
 const { chromium } = require('playwright-core');
 
+// The toolkit's two worlds. `--map-name` must be one of them; each expects the
+// world it names (CR-02: content identity is a fixed expectation, never a
+// self-comparison against the tree's own map.json).
+const WORLDS = ['metro', 'ampang'];
+
 const BROWSERS = [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
@@ -216,16 +221,27 @@ async function verify(dir, opts = {}) {
   const browserExe = findBrowser();
   if (!browserExe) return { ok: false, error: 'no Chrome/Edge found in well-known locations' };
 
-  // Expected map: --map-name is the authority. The served path must be
-  // /maps/<mapName>/map.json; the name expectation is whatever that world's
-  // map.json actually declares. Without --map-name, fall back to maps/metro/map.json.
+  // Expected map: `--map-name <w>` is BOTH the asset-path authority and the content
+  // identity authority. The served path must be /maps/<w>/map.json, and the served
+  // body's `name` must equal the world the user asked for — a hard-coded per-world
+  // expectation, never "whatever that tree's own map.json says" (that would compare
+  // a file to itself and could never fail — D-17, CR-02).
   const requestedWorld = opts.mapName || null;
-  let expectedMapPath = requestedWorld ? `/maps/${requestedWorld}/map.json` : null;
-  let expectedMapName = null;
+  if (requestedWorld !== null && !WORLDS.includes(requestedWorld)) {
+    return { ok: false, verb: 'verify', error: `unknown --map-name: ${requestedWorld} (only ${WORLDS.join('|')})` };
+  }
+  const expectedMapPath = requestedWorld ? `/maps/${requestedWorld}/map.json` : null;
+  const expectedMapName = requestedWorld; // metro → 'metro', ampang → 'ampang'
+  // The on-disk declaration is diagnostic only (it is what the served body came
+  // from): it names the divergence in the FAIL message when the two differ.
+  let declaredMapName = null;
   try {
-    expectedMapName = JSON.parse(fs.readFileSync(path.join(dir, requestedWorld ? `maps/${requestedWorld}` : 'maps/metro', 'map.json'), 'utf8')).name;
+    declaredMapName = JSON.parse(fs.readFileSync(path.join(dir, requestedWorld ? `maps/${requestedWorld}` : 'maps/metro', 'map.json'), 'utf8')).name;
   } catch {
-    expectedMapName = requestedWorld || null;
+    declaredMapName = null;
+  }
+  if (declaredMapName === null) {
+    console.error(`[verify] warning: cannot read maps/${requestedWorld || 'metro'}/map.json in ${dir} — the served name will be compared to the requested world only`);
   }
 
   const screenshotDir = path.join('builds', 'verify-artifacts', runId);
@@ -339,8 +355,6 @@ async function verify(dir, opts = {}) {
 
     // 4. Run the scenario.
     await page.goto(`http://localhost:${servePort}/`, { waitUntil: 'domcontentloaded' });
-    // 4. Run the scenario.
-    await page.goto(`http://localhost:${servePort}/`, { waitUntil: 'domcontentloaded' });
     const result = await runScenario(page, scenario, screenshotDir, opts);
 
     // 5. Runtime probe (D-08 / D-09) — page is still open: read the intro/shell
@@ -394,7 +408,10 @@ async function verify(dir, opts = {}) {
     for (const [name, value] of Object.entries(allMarkers)) {
       if (value !== true) {
         const observed = name === 'mapNameMatches'
-          ? `observed served map name ${JSON.stringify(markers.observedMapName)}, expected ${JSON.stringify(expectedMapName)}`
+          ? `${requestedWorld ? `maps/${requestedWorld}` : 'maps/metro'} serves ${JSON.stringify(markers.observedMapName)} data, expected world ${JSON.stringify(expectedMapName)}` +
+            (declaredMapName !== null && declaredMapName !== expectedMapName
+              ? ` — the on-disk map.json under maps/${requestedWorld} itself declares name ${JSON.stringify(declaredMapName)} (D-17 wrong tree)`
+              : '')
           : name === 'mapPathMatches'
             ? `observed served map path ${JSON.stringify(markers.observedMapPath)}, expected ${JSON.stringify(expectedMapPath)} (any world when --map-name is omitted)`
             : name === 'mapJsonFetches' ? `mapJsonFetches=${markers.mapJsonFetches}, expected 1`
@@ -418,6 +435,7 @@ async function verify(dir, opts = {}) {
         observedMapName: markers.observedMapName,
         observedMapPath: markers.observedMapPath ?? null,
         expectedMapName,
+        declaredMapName,
         expectedMapPath,
         mapJsonFetches: markers.mapJsonFetches,
         enteredWorld: result.enteredWorld,

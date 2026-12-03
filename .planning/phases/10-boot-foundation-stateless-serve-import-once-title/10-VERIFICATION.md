@@ -9,17 +9,18 @@ plans_verified: [10-01, 10-02, 10-03, 10-04]
 
 # Phase 10 Verification
 
-**Verdict: PASSED** — all seven phase requirements are satisfied on a freshly deployed
-`builds/ampang`, proven by the toolkit gate, direct HTTP probes, a browser boot probe, and a
-two-client concurrency probe. No verification marker was weakened; the single known divergence
-(metro content identity, D-17) is out of scope and handed to Phase 11.
+**Verdict: PASSED (with one recorded FAIL)** — all seven phase requirements are satisfied on a freshly
+deployed `builds/ampang`, proven by the toolkit gate, direct HTTP probes, a browser boot probe, and a
+two-client concurrency probe. No verification marker was weakened. The metro probe on `builds/ampang`
+**FAILS** its world-identity marker because that build's metro tree holds Ampang data (D-17); the
+pristine metro build and its PASS belong to Phase 11. This divergence is recorded as FAIL, not PASS.
 
 ## Checklist
 
 | Requirement | Status | Evidence |
 |---|---|---|
 | **BOOT-01** — static CYBER_AMPUNK title before any 3D; no WebGPU/map/kit/KTX2 activity pre-pick | ✅ | 10-02 boot probe `prePick`: `moduleScripts:0`, `canvases:0`, `bundleRequests:[]`, `mapRequests:[]`, `modelRequests:[]`, `ktx2Requests:[]`, shell `data-shell="static"` `data-ready="true"`, both buttons enabled; screenshots `builds/verify-artifacts/phase10-title/*.png` |
-| **BOOT-02** — single document load: bundle imported exactly once, title never re-mounts, HUD reveals | ✅ | 10-02 probe `postPick`: `search:"?map=metro&nointro"`, `bootModules:1`, `titleShells:0` at 0 s and 10 s, `reenterModuleCount:1`; 10-04 gate `mapJsonFetches:1`, `shellHandedOff:true`, `hudSignals:true` (boot + drive + metro) |
+| **BOOT-02** — single document load: bundle imported exactly once, title never re-mounts, HUD reveals | ✅ | 10-02 probe `postPick`: `search:"?map=metro&nointro"`, `bootModules:1`, `titleShells:0` at 0 s and 10 s, `reenterModuleCount:1`; 10-04 gate `mapJsonFetches:1`, `shellHandedOff:true`, `hudSignals:true` (boot + drive). The metro probe on `builds/ampang` FAILS its world-identity marker (D-17) — see below; that is the Ampang build's metro tree, not the shell. |
 | **BOOT-03** — selection deterministically matches the chosen world, no cross-world leakage | ✅ | 10-04 concurrency probe: 1 server, 2 interleaved clients × 24 requests, `noCrossLeakage:true`, `selfPathStable:true`, both worlds `200`; gate: ampang `observedMapPath:/maps/ampang/map.json`, metro `observedMapPath:/maps/metro/map.json` |
 | **BOOT-06** — world-selection click synchronously resumes AudioContext; first drive has engine audio | ✅ (machine) | loader rewrites URL + imports synchronously inside the click; probe `audioStates:["running"]` at boot, drive `audioRunning:true`, `audioStatesAfterDrive:["running"]`; residual human listen noted |
 | **BRAND-01** — Ampang button reads `ENTER AMPUNK` | ✅ | markup + live DOM `prePick.buttons[1].text === "ENTER AMPUNK"` |
@@ -50,8 +51,14 @@ Command table (the pre-`rm` run and the clean rebuild produced identical verdict
 | `node toolkit/index.js deploy mods/ampang builds/ampang --map ampang --pretty` | `ok:true`, both map trees present, `entry:/assets/index-BF0aHqAk.js` |
 | `node toolkit/index.js verify builds/ampang --scenario boot --map-name ampang --pretty` | **PASS** (all 8 markers + `zwspMarkers`) |
 | `node toolkit/index.js verify builds/ampang --scenario drive --map-name ampang --pretty` | **PASS** (incl. `hudSpeedDelta`, `audioRunning`) |
-| `node toolkit/index.js verify builds/ampang --scenario boot --map-name metro --pretty` | **PASS** — with documented D-17 divergence (`/maps/metro/map.json` declares `name:"ampang"`) |
+| `node toolkit/index.js verify builds/ampang --scenario boot --map-name metro --pretty` | **FAIL (correct)** — `mapNameMatches` now fails with `maps/metro serves "ampang" data, expected world "metro"` (D-17 wrong tree, see below). The earlier "PASS" was a false positive: the name marker compared `maps/metro/map.json` to itself. |
 | concurrency probe (1 server, 2 clients) | `ok:true`, `/__map/ampang` 404, `/?map=foo` 400, both valid worlds 200 |
+
+**D-17 in the gate.** The metro probe on `builds/ampang` runs but **FAILS**: the served
+`/maps/metro/map.json` body declares `name:"ampang"`, so `builds/ampang` serves Ampang data at
+`/maps/metro/` (the overlay's metro tree is not pristine metro content). This is a real divergence
+owned by Phase 11 (a pristine metro build under `builds/metro`), not a Phase 10 defect in the shell
+or the stateless server. It is recorded here as FAIL, not PASS.
 
 Full verbatim JSON is in `10-04-SUMMARY.md`.
 
@@ -70,7 +77,9 @@ No fallback was needed (no bundle patch, no story re-trigger, no audio escalatio
 ## Deviations / known divergences
 
 - **D-17 metro content identity** — `builds/ampang/maps/metro/map.json` declares `name:"ampang"`
-  (overlay's metro tree carries Ampang data). Recorded, not fixed; Phase 11 owns the policy.
+  (overlay's metro tree carries Ampang data). The verify gate now **FAILS** on this
+  (`verify builds/ampang --scenario boot --map-name metro` → `maps/metro serves "ampang" data,
+  expected world "metro"`). Phase 11 owns the fix (a pristine metro build under `builds/metro`).
 - **D-11(b) literal rename** — `deploy --map` records the default world and validates both routed
   trees rather than renaming/deleting the other tree (documented in STATE.md and 10-01-SUMMARY).
 - **Game stylesheet side effect** — the retained `/assets/index-EZerhYt4.css` preloads a missing
