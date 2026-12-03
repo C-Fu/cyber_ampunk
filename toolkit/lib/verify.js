@@ -48,8 +48,11 @@ function findBrowser() {
 }
 
 // The pinned hashed bundle entry (CONTEXT D-03): one script, one hash name.
+// Query strings are ignored: a second import under `?cache-bust` is still a
+// second fetch of the bundle, and that is exactly the import-once failure.
 function isHashedEntry(pathname) {
-  return /^\/assets\/index-[A-Za-z0-9_-]{8}\.js$/.test(pathname);
+  const p = String(pathname).split('?')[0];
+  return /^\/assets\/index-[A-Za-z0-9_-]{8}\.js$/.test(p);
 }
 
 // Page-init WebGPU adapter probe, installed on every scenario BEFORE navigation
@@ -549,11 +552,44 @@ async function runTitleScenario(page, servePort, screenshotDir, opts, collector)
   };
 }
 
+// Resolve with the response body, 404s included (a 404's body is the point of
+// the "wrong world" negative: the path resolves, the content is not the world).
+function bodyOf(resp) {
+  if (!resp) return Promise.resolve({ status: null, body: null, json: null });
+  return resp.text().then(
+    (text) => {
+      let json = null;
+      try { json = JSON.parse(text); } catch {}
+      return { status: resp.status(), body: text.slice(0, 2000), json };
+    },
+    () => ({ status: resp.status(), body: null, json: null }),
+  );
+}
+
 // `select` (VER-02, CONTEXT D-04..D-06): the pick itself.
+// Contract: the static shell is present at the pick (it ships in the document and
+// is NEVER appended by script — the observed append count must stay 0), one
+// bundle import, exactly one map fetch at the picked world's path, audio running
+// with engine nodes created, and no navigation after the initial document (the
+// pick is `history.replaceState`, which is not a navigation).
 async function runSelectScenario(page, servePort, screenshotDir, opts, collector) {
   const mapName = opts.mapName || 'ampang';
   const settleMs = opts.settleMs || 3000;
   const preShell = { shellReady: false, shellDataShell: null, shellDataReady: null, bothWorldButtonsEnabled: false, bootStatusStateAtReady: null, shellWasPresentAtPick: false };
+  const mapFetches = [];
+  page.on('request', (r) => {
+    // Full URL, not pathname: a second fetch of the same path (cache-busted) is a
+    // second map load, and must be counted as one.
+    let u = r.url();
+    try { const x = new URL(u); u = x.pathname + x.search; } catch {}
+    if (/^\/maps\/[^/]+\/map\.json(\?|$)/.test(u)) mapFetches.push(u);
+  });
+  let mapBodies = [];
+  page.on('response', (resp) => {
+    let p = '';
+    try { p = new URL(resp.url()).pathname; } catch {}
+    if (/^\/maps\/[^/]+\/map\.json$/.test(p)) mapBodies.push(bodyOf(resp).then((b) => ({ path: p, ...b })));
+  });
   await page.goto(`http://localhost:${servePort}/`, { waitUntil: 'domcontentloaded' });
   const shell = await waitForShellReady(page, mapName, 60000);
   preShell.shellReady = shell.hasShell === true && shell.buttonCount === 2;
@@ -561,12 +597,15 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
   preShell.shellDataReady = shell.dataReady;
   preShell.bothWorldButtonsEnabled = shell.bothWorldButtonsEnabled === true;
   preShell.bootStatusStateAtReady = shell.bootStatusState;
+  preShell.shellAppendsAtReady = shell.probeAppends;
   let bootStatusStateAfterPick = null;
+  let pickUrl = null;
   const btn = page.locator(`button.intro-button[data-world="${mapName}"]`);
   if (await btn.count()) {
+    preShell.shellWasPresentAtPick = shell.hasShell === true;
     await btn.click({ timeout: 10000 }).catch(() => {});
     await page.waitForFunction((w) => location.search.includes('map=' + w) && location.search.includes('nointro'), mapName, { timeout: 15000 }).catch(() => {});
-    preShell.shellWasPresentAtPick = shell.hasShell === true;
+    pickUrl = page.url();
     bootStatusStateAfterPick = await page.evaluate(() => {
       const el = document.getElementById('boot-status');
       return el ? el.getAttribute('data-state') : null;
@@ -578,32 +617,69 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
   // A second AudioContext state read after the settle catches a late resume.
   const audioInstances = await page.evaluate(() => (window.__acxProbe || []).map((a) => a.state)).catch(() => []);
   const audioProbe = await readAudioProbe(page);
-  const shellProbe = await page.evaluate(() => window.__shellProbe || { appends: 0, removes: 0 }).catch(() => ({ appends: 0, removes: 0 }));
-  const shellInDom = await page.evaluate(() => document.querySelectorAll('#title-shell').length).catch(() => 0);
+  // Shell lifecycle (D-05 "not re-mounted"). The shell ships in the document, so
+  // the proof is: it WAS in the DOM before the pick, script never appended one
+  // (no increase over the static 1), and after the handoff it is gone. A DOM poll
+  // is used because an init-script MutationObserver cannot attach before the
+  // document element exists.
+  let shellInDom = await page.evaluate(() => document.querySelectorAll('#title-shell').length).catch(() => 0);
+  let appendedShells = 0;
+  let observedMaxShells = shellInDom;
+  let handoffStatusSeen = false;
+  const latchDeadline = Date.now() + (opts.shellLatchMs || 15000);
+  while (Date.now() < latchDeadline) {
+    const snap = await page.evaluate(() => ({
+      shell: document.querySelectorAll('#title-shell').length,
+      status: (() => { const el = document.getElementById('boot-status'); return el ? el.getAttribute('data-state') : null; })(),
+    })).catch(() => null);
+    if (!snap) break;
+    shellInDom = snap.shell;
+    observedMaxShells = Math.max(observedMaxShells, snap.shell);
+    if (snap.status === 'handoff') handoffStatusSeen = true;
+    if (snap.shell === 0) break;
+    await page.waitForTimeout(100);
+  }
+  if (observedMaxShells > (shell.hasShell ? 1 : 0)) appendedShells = observedMaxShells - 1;
+  const shellRemoved = shellInDom === 0;
   const gpuProbe = await readGpuProbe(page);
   await page.screenshot({ path: path.join(screenshotDir, 'select.png') });
+
+  const bodies = await Promise.all(mapBodies);
+  const ownMapPath = `/maps/${mapName}/map.json`;
+  const bare = (u) => String(u).split('?')[0];
+  const pathHits = mapFetches.map(bare);
+  const otherHits = mapFetches.filter((p) => bare(p) !== ownMapPath);
+  const ownBodies = bodies.filter((b) => b.path === ownMapPath);
+  const servedMap = ownBodies.length ? ownBodies[0] : null;
+  const observedMapName = servedMap && servedMap.json ? servedMap.json.name ?? null : null;
+  // The on-disk declaration is what the SERVER would serve; the response body is
+  // what the page RECEIVED. Both are reported; the marker uses the received one.
+  let declaredMapName = null;
+  try { declaredMapName = JSON.parse(fs.readFileSync(path.join(opts.buildDir || opts.dir || '.', `maps/${mapName}/map.json`), 'utf8')).name; } catch {}
+  const expected = opts.expectedName || mapName;
+
   const entries = collector.list();
-  const pathHits = entries.filter((e) => e.pathname === `/maps/${mapName}/map.json`);
-  const otherHits = entries.filter((e) => /^\/maps\/[^/]+\/map\.json$/.test(e.pathname) && e.pathname !== `/maps/${mapName}/map.json`);
-  let observedMapName = null;
-  let observedMapStatus = null;
-  try {
-    const respHits = [];
-    // The response body is read through the page: re-fetch would be a second
-    // server read, so read what the page already received via performance entries
-    // is unavailable — instead use the committed navigation + the on-disk read
-    // checked below. The served body's name is read by the caller (same origin).
-    observedMapStatus = pathHits.length ? pathHits[0].status : null;
-    void respHits;
-  } catch {}
   const bundleHits = entries.filter((e) => isHashedEntry(e.pathname) || (opts.entryPath && e.pathname === opts.entryPath));
-  const navigationsAfterDocument = collector.navigations.filter((u) => !/^(about:|data:)/.test(u)).length;
+  // `history.replaceState` fires `framenavigated` but is not a navigation: the
+  // pick IS a same-document replace. A real re-navigation (reload, redirect, a
+  // second document) changes or re-requests the document, so those count.
+  const sameDocumentPick = (u) => {
+    try {
+      const a = new URL(u);
+      const b = new URL(`http://localhost:${servePort}/`);
+      return a.origin === b.origin && a.pathname === b.pathname;
+    } catch { return false; }
+  };
+  const realNavigations = collector.navigations.filter((u) => !/^(about:|data:)/.test(u) && !sameDocumentPick(u));
+  const navigationsAfterDocument = realNavigations.length;
   const engineNodes = audioProbe.counts.worklet + audioProbe.counts.bufferSource;
+  const otherWorld = mapName === 'metro' ? 'ampang' : 'metro';
   const markers = {
     mapJsonFetches: pathHits.length === 1,
-    mapPathMatches: pathHits.length === 1 && otherHits.length === 0,
-    zeroOtherWorldFetches: otherHits.length === 0,
-    titleNotRemounted: shellProbe.appends === 1 && preShell.shellWasPresentAtPick === true && shellInDom === 0,
+    mapPathMatches: pathHits.length === 1 && pathHits[0] === `/maps/${mapName}/map.json`,
+    mapNameMatches: observedMapName === expected,
+    [`zero${otherWorld === 'metro' ? 'Metro' : 'Ampang'}Fetches`]: otherHits.length === 0,
+    titleNotRemounted: appendedShells === 0 && preShell.shellWasPresentAtPick === true && shellRemoved,
     audioRunning: audioInstances.length >= 1 && audioInstances.every((s) => s === 'running'),
     audioInstances: audioInstances.length >= 1,
     audioNodesCreated: engineNodes > 0,
@@ -614,23 +690,37 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
   return {
     markers,
     preShell,
+    shellMarkers: {
+      shellDataShell: shell.dataShell,
+      shellDataReady: shell.dataReady,
+      bothWorldButtonsEnabled: shell.bothWorldButtonsEnabled === true,
+      bootStatusStateAtReady: shell.bootStatusState,
+      bootStatusStateAfterPick,
+    },
     bootStatusStateAfterPick,
+    pickUrl,
+    observedMapName,
+    declaredMapName,
+    expectedMapName: expected,
+    observedMapStatus: servedMap ? servedMap.status : null,
     probe: {
       audioStates: audioInstances,
       audioNodeCounts: audioProbe.counts,
       audioAddModules: audioProbe.addModules,
       audioProbeErrors: audioProbe.errors,
-      shellAppends: shellProbe.appends,
-      shellRemoves: shellProbe.removes,
+      shellAppends: appendedShells,
+      shellRemoves: null,
+      shellRemoved,
+      handoffStatusSeen,
       shellInDom,
       navigations: collector.navigations.slice(),
+      navigationsAfterDocument,
       hudRevealed: hud.revealed,
       gpuAdapterRequests: gpuProbe.calls ? gpuProbe.calls.requestAdapter : 0,
-      mapFetches: pathHits.map((e) => ({ path: e.pathname, status: e.status })),
-      otherWorldFetches: otherHits.map((e) => e.pathname),
+      mapFetches: mapFetches.map((p) => ({ path: p })),
+      otherWorldFetches: otherHits,
+      bundleRequests: bundleHits.map((e) => e.pathname),
     },
-    observedMapName: null,
-    observedMapStatus,
     requests: [...new Set(entries.map((e) => e.pathname))].sort(),
     screenshots: [path.join(screenshotDir, 'select.png')],
   };
@@ -793,7 +883,15 @@ async function verify(dir, opts = {}) {
         ? await runPageProbe(ctx, (page, collector) => runTitleScenario(page, servePort, screenshotDir, { ...opts, entryPath: entryAttr }, collector), runId)
         : opts.directUrl
           ? await runDirectUrlScenario(ctx, servePort, screenshotDir, { ...opts, entryPath: entryAttr }, runId)
-          : await runPageProbe(ctx, (page, collector) => runSelectScenario(page, servePort, screenshotDir, { ...opts, entryPath: entryAttr }, collector), runId, { probeMapName: opts.mapName || 'ampang' });
+          : await runPageProbe(ctx, (page, collector) => runSelectScenario(page, servePort, screenshotDir, { ...opts, entryPath: entryAttr, buildDir: dir }, collector), runId);
+      if (scenario === 'select' && !opts.directUrl) {
+        // An error status is a fetch that resolved to the wrong resource; the
+        // scenario's own mapNameMatches marker handles the body comparison.
+        const ev = result.evidence || {};
+        if (ev.observedMapStatus !== 200) {
+          result.errors.push(`map fetch status ${JSON.stringify(ev.observedMapStatus)}, expected 200`);
+        }
+      }
       // Fresh-profile two-sided probe (same as boot/walk/drive).
       const profileUsed = fs.existsSync(profileDir) && fs.readdirSync(profileDir).length > 0;
       const freshProfile = profileExistedBefore === false && profileUsed;
@@ -970,13 +1068,12 @@ async function verify(dir, opts = {}) {
 }
 
 // One fresh page with the standard instrumentation, run `fn(page, collector)`.
-async function runPageProbe(ctx, fn, runId, extra = {}) {
+async function runPageProbe(ctx, fn, runId) {
   const page = await ctx.newPage();
-  let collector;
   try {
     await page.addInitScript(gpuInitScript);
     await page.addInitScript(baseInitScript);
-    collector = attachCollector(page);
+    const collector = attachCollector(page);
     const r = await fn(page, collector);
     const errors = [];
     for (const [name, value] of Object.entries(r.markers || {})) {
@@ -986,14 +1083,6 @@ async function runPageProbe(ctx, fn, runId, extra = {}) {
       }
     }
     if (r.gpuProbeUnsupported) errors.push('gpuProbeUnsupported — navigator.gpu is absent in this Chrome, so the zero-GPU marker cannot be observed (a probe that cannot look must not pass)');
-    if (extra.probeMapName) {
-      const expected = extra.probeMapName;
-      const declared = (() => { try { return JSON.parse(fs.readFileSync(path.join(r.dirForName || '.', `maps/${expected}/map.json`), 'utf8')).name; } catch { return null; } })();
-      void declared;
-      if (r.observedMapStatus !== 200 && r.markers.mapJsonFetches) errors.push(`map fetch status ${r.observedMapStatus}, expected 200`);
-      if (r.observedMapName !== expected) errors.push(`marker failed: mapNameMatches — served body name ${JSON.stringify(r.observedMapName)}, expected ${JSON.stringify(expected)}`);
-      r.markers.mapNameMatches = r.observedMapName === expected;
-    }
     return {
       markers: r.markers,
       errors,
@@ -1029,10 +1118,12 @@ function titleDetail(name, r) {
     case 'noCanvasBeforePick': return `canvases at ready=${r.canvasesAtReady}, after settle=${r.canvasesAfterSettle}`;
     case 'noWebGpuBeforePick': return r.gpuProbe && r.gpuProbe.supported ? `navigator.gpu.requestAdapter called ${r.gpuProbe.requestAdapterCalls}× before the pick` : 'gpu probe unsupported';
     case 'titleShellReady': return 'the #title-shell[data-shell="static"][data-ready="true"] gate was never reached';
-    case 'mapJsonFetches': return `${JSON.stringify(r.probe && r.probe.mapFetches)} (expected exactly one)`;
-    case 'mapPathMatches': return `map requests ${JSON.stringify(r.probe && r.probe.mapFetches)} / other worlds ${JSON.stringify(r.probe && r.probe.otherWorldFetches)}`;
-    case 'zeroOtherWorldFetches': return `other worlds ${JSON.stringify(r.probe && r.probe.otherWorldFetches)}`;
-    case 'titleNotRemounted': return `shell appends=${r.probe && r.probe.shellAppends}, present at pick=${r.preShell && r.preShell.shellWasPresentAtPick}, in DOM after=${r.probe && r.probe.shellInDom}`;
+    case 'mapJsonFetches': return `map fetches ${JSON.stringify(r.probe && r.probe.mapFetches)} (expected exactly one)`;
+    case 'mapPathMatches': return `map fetches ${JSON.stringify(r.probe && r.probe.mapFetches)} / other worlds ${JSON.stringify(r.probe && r.probe.otherWorldFetches)}`;
+    case 'mapNameMatches': return `served body name ${JSON.stringify(r.observedMapName)}, expected ${JSON.stringify(r.expectedMapName)}${r.declaredMapName !== r.expectedMapName ? ` (on disk: ${JSON.stringify(r.declaredMapName)})` : ''}`;
+    case 'zeroMetroFetches': return `metro map fetches ${JSON.stringify(r.probe && r.probe.otherWorldFetches)}`;
+    case 'zeroAmpangFetches': return `ampang map fetches ${JSON.stringify(r.probe && r.probe.otherWorldFetches)}`;
+    case 'titleNotRemounted': return `shell appends by script=${r.probe && r.probe.shellAppends}, present at pick=${r.preShell && r.preShell.shellWasPresentAtPick}, removed after handoff=${r.probe && r.probe.shellRemoved}, in DOM after=${r.probe && r.probe.shellInDom}`;
     case 'audioRunning': return `AudioContext states ${JSON.stringify(r.probe && r.probe.audioStates)} (instances ${r.markers.audioInstances})`;
     case 'audioInstances': return `AudioContext instances ${r.probe && r.probe.audioStates ? r.probe.audioStates.length : 0}`;
     case 'audioNodesCreated': return `counts ${JSON.stringify(r.probe && r.probe.audioNodeCounts)}`;

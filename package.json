@@ -14,6 +14,8 @@
     "serve:contract:selftest": "node tools/check-serve-contract.js --self-check",
     "verify:title": "node tools/check-title-gate.js",
     "verify:probe": "node tools/check-gpu-probe-live.js",
+    "verify:select": "node toolkit/index.js verify builds/ampang --scenario select --map-name ampang",
+    "verify:select:gate": "node tools/check-select-gate.js",
     "roundtrip": "node tools/roundtrip-map.js",
     "tk": "node toolkit/index.js",
     "mcp": "node mcp/server.js"
