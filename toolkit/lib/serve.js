@@ -26,6 +26,16 @@ const MIME = {
 
 const WORLDS = new Set(['metro', 'ampang']);
 
+// Is this request path a document (the title shell) rather than an asset?
+// Decided by extension — `path.extname` ('.html', '' for extensionless/directory
+// spellings) — never by comparing a raw request string to a literal. Takes the
+// already-decoded, already-normalised pathname.
+function isDocumentPath(p) {
+  const clean = p.replace(/[\\/]+$/, '').split('?')[0];
+  const ext = path.extname(clean).toLowerCase();
+  return ext === '' || ext === '.html' || ext === '.htm';
+}
+
 function latestBuild() {
   const builds = 'builds';
   if (!fs.existsSync(builds)) return null;
@@ -61,11 +71,38 @@ function serve(dirArg, portArg, hostArg) {
       res.end('bad path');
       return;
     }
-    if (p === '/') p = '/index.html';
+    // Canonicalise the request path before it is used for any decision, so every
+    // spelling that reaches the same file gets the same treatment (CR-01):
+    // decode once (above), backslashes → '/', posix-normalise (collapses `./`,
+    // `..`, `//`, and strips a trailing slash). `/phone/../index.html`,
+    // `//index.html` and `/INDEX.HTML` all end up as `/index.html`-shaped paths.
+    p = path.posix.normalize(p.replace(/\\/g, '/'));
+    if (!p.startsWith('/')) p = '/' + p;
+    // Directory spelling (`/`, `/index.html/`, `/./`) → that directory's index
+    // document. A plain path → file mapping, not a rewrite of "the world": the
+    // extension test below is what decides "this request is a document".
+    const dirSpelling = p === '/' || p.endsWith('/');
+    if (dirSpelling) p += 'index.html';
+
+    // The *file* (not the spelling) decides what the request is. On a
+    // case-insensitive FS (Windows/macOS) `/INDEX.HTML` reads the same on-disk
+    // file, so containment is checked against the realpath, case-folded. A
+    // `..`-climbing path that normalises back onto the shell also reads the same
+    // realpath, so it lands on the same whitelist check.
+    const f = path.resolve(root, '.' + p);
+    let rootReal = root;
+    let fReal = f;
+    try { rootReal = fs.realpathSync.native(root); } catch { /* root always exists here */ }
+    try { fReal = fs.realpathSync.native(f); } catch { /* path may not exist yet */ }
+    const rootNorm = path.resolve(rootReal);
+    const withinRoot = (p2) => p2 === rootNorm || p2.toLowerCase().startsWith(rootNorm.toLowerCase() + path.sep);
+    const resolvedIndex = path.resolve(indexPath);
+    const isDoc = withinRoot(fReal) &&
+      (fReal.toLowerCase() === resolvedIndex.toLowerCase() || dirSpelling || isDocumentPath(p));
 
     // Document request only: whitelist the world. Nothing is stored — the value
     // is validated and dropped; the bundle re-reads it from its own URL.
-    if (p === '/index.html') {
+    if (isDoc) {
       const w = urlObj.searchParams.get('map');
       if (w !== null && !WORLDS.has(w)) {
         res.writeHead(400, { 'Content-Type': 'text/plain' });
@@ -74,9 +111,10 @@ function serve(dirArg, portArg, hostArg) {
       }
     }
 
-    // Plain path → file. No rewriting of any kind.
-    const f = path.join(root, p);
-    if (f !== indexPath && !f.startsWith(root + path.sep)) { res.writeHead(403); res.end(); return; }
+    // Plain path → file. No rewriting of any kind. Non-document requests are
+    // untouched by the whitelist above; the only containment guard is the root
+    // prefix (string-resolved, and again against the realpath when the file exists).
+    if (!withinRoot(f) || (fs.existsSync(f) && !withinRoot(fReal))) { res.writeHead(403); res.end(); return; }
     fs.readFile(f, (err, data) => {
       if (err) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('404 ' + p); return; }
       res.writeHead(200, {
@@ -103,4 +141,4 @@ function serve(dirArg, portArg, hostArg) {
   });
 }
 
-module.exports = { serve, latestBuild };
+module.exports = { serve, latestBuild, isDocumentPath };
