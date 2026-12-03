@@ -1,0 +1,28 @@
+# KL Tower LOD1 — same silhouette at reduced radial resolution (no torus crown, coarser
+# revolves, fewer lattice bays). Must be watertight, on the ground (min y = 0) and have
+# STRICTLY fewer triangles than lod0.
+shaft = revolve([(23,0),(20,10),(14,40),(11,80),(9.4,120),(6,166),(0,170)], segs=16)
+shaft = shaft | mat("structure", color=(0.30,0.32,0.36), metallic=0.35, roughness=0.55)
+
+pod = revolve([(0,0),(18,0),(19,10),(0,10)], segs=16) | align_z0(166)
+pod = pod | mat("window", color=(0.05,0.06,0.08), metallic=0.2, roughness=0.8)
+
+pod2 = revolve([(0,0),(11,0),(12,16),(0,16)], segs=16) | align_z0(178)
+pod2 = pod2 | mat("window", color=(0.05,0.06,0.08), metallic=0.2, roughness=0.8)
+
+leg = box(1.6,1.6,40, at=(6.2,0,0)) | radial(4, r=0)
+legs = leg | array(2, step=(0,0,30)) | align_z0(196)
+braces = box(12.4,0.7,0.7) | align_z0(0) | array(2, step=(0,0,30)) | move(0,0,10) | align_z0(196)
+lattice = legs | add(braces)
+lattice = lattice | mat("neon_blue", color=(0.10,0.55,0.95), metallic=0.9, roughness=0.3)
+
+mast = cyl(1.4, 195, segs=8) | align_z0(196)
+mast = mast | mat("structure", color=(0.30,0.32,0.36), metallic=0.35, roughness=0.55)
+spire = mast | add(lattice)
+
+crown = cyl(6.4, 2.4, segs=16) | align_z0(394)
+crownmat = crown | mat("neon_cyan", color=(0.17,1,1), metallic=1, roughness=0.15)
+beacon = sphere(2.2) | align_z0(398)
+beaconmat = beacon | mat("neon_cyan", color=(0.17,1,1), metallic=1, roughness=0.15)
+
+kl_tower = shaft | add(pod) | add(pod2) | add(spire) | add(crownmat) | add(beaconmat)
