@@ -54,7 +54,13 @@ verbs.verify = async (args) => {
 verbs.extract = (args) => (args[0] ? extract(args[0]) : { ok: false, error: 'usage: extract <file>' });
 verbs.validate = (args) => (args[0] ? validate(args[0]) : { ok: false, error: 'usage: validate <file>' });
 verbs.pack = (args) => (args[0] ? pack(args[0]) : { ok: false, error: 'usage: pack <mod-dir>' });
-verbs.deploy = (args) => (args[0] && args[1] ? deploy(args[0], args[1]) : { ok: false, error: 'usage: deploy <mod-dir> <build-dir>' });
+verbs.deploy = (args) => {
+  if (!(args[0] && args[1])) return { ok: false, error: 'usage: deploy <mod-dir> <build-dir> [--map metro|ampang]' };
+  const argv = process.argv.slice(2);
+  const i = argv.indexOf('--map');
+  const map = i !== -1 ? argv[i + 1] : undefined;
+  return deploy(args[0], args[1], { map });
+};
 verbs.serve = async (rawArgs) => {
   // Parse --port / --host out of the raw argv (flags are stripped from positional args).
   const argv = process.argv.slice(2);

@@ -1,6 +1,14 @@
-// toolkit serve: static server for a deployed copy (CLI-05).
+// toolkit serve: stateless static server for a deployed copy (CLI-05, BOOT-03).
 // Generalizes tools/serve.mjs: any directory, configurable port, same URL contract.
 // stdout carries exactly the single startup JSON object; all later logging → stderr.
+//
+// Stateless contract: no map state. The world is chosen client-side (`?map=` at
+// bundle module-eval → the bundle requests `/maps/<world>/…` itself); this server
+// only maps request path → file. The former process-global active-map variable and
+// the map-switch mutation endpoint are gone: they made "which world?" dependent on
+// request history
+// (cross-tab/cross-world leakage). The only `?map=` touch is the document-request
+// whitelist below (D-12); no path rewriting exists anywhere in this file.
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -10,9 +18,13 @@ const MIME = {
   '.json': 'application/json', '.webmanifest': 'application/manifest+json',
   '.wasm': 'application/wasm', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
   '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml',
-  '.hdr': 'application/octet-stream', '.glb': 'model/binary.gltf', '.ktx2': 'image/ktx2',
+  '.ico': 'image/x-icon',
+  '.hdr': 'application/octet-stream', '.glb': 'model/binary.gltf', '.gltf': 'model/gltf+json',
+  '.ktx2': 'image/ktx2',
   '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.txt': 'text/plain',
 };
+
+const WORLDS = new Set(['metro', 'ampang']);
 
 function latestBuild() {
   const builds = 'builds';
@@ -37,40 +49,36 @@ function serve(dirArg, portArg, hostArg) {
     return { ok: false, error: `invalid port: ${portArg}` };
   }
 
-  let activeMap = 'metro';
+  const indexPath = path.join(root, 'index.html');
 
   const server = http.createServer((req, res) => {
     const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-    let p = decodeURIComponent(urlObj.pathname);
-    
-    // Support ?map= query parameter on document/asset requests
-    const queryMap = urlObj.searchParams.get('map');
-    if (queryMap && (queryMap === 'metro' || queryMap === 'ampang')) {
-      activeMap = queryMap;
+    let p;
+    try {
+      p = decodeURIComponent(urlObj.pathname);
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'text/plain' });
+      res.end('bad path');
+      return;
     }
+    if (p === '/') p = '/index.html';
 
-    // Control endpoint for serve-time map selection (SEL-03)
-    if (p.startsWith('/__map/')) {
-      const targetMap = p.slice('/__map/'.length).trim();
-      if (targetMap) {
-        activeMap = targetMap;
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true, activeMap }));
+    // Document request only: whitelist the world. Nothing is stored — the value
+    // is validated and dropped; the bundle re-reads it from its own URL.
+    if (p === '/index.html') {
+      const w = urlObj.searchParams.get('map');
+      if (w !== null && !WORLDS.has(w)) {
+        res.writeHead(400, { 'Content-Type': 'text/plain' });
+        res.end('bad world: ' + w);
         return;
       }
     }
 
-    if (p === '/') p = '/index.html';
-
-    // Route /maps/metro/* requests to /maps/<activeMap>/* if not metro
-    if (activeMap !== 'metro' && p.startsWith('/maps/metro/')) {
-      p = '/maps/' + activeMap + '/' + p.slice('/maps/metro/'.length);
-    }
-
+    // Plain path → file. No rewriting of any kind.
     const f = path.join(root, p);
-    if (!f.startsWith(root)) { res.writeHead(403); res.end(); return; }
+    if (f !== indexPath && !f.startsWith(root + path.sep)) { res.writeHead(403); res.end(); return; }
     fs.readFile(f, (err, data) => {
-      if (err) { res.writeHead(404); res.end('404 ' + p); return; }
+      if (err) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('404 ' + p); return; }
       res.writeHead(200, {
         'Content-Type': MIME[path.extname(f)] || 'application/octet-stream',
         'Cache-Control': 'no-store',
