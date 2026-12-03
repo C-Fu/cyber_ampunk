@@ -2,12 +2,12 @@
 gsd_state_version: 1.0
 milestone: v2.0
 milestone_name: Title-First Boot & Ampang Map v2
-status: executing
+status: verified
 last_updated: "2026-12-03T14:05:00.000Z"
 last_activity: 2026-12-03 — Phase 10 plans executed (stateless serve, import-once title shell, shell-aware verify + probe, docs/STATE sweep)
 progress:
   total_phases: 4
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 4
   completed_plans: 4
 ---
@@ -25,7 +25,7 @@ See: .planning/PROJECT.md (updated 2026-12-03)
 
 Phase: 10 — Boot Foundation: Stateless Serve & Import-Once Title
 Plan: complete (10-01 … 10-04)
-Status: Executed — awaiting verification
+Status: Verified (10-VERIFICATION.md — passed)
 Last activity: 2026-12-03 — Phase 10 plans executed (stateless serve, import-once title shell, shell-aware verify + probe, docs/STATE sweep)
 
 ## Performance Metrics
@@ -47,7 +47,7 @@ Last activity: 2026-12-03 — Phase 10 plans executed (stateless serve, import-o
 
 | Phase | Requirements | Status |
 |---|---|---|
-| 10 — Boot Foundation | BOOT-01/02/03/06, BRAND-01/02/03 | Executed — awaiting verification |
+| 10 — Boot Foundation | BOOT-01/02/03/06, BRAND-01/02/03 | Complete (verified) |
 | 11 — Boot Verification Contract | BOOT-04/05, VER-01/02/05 | Not started |
 | 12 — forma Adoption & Landmark Kit | TOOL-01..04, LANDMARK-01..06, VER-06 | Not started |
 | 13 — Density Polish, Motion & Budget Verification | DENSITY-01..05, VER-03/04 | Not started |

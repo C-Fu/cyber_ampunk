@@ -28,7 +28,11 @@
   3. After selection, every request is server-resolved from the request path only — `?map=ampang` serves Ampang data and `?map=metro` serves metro data, with no cross-world leakage and no process-global map state.
   4. The world-selection click resumes the AudioContext before any await, so the first drive has engine audio.
   5. The Ampang button reads `ENTER AMPUNK` while URLs, `/maps/ampang/`, data files and tests keep the internal id `ampang`; each world's tagline reflects its framing.
-**Plans:** TBD
+**Plans:** 4/4 plans complete
+- [x] 10-01-PLAN.md — Stateless serve + deploy --map contract + shim
+- [x] 10-02-PLAN.md — Static import-once CYBER_AMPUNK title shell
+- [x] 10-03-PLAN.md — Shell-aware verify + runtime probe
+- [x] 10-04-PLAN.md — Clean-deploy gate, docs sweep, STATE closure
 **UI hint**: yes
 
 ### Phase 11: Boot Verification Contract
@@ -73,7 +77,7 @@
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 10. Boot Foundation | 0/TBD | Not started | - |
+| 10. Boot Foundation | 4/4 | Complete | 2026-12-03 |
 | 11. Boot Verification Contract | 0/TBD | Not started | - |
 | 12. forma Adoption & Landmark Kit | 0/TBD | Not started | - |
 | 13. Density Polish, Motion & Budget Verification | 0/TBD | Not started | - |

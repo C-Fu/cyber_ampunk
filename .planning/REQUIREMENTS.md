@@ -8,18 +8,18 @@
 
 ### Boot
 
-- [ ] **BOOT-01**: Player sees the CYBER_AMPUNK title screen before any 3D work starts — no WebGPU adapter request, no `/maps/*/map.json`, no `kit.glb`, no KTX2 fetch occurs before a world is chosen.
-- [ ] **BOOT-02**: Choosing a world is a single document load: the game bundle is imported exactly once with the chosen world, the title never re-mounts, and the HUD reveals correctly after boot.
-- [ ] **BOOT-03**: Content after selection deterministically matches the chosen world — for every request and every tab, `?map=metro` yields metro data and `?map=ampang` yields Ampang data, with no cross-world leakage.
+- [x] **BOOT-01**: Player sees the CYBER_AMPUNK title screen before any 3D work starts — no WebGPU adapter request, no `/maps/*/map.json`, no `kit.glb`, no KTX2 fetch occurs before a world is chosen.
+- [x] **BOOT-02**: Choosing a world is a single document load: the game bundle is imported exactly once with the chosen world, the title never re-mounts, and the HUD reveals correctly after boot.
+- [x] **BOOT-03**: Content after selection deterministically matches the chosen world — for every request and every tab, `?map=metro` yields metro data and `?map=ampang` yields Ampang data, with no cross-world leakage.
 - [ ] **BOOT-04**: A direct URL (`/?map=ampang&nointro` or `/?map=metro&nointro`) skips the title shell and boots straight into that world.
 - [ ] **BOOT-05**: `toolkit serve` resolves the map from the request path only (no process-global state); `/__map/` is read-only or removed, and only `metro`/`ampang` are accepted.
-- [ ] **BOOT-06**: The world-selection click synchronously resumes the AudioContext so the first drive has engine audio.
+- [x] **BOOT-06**: The world-selection click synchronously resumes the AudioContext so the first drive has engine audio.
 
 ### Brand
 
-- [ ] **BRAND-01**: The Ampang selection button reads `ENTER AMPUNK`.
-- [ ] **BRAND-02**: The internal world id remains `ampang` everywhere — `?map=ampang`, `/maps/ampang/`, `/__map/ampang`, data files, tests — no global `ampang`→`ampunk` rename.
-- [ ] **BRAND-03**: Each world's title tagline reflects its cyberpunk KL / metro framing.
+- [x] **BRAND-01**: The Ampang selection button reads `ENTER AMPUNK`.
+- [x] **BRAND-02**: The internal world id remains `ampang` everywhere — `?map=ampang`, `/maps/ampang/`, `/__map/ampang`, data files, tests — no global `ampang`→`ampunk` rename.
+- [x] **BRAND-03**: Each world's title tagline reflects its cyberpunk KL / metro framing.
 
 ### Landmark
 
@@ -87,15 +87,15 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| BOOT-01 | Phase 10 | Pending |
-| BOOT-02 | Phase 10 | Pending |
-| BOOT-03 | Phase 10 | Pending |
+| BOOT-01 | Phase 10 | Complete |
+| BOOT-02 | Phase 10 | Complete |
+| BOOT-03 | Phase 10 | Complete |
 | BOOT-04 | Phase 11 | Pending |
 | BOOT-05 | Phase 11 | Pending |
-| BOOT-06 | Phase 10 | Pending |
-| BRAND-01 | Phase 10 | Pending |
-| BRAND-02 | Phase 10 | Pending |
-| BRAND-03 | Phase 10 | Pending |
+| BOOT-06 | Phase 10 | Complete |
+| BRAND-01 | Phase 10 | Complete |
+| BRAND-02 | Phase 10 | Complete |
+| BRAND-03 | Phase 10 | Complete |
 | LANDMARK-01 | Phase 12 | Pending |
 | LANDMARK-02 | Phase 12 | Pending |
 | LANDMARK-03 | Phase 12 | Pending |
