@@ -1,34 +1,128 @@
-# Requirements: Threejs-Punk Ampang — Milestone v1.1
+# Requirements: Threejs-Punk Ampang — Milestone v2.0
 
-**Milestone:** v1.1 — Title World Selector & Gameplay Bounds Fixes
-**Defined:** 2026-11-25
-**Core Value:** Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the unmodified/cleanly-overlaid game build, with seamless world selection and playable missions/tokens.
+**Milestone:** v2.0 — Title-First Boot & Ampang Map v2
+**Defined:** 2026-12-03
+**Core Value:** Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the unmodified captured game build — the map must load and be playable in the existing game without patching its bundle logic.
 
-## v1.1 Requirements
+## v2.0 Requirements
 
-### Title Screen & World Routing
-- [ ] **UI-01**: Title screen `.intro-actions` renders two side-by-side buttons (`ENTER METRO` and `ENTER AMPANG`) styled consistently with `.intro-button`.
-- [ ] **UI-02**: Clicking `ENTER METRO` or `ENTER AMPANG` launches the corresponding world (`?map=metro` / `?map=ampang` and/or `/__map/<name>`).
-- [ ] **UI-03**: Pressing `Enter` on the title screen launches the active/default world so existing keyboard navigation and automated harnesses remain compatible.
-- [ ] **UI-04**: `toolkit/lib/serve.js` serves both `/maps/metro/*` and `/maps/ampang/*` cleanly without requiring manual `/__map/` pre-calls.
+### Boot
 
-### Mission, Race & Sigil Bounds Fixes
-- [ ] **FIX-01**: All 17 missions (`Gf`) have `start` and `route` coordinates within Ampang map bounds (`[-1200, 1200] x [-1000, 1000]`) when Ampang is active.
-- [ ] **FIX-02**: All 23 races (`pl`) have `start` and `route` gate coordinates within Ampang map bounds when Ampang is active.
-- [ ] **FIX-03**: All 54 sigils (`ko`) have `anchor` coordinates within Ampang map bounds when Ampang is active.
-- [ ] **FIX-04**: Out-of-bounds coordinates are snapped to navigable Ampang road segments (`map.json` `roads`) rather than naive bounding-box edges.
+- [ ] **BOOT-01**: Player sees the CYBER_AMPUNK title screen before any 3D work starts — no WebGPU adapter request, no `/maps/*/map.json`, no `kit.glb`, no KTX2 fetch occurs before a world is chosen.
+- [ ] **BOOT-02**: Choosing a world is a single document load: the game bundle is imported exactly once with the chosen world, the title never re-mounts, and the HUD reveals correctly after boot.
+- [ ] **BOOT-03**: Content after selection deterministically matches the chosen world — for every request and every tab, `?map=metro` yields metro data and `?map=ampang` yields Ampang data, with no cross-world leakage.
+- [ ] **BOOT-04**: A direct URL (`/?map=ampang&nointro` or `/?map=metro&nointro`) skips the title shell and boots straight into that world.
+- [ ] **BOOT-05**: `toolkit serve` resolves the map from the request path only (no process-global state); `/__map/` is read-only or removed, and only `metro`/`ampang` are accepted.
+- [ ] **BOOT-06**: The world-selection click synchronously resumes the AudioContext so the first drive has engine audio.
 
-### Verification & Polish
-- [ ] **VER-03**: Automated bounds-check script verifies 0 out-of-bounds mission checkpoints, race gates, and sigils on both Metro and Ampang.
-- [ ] **VER-04**: `toolkit verify` confirms both `ENTER METRO` and `ENTER AMPANG` boot cleanly in Chrome WebGPU without console/page errors.
+### Brand
+
+- [ ] **BRAND-01**: The Ampang selection button reads `ENTER AMPUNK`.
+- [ ] **BRAND-02**: The internal world id remains `ampang` everywhere — `?map=ampang`, `/maps/ampang/`, `/__map/ampang`, data files, tests — no global `ampang`→`ampunk` rename.
+- [ ] **BRAND-03**: Each world's title tagline reflects its cyberpunk KL / metro framing.
+
+### Landmark
+
+- [ ] **LANDMARK-01**: KL Tower stands near KLCC as a kit tower entry (tapered shaft, pod, lattice spire, emissive crown) within map bounds.
+- [ ] **LANDMARK-02**: Saloma Link crosses as a curved LED canopy landmark with a visible diamond-panel grid.
+- [ ] **LANDMARK-03**: Ampang Point appears as a multi-storey community mall on the Jalan Ampang corridor.
+- [ ] **LANDMARK-04**: LRT stations on the elevated corridor carry real station identity consistent with the AG order (Ampang, Cahaya, Cempaka, Pandan Indah, …).
+- [ ] **LANDMARK-05**: Batu Caves sits on the northern edge with a gold Murugan statue and the rainbow-stair setpiece.
+- [ ] **LANDMARK-06**: Every new landmark is ground-connected, registered in `kit.json` and `map.json`, and passes `lintglb` + pack-time name-resolution checks.
+
+### Density
+
+- [ ] **DENSITY-01**: Ampang signage layers are denser — more neon signs/billboards along the corridor, instanced (not per-mesh).
+- [ ] **DENSITY-02**: Building density and variation increase via palette/material and placements rather than unique geometry.
+- [ ] **DENSITY-03**: LRT stations have platform/canopy/stairs detail and trains move along the elevated corridor.
+- [ ] **DENSITY-04**: Street props (trees, furniture, cable clutter, puddles) enrich the Ampang district; rain shader deferred.
+- [ ] **DENSITY-05**: Draw-call and frame-pacing budget is measured after all density additions and must stay within the captured build's conventions.
+
+### Verification
+
+- [ ] **VER-01**: Automated title-first test asserts no map/kit/GPU activity before the world pick.
+- [ ] **VER-02**: Automated selection test asserts exactly one `/maps/ampang/map.json` fetch, zero metro fetches, observed name AND path match, title not re-mounted, and audio `running`.
+- [ ] **VER-03**: Screenshots prove each of the five landmarks exists in-world.
+- [ ] **VER-04**: Two-frame screenshots prove trains and the Saloma LED cycle animate.
+- [ ] **VER-05**: Existing boot/walk/drive scenarios still pass on both metro and Ampang after the boot refactor.
+- [ ] **VER-06**: Minimap and landuse are regenerated from the same generator seed/road graph and verified consistent with new geometry.
+
+### Tooling
+
+- [ ] **TOOL-01**: `forma-3d` is installed as a dev dependency and registered as an MCP server for OpenCode.
+- [ ] **TOOL-02**: Toolkit exposes a `forma-build` verb that evaluates a forma script in strict mode and validates the produced GLB.
+- [ ] **TOOL-03**: `merge-into-kit.js` accepts forma output — rename, `_MATID`, LOD emission, meshopt/quantization — before merging.
+- [ ] **TOOL-04**: Optional glTF conformance gate (`gltf-validator`) runs alongside `lintglb`.
+
+## v2.x / Future Requirements
+
+Deferred to future release. Tracked but not in current roadmap.
+
+### Diligence
+
+- **DENS-F01**: Rain shader + wet-road reflections
+- **DENS-F02**: Full station signage set
+- **DENS-F03**: Batu Caves micro-detail (cave interior, devotees)
+
+### Content
+
+- **CONT-F01**: Ampang missions & NPCs
+- **CONT-F02**: Vehicle mods (Malaysian liveries / custom rigs)
+- **CONT-F03**: Localize metro mission/sigil lore to KL
+
+## Out of Scope
+
+| Feature | Reason |
+|---------|--------|
+| Literal zero-navigation runtime map swap (cityApi.dispose + rebuild) | Bundle freezes `?map=` at module-eval; swap risks double-boot, ghost colliders, device-loss. The gated interpretation is one document load, title never re-inits. |
+| Patching bundle boot logic | Violates the data+asset overlay constraint; use existing `?map=` + `?nointro` contract |
+| Blender in the new pipeline | Replaced by forma; two authoring stacks = drift |
+| Global string rename `ampang` → `ampunk` | Breaks URLs, serve router, data files, tests |
+| Separate per-landmark GLB files | Kit contract requires merge into the city kit as tower entries |
+| 1:1 photogrammetry / true-metre placement | Draw-call budget + world-scale playability |
 
 ## Traceability
 
+Which phases cover which requirements. Updated during roadmap creation.
+
 | Requirement | Phase | Status |
-|---|---|---|
-| UI-01, UI-02, UI-03, UI-04 | Phase 7 | Complete |
-| FIX-01, FIX-02, FIX-03, FIX-04 | Phase 8 | Complete |
-| VER-03, VER-04 | Phase 9 | Complete |
+|-------------|-------|--------|
+| BOOT-01 | — | Pending |
+| BOOT-02 | — | Pending |
+| BOOT-03 | — | Pending |
+| BOOT-04 | — | Pending |
+| BOOT-05 | — | Pending |
+| BOOT-06 | — | Pending |
+| BRAND-01 | — | Pending |
+| BRAND-02 | — | Pending |
+| BRAND-03 | — | Pending |
+| LANDMARK-01 | — | Pending |
+| LANDMARK-02 | — | Pending |
+| LANDMARK-03 | — | Pending |
+| LANDMARK-04 | — | Pending |
+| LANDMARK-05 | — | Pending |
+| LANDMARK-06 | — | Pending |
+| DENSITY-01 | — | Pending |
+| DENSITY-02 | — | Pending |
+| DENSITY-03 | — | Pending |
+| DENSITY-04 | — | Pending |
+| DENSITY-05 | — | Pending |
+| VER-01 | — | Pending |
+| VER-02 | — | Pending |
+| VER-03 | — | Pending |
+| VER-04 | — | Pending |
+| VER-05 | — | Pending |
+| VER-06 | — | Pending |
+| TOOL-01 | — | Pending |
+| TOOL-02 | — | Pending |
+| TOOL-03 | — | Pending |
+| TOOL-04 | — | Pending |
+
+**Coverage:**
+- v2.0 requirements: 30 total
+- Mapped to phases: 0
+- Unmapped: 30 ⚠️
 
 ---
-*Requirements defined: 2026-11-25*
+*Requirements defined: 2026-12-03*
+*Last updated: 2026-12-03 after initial definition*
