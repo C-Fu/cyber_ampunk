@@ -100,7 +100,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="format-detection" content="telephone=no" />
 
-    <!-- Structured Data (JSON-LD) -->
+    <!-- Structured Data (JSON-LD). Kept classic: the page must carry no module script before a world pick. -->
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -131,12 +131,587 @@
         "keywords": "driving game, drift, cyberpunk, WebGPU, Three.js, TSL, C-Fu"
       }
     </script>
-    <script type="module" crossorigin src="/assets/index-BF0aHqAk.js"></script>
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/orbitron-latin.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/gloock-latin.woff2" />
     <link rel="stylesheet" crossorigin href="/assets/index-EZerhYt4.css">
+    <style>
+      /* CYBER_AMPUNK static title shell (UI-SPEC 10-UI-SPEC.md).
+         Self-contained: the captured game stylesheet is not relied on for these classes. */
+      @font-face {
+        font-family: "Orbitron";
+        font-style: normal;
+        font-weight: 400 700;
+        font-display: swap;
+        src: url("/fonts/orbitron-latin.woff2") format("woff2");
+      }
+      @font-face {
+        font-family: "Gloock";
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url("/fonts/gloock-latin.woff2") format("woff2");
+      }
+
+      body:has(#title-shell) {
+        margin: 0;
+        background: #05070a;
+        /* The page must never scroll before a pick: no 3D, no map, one viewport. */
+        overflow: hidden;
+      }
+      /* Block ↔ inline framing: the shell is a viewport-sized block box that must
+         never inherit inline line-box struts from the page's own reset styles. */
+      body:has(#title-shell) > * {
+        display: block;
+        flex: none;
+      }
+
+      #title-shell.intro-container {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        overflow-y: auto;
+        background: #05070a;
+        color: #c8d3e0;
+        font-family: "Orbitron", system-ui, -apple-system, "Segoe UI", sans-serif;
+        font-size: 16px;
+        font-weight: 400;
+        line-height: 1.5;
+        padding: 64px;
+        display: flex;
+        justify-content: center;
+        align-items: flex-start;
+        transition: opacity 200ms ease;
+      }
+      #title-shell.intro-container.is-handoff {
+        opacity: 0;
+        pointer-events: none;
+      }
+      #title-shell.intro-container::after {
+        content: "";
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        opacity: 0.04;
+        background: repeating-linear-gradient(
+          to bottom,
+          #ffffff 0,
+          #ffffff 1px,
+          transparent 1px,
+          transparent 3px
+        );
+      }
+
+      .intro-stack {
+        width: 100%;
+        max-width: 960px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 32px;
+        text-align: center;
+      }
+
+      .intro-kicker {
+        font-size: 12px;
+        font-weight: 700;
+        line-height: 1.4;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: #c8d3e0;
+        opacity: 0.7;
+        margin: 0;
+      }
+
+      .intro-brand {
+        margin: 0;
+        font-size: clamp(2rem, min(7vw, 9vh), 4.25rem);
+        font-weight: 700;
+        line-height: 1.1;
+        letter-spacing: 0.08em;
+        color: #ffffff;
+        text-transform: uppercase;
+      }
+      .intro-brand-line {
+        color: #ffffff;
+      }
+      .intro-brand-line--accent {
+        color: #34f5e9;
+        text-shadow: 0 0 24px rgba(52, 245, 233, 0.45);
+      }
+
+      .intro-rule {
+        width: 40%;
+        height: 1px;
+        border: 0;
+        margin: 0;
+        background: #34f5e9;
+        box-shadow: 0 0 12px rgba(52, 245, 233, 0.7);
+      }
+
+      .intro-tagline {
+        margin: 0;
+        font-family: "Gloock", Georgia, "Times New Roman", serif;
+        font-size: 16px;
+        font-weight: 400;
+        line-height: 1.5;
+        color: #c8d3e0;
+        max-width: 60ch;
+        text-wrap: balance;
+      }
+
+      .intro-cards {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 24px;
+        margin-top: 32px;
+        width: 100%;
+      }
+
+      .intro-card {
+        margin: 0;
+        box-sizing: border-box;
+        flex: 1 1 calc(50% - 12px);
+        min-width: 0;
+        padding: 16px;
+        background: #0d131a;
+        border: 1px solid rgba(52, 245, 233, 0.18);
+        border-radius: 4px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        text-align: left;
+        cursor: pointer;
+      }
+      .intro-card:focus-within {
+        box-shadow: inset 0 0 0 2px #34f5e9;
+      }
+      .intro-card--chosen {
+        border-color: #34f5e9;
+      }
+      .intro-card__still {
+        display: block;
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        object-fit: cover;
+        border-radius: 4px;
+        background: #0d131a;
+      }
+      .intro-card__body {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .intro-card__name {
+        margin: 0;
+        font-size: clamp(1.25rem, 2.2vw, 1.75rem);
+        font-weight: 700;
+        line-height: 1.2;
+        letter-spacing: 0.08em;
+        color: #ffffff;
+        text-transform: uppercase;
+      }
+      .intro-card__tagline {
+        margin: 0;
+        font-family: "Gloock", Georgia, "Times New Roman", serif;
+        font-size: 16px;
+        font-weight: 400;
+        line-height: 1.5;
+        color: #c8d3e0;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .intro-card__meta {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 400;
+        line-height: 1.4;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: #c8d3e0;
+        opacity: 0.75;
+      }
+
+      .intro-actions {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+
+      .intro-button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+        padding: 8px 24px;
+        background: transparent;
+        border: 1px solid #34f5e9;
+        border-radius: 4px;
+        color: #34f5e9;
+        font-family: "Orbitron", system-ui, sans-serif;
+        font-size: 12px;
+        font-weight: 700;
+        line-height: 1.4;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        cursor: pointer;
+        transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+        text-align: center;
+      }
+      .intro-button:hover,
+      .intro-button:focus-visible {
+        background: #34f5e9;
+        color: #05070a;
+      }
+      .intro-button:focus-visible {
+        outline: 2px solid #34f5e9;
+        outline-offset: 2px;
+      }
+      .intro-button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+
+      .intro-hint {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 700;
+        line-height: 1.4;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: #ffd60a;
+      }
+
+      .intro-error {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        padding: 16px;
+        border: 1px solid #ff4f5e;
+        border-radius: 4px;
+        max-width: 480px;
+      }
+      .intro-error[hidden] {
+        display: none;
+      }
+      #title-shell:has(.intro-error:not([hidden])) {
+        padding-bottom: 24px;
+      }
+      .intro-error__heading {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 700;
+        line-height: 1.4;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: #ff4f5e;
+      }
+      .intro-error__body {
+        margin: 0;
+        font-size: 16px;
+        line-height: 1.5;
+        color: #ff4f5e;
+      }
+      .intro-retry {
+        min-height: 44px;
+        padding: 8px 24px;
+        background: transparent;
+        border: 1px solid #ff4f5e;
+        border-radius: 4px;
+        color: #ff4f5e;
+        font-family: "Orbitron", system-ui, sans-serif;
+        font-size: 12px;
+        font-weight: 700;
+        line-height: 1.4;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        cursor: pointer;
+      }
+      .intro-retry:focus-visible {
+        outline: 2px solid #ff4f5e;
+        outline-offset: 2px;
+      }
+
+      .intro-credit {
+        margin: 0;
+        font-size: 16px;
+        line-height: 1.5;
+        color: #c8d3e0;
+        opacity: 0.6;
+      }
+
+      .intro-visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      @media (max-width: 767px) {
+        #title-shell.intro-container {
+          padding: 24px;
+        }
+        .intro-cards {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      @media (max-width: 479px) {
+        .intro-actions {
+          flex-direction: column;
+        }
+        .intro-button {
+          width: 100%;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #title-shell.intro-container,
+        .intro-button {
+          transition: none;
+        }
+        #title-shell.intro-container::after {
+          background: none;
+        }
+      }
+    </style>
   </head>
   <body>
     <noscript>
       CYBER_AMPUNK — a cyberpunk driving game in WebGPU and Three.js  Enable JavaScript to play.
     </noscript>
+
+    <!-- Static title shell. data-ready flips to "true" once the loader has wired the
+         world buttons; before a pick this page carries no module script and requests
+         no bundle, map, model or texture. -->
+    <div id="title-shell" class="intro-container" data-shell="static" data-ready="false">
+      <div class="intro-stack">
+        <p class="intro-kicker">through the looking glass</p>
+        <h1 class="intro-brand" aria-label="CYBER_AMPUNK">
+          <span class="intro-brand-line">CYBER_</span><span class="intro-brand-line--accent">AMPUNK</span>
+        </h1>
+        <hr class="intro-rule" aria-hidden="true" />
+        <p class="intro-tagline">Two cities under the same rain. Pick your world.</p>
+
+        <div class="intro-cards">
+          <article class="intro-card" data-world="metro" aria-labelledby="card-name-metro">
+            <img
+              class="intro-card__still"
+              src="/title/metro-still.webp"
+              alt=""
+              width="1280"
+              height="720"
+              loading="eager"
+              decoding="async"
+            />
+            <div class="intro-card__body">
+              <h2 class="intro-card__name" id="card-name-metro">METRO&#8203;</h2>
+              <p class="intro-card__tagline">Metro — rain-soaked neon megacity&#8203;</p>
+              <p class="intro-card__meta">KLCC · NEON · LRT</p>
+              <button type="button" class="intro-button intro-button--metro" data-world="metro">ENTER METRO</button>
+            </div>
+          </article>
+
+          <article class="intro-card" data-world="ampang" aria-labelledby="card-name-ampang">
+            <img
+              class="intro-card__still"
+              src="/title/ampang-still.webp"
+              alt=""
+              width="1280"
+              height="720"
+              loading="eager"
+              decoding="async"
+            />
+            <div class="intro-card__body">
+              <h2 class="intro-card__name" id="card-name-ampang">AMPUNK&#8203;</h2>
+              <p class="intro-card__tagline">Ampang — KLCC skyline under the same rain&#8203;</p>
+              <p class="intro-card__meta">JALAN AMPANG · RAIN · NEON</p>
+              <button type="button" class="intro-button intro-button--ampang" data-world="ampang">ENTER AMPUNK</button>
+            </div>
+          </article>
+        </div>
+
+        <div class="intro-actions">
+          <p class="intro-hint" aria-live="polite" hidden>LOADING WORLD</p>
+        </div>
+
+        <div class="intro-error" role="alert" hidden>
+          <p class="intro-error__heading">LINK FAILED</p>
+          <p class="intro-error__body">Couldn't load the world. Check your connection and try again.</p>
+          <button type="button" class="intro-retry">RETRY</button>
+        </div>
+        <p class="intro-credit">://BY C-Fu</p>
+        <p id="boot-status" class="intro-visually-hidden" aria-live="polite" data-state="ready"></p>
+      </div>
+    </div>
+
+    <!-- Boot loader (classic, no module). Pinned entry: assets/index-BF0aHqAk.js (build marker 3.15.0).
+         One pick → history.replaceState('?map=<w>&nointro') → exactly one module import. -->
+    <script data-entry="/assets/index-BF0aHqAk.js">
+      (function () {
+        'use strict';
+        // img[height] + CSS aspect-ratio: without auto height the HTML height
+        // attribute wins the conflict and the still renders as a 9:16 sliver.
+        var STILL_RULE = '.intro-card__still{height:auto}';
+        try { document.styleSheets[document.styleSheets.length - 1].insertRule(STILL_RULE); } catch (e) {}
+        var EMPTY = '\u200B';
+        var script = document.currentScript;
+        var ENTRY = script && script.getAttribute('data-entry');
+        var WORLDS = { metro: 1, ampang: 1 };
+        var WORLDS_TEXT = { metro: 'metro', ampang: 'ampang' };
+        var state = 'ready';
+        var lastWorld = null;
+        var handoffDone = false;
+        var shell = document.getElementById('title-shell');
+        var statusEl = document.getElementById('boot-status');
+
+        function setState(s) {
+          state = s;
+          if (statusEl) statusEl.setAttribute('data-state', s);
+        }
+
+        function showError(msg) {
+          if (msg) console.error('[boot] ' + msg);
+          setState('error');
+          var stale = document.getElementById('boot-module');
+          if (stale && stale.parentNode) stale.parentNode.removeChild(stale);
+          if (!shell) return;
+          var hint = shell.querySelector('.intro-hint');
+          var errBox = shell.querySelector('.intro-error');
+          if (hint) hint.hidden = true;
+          if (errBox) errBox.hidden = false;
+          var btns = shell.querySelectorAll('button.intro-button');
+          for (var i = 0; i < btns.length; i++) {
+            btns[i].disabled = false;
+            btns[i].removeAttribute('aria-disabled');
+          }
+        }
+
+        function setBusy(world) {
+          if (!shell) return;
+          var btns = shell.querySelectorAll('button.intro-button');
+          for (var i = 0; i < btns.length; i++) {
+            btns[i].disabled = true;
+            btns[i].setAttribute('aria-disabled', 'true');
+          }
+          var card = shell.querySelector('.intro-card[data-world="' + world + '"]');
+          if (card) card.classList.add('intro-card--chosen');
+          var hint = shell.querySelector('.intro-hint');
+          var errBox = shell.querySelector('.intro-error');
+          if (hint) hint.hidden = false;
+          if (errBox) errBox.hidden = true;
+        }
+
+        function importOnce() {
+          if (handoffDone) return;
+          if (document.getElementById('boot-module')) return;
+          var el = document.createElement('script');
+          el.id = 'boot-module';
+          el.type = 'module';
+          el.textContent =
+            'import(' + JSON.stringify(ENTRY) + ')' +
+            '.then(function () { window.__ampunkHandoff(); })' +
+            '.catch(function (e) { window.__ampunkBootFailed(e); });';
+          document.body.appendChild(el);
+        }
+
+        function enter(world, ev) {
+          if (ev && ev.preventDefault) ev.preventDefault();
+          if (state !== 'ready' && state !== 'error') return;
+          if (!WORLDS[world]) { showError('Unknown world: ' + String(world)); return; }
+          lastWorld = world;
+          setState('chosen');
+          setBusy(world);
+          // Gesture chain: URL rewrite and import happen synchronously inside the click
+          // task, so the bundle's module-eval (and its AudioContext) lands in an active
+          // user-activation chain (D-09).
+          try { history.replaceState(null, '', '/?map=' + world + '&nointro'); } catch (e) {}
+          importOnce();
+        }
+
+        window.__ampunkHandoff = function () {
+          if (handoffDone) return;
+          handoffDone = true;
+          setState('handoff');
+          if (!shell) return;
+          shell.classList.add('is-handoff');
+          setTimeout(function () {
+            if (shell.isConnected) shell.remove();
+          }, 200);
+        };
+
+        window.__ampunkBootFailed = function (err) {
+          console.error('[boot] bundle import failed', err);
+          showError('bundle import failed');
+        };
+
+        var qp = new URLSearchParams(location.search);
+        if (qp.has('nointro')) {
+          // Deep link: no shell at all; boot straight into the URL's world.
+          if (shell && shell.parentNode) shell.parentNode.removeChild(shell);
+          shell = null;
+          var w = qp.get('map');
+          if (WORLDS[w]) {
+            setState('chosen');
+            importOnce();
+          } else {
+            setState('error');
+            console.error('[boot] unknown world', w);
+          }
+          return;
+        }
+
+        if (!shell) return;
+
+        shell.setAttribute('data-ready', 'true');
+        setState('ready');
+
+        var buttons = shell.querySelectorAll('button.intro-button');
+        for (var i = 0; i < buttons.length; i++) {
+          buttons[i].addEventListener('click', function (ev) {
+            enter(this.getAttribute('data-world'), ev);
+          });
+        }
+
+        var cards = shell.querySelectorAll('.intro-card');
+        for (var j = 0; j < cards.length; j++) {
+          cards[j].addEventListener('click', function (ev) {
+            // The button's own click already handled the pick.
+            if (ev.target && ev.target.closest && ev.target.closest('button.intro-button')) return;
+            if (ev.target && ev.target.closest && ev.target.closest('.intro-error')) return;
+            var card = ev.target && ev.target.closest ? ev.target.closest('.intro-card') : null;
+            if (!card) return;
+            enter(card.getAttribute('data-world'), ev);
+          });
+        }
+
+        shell.addEventListener('keydown', function (ev) {
+          if (ev.key !== 'ArrowRight' && ev.key !== 'ArrowLeft') return;
+          var all = shell.querySelectorAll('button.intro-button');
+          if (!all.length || !document.activeElement) return;
+          var idx = Array.prototype.indexOf.call(all, document.activeElement);
+          if (idx === -1) return;
+          ev.preventDefault();
+          var next = ev.key === 'ArrowRight' ? (idx + 1) % all.length : (idx - 1 + all.length) % all.length;
+          all[next].focus();
+        });
+
+        var retry = shell.querySelector('.intro-retry');
+        if (retry) {
+          retry.addEventListener('click', function (ev) {
+            if (lastWorld) enter(lastWorld, ev);
+          });
+        }
+      })();
+    </script>
   </body>
 </html>
