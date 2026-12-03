@@ -24,13 +24,15 @@ function latestBuild() {
   return entries.length ? path.join(builds, entries[0].n) : null;
 }
 
-function serve(dirArg, portArg) {
+function serve(dirArg, portArg, hostArg) {
   const dir = dirArg || latestBuild();
   if (!dir || !fs.existsSync(dir)) {
     return { ok: false, error: dir ? `directory not found: ${dir}` : 'no directory given and no builds/ found' };
   }
   const root = path.resolve(dir);
   const port = Number(portArg || 8766);
+  // Default '' → Node binds all interfaces (dual-stack ::). Pass --host 0.0.0.0 / 127.0.0.1 to pin.
+  const host = hostArg || '';
   if (!(port > 0 && port < 65536)) {
     return { ok: false, error: `invalid port: ${portArg}` };
   }
@@ -81,8 +83,14 @@ function serve(dirArg, portArg) {
     server.once('error', (e) => {
       resolve({ ok: false, dir: root, port, error: `cannot listen on port ${port}: ${e.code}` });
     });
-    server.listen(port, () => {
-      resolve({ ok: true, serving: true, dir: root, port, url: `http://localhost:${port}/` });
+    server.listen(port, host, () => {
+      const addr = server.address() || {};
+      const boundHost = addr.address || host || 'localhost';
+      resolve({
+        ok: true, serving: true, dir: root, port,
+        host: boundHost,
+        url: `http://${boundHost === '::' || boundHost === '0.0.0.0' ? 'localhost' : boundHost}:${port}/`,
+      });
     });
   });
 }

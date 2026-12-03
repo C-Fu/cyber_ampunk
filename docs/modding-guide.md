@@ -40,7 +40,7 @@ list → validate → pack → deploy → verify:
 | validate | `node toolkit/index.js validate <file>` | `validate_data` |
 | pack | `node toolkit/index.js pack <mod>` | `pack_deploy` (pack + deploy) |
 | deploy | `node toolkit/index.js deploy <mod> <build>` | `pack_deploy` |
-| serve | `node toolkit/index.js serve <build> --port 8899` | (manual) |
+| serve | `node toolkit/index.js serve <build> --port 8899 [--host 0.0.0.0]` | (manual) |
 | verify | `node toolkit/index.js verify <build> --scenario boot\|walk\|drive` | `verify_boot` |
 
 ## Map system essentials

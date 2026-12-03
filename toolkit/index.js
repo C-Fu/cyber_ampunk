@@ -56,11 +56,13 @@ verbs.validate = (args) => (args[0] ? validate(args[0]) : { ok: false, error: 'u
 verbs.pack = (args) => (args[0] ? pack(args[0]) : { ok: false, error: 'usage: pack <mod-dir>' });
 verbs.deploy = (args) => (args[0] && args[1] ? deploy(args[0], args[1]) : { ok: false, error: 'usage: deploy <mod-dir> <build-dir>' });
 verbs.serve = async (rawArgs) => {
-  // Parse --port out of the raw argv (flags are stripped from positional args).
+  // Parse --port / --host out of the raw argv (flags are stripped from positional args).
   const argv = process.argv.slice(2);
-  const portFlag = argv.indexOf('--port');
-  const port = portFlag !== -1 ? argv[portFlag + 1] : undefined;
-  const result = await serve(rawArgs[0], port);
+  const flag = (name) => {
+    const i = argv.indexOf(name);
+    return i !== -1 ? argv[i + 1] : undefined;
+  };
+  const result = await serve(rawArgs[0], flag('--port'), flag('--host'));
   if (result.ok) {
     // Long-running verb: print the startup object, keep serving, log to stderr.
     process.stdout.write(JSON.stringify({ verb: 'serve', ...result }, null, 0) + '\n');

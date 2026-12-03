@@ -1,4 +1,5 @@
 const fs = require('fs');
+const cp = require('child_process');
 
 const mAmpang = JSON.parse(fs.readFileSync('data/missions-ampang.json', 'utf8'));
 const rAmpang = JSON.parse(fs.readFileSync('data/races-ampang.json', 'utf8'));
@@ -20,43 +21,161 @@ sAmpang.forEach(s => {
   sigilOverrides[s.id] = { anchor: s.anchor };
 });
 
+// The missions/races/sigils const is one enormous comma-chained declaration? No — only the
+// sigil block is chained: `...,VT=new Map(ko.map(...)),gj={...},xb=r=>gj[r]??r,Aj=3,...`,
+// and that chain keeps going through the card list `Lo` until a top-level `;` at E_="quadra".
+// Splicing anywhere inside it orphans the remaining declarators, so the remapper must sit
+// after that `;`.
+const SIGIL_CHAIN_ANCHOR = 'xb=r=>gj[r]??r';
+const INJECTED_MARK = 'const isAmpang = (typeof location';
+
+// End index (exclusive) of the top-level `;` that closes the statement containing `from`.
+function statementEnd(content, from) {
+  let depth = 0;
+  let quote = null;
+  for (let i = from; i < content.length; i++) {
+    const c = content[i];
+    if (quote) {
+      if (c === '\\') { i++; continue; }
+      if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'" || c === '`') { quote = c; continue; }
+    if (c === '{' || c === '(' || c === '[') depth++;
+    else if (c === '}' || c === ')' || c === ']') depth--;
+    else if (c === ';' && depth === 0) return i + 1;
+  }
+  return -1;
+}
+
+// Index just past the `;` that terminates the sigil declarator chain, or -1.
+function chainEndAfter(content) {
+  const anchor = content.indexOf(SIGIL_CHAIN_ANCHOR);
+  if (anchor < 0) return -1;
+  return statementEnd(content, anchor);
+}
+
+function buildInjection() {
+  const lines = [
+    '(function(){',
+    '  const isAmpang = (typeof location !== "undefined" && new URLSearchParams(location.search).get("map") === "ampang");',
+    '  if (!isAmpang) return;',
+    '  const MO = ' + JSON.stringify(missionOverrides) + ';',
+    '  const RO = ' + JSON.stringify(raceOverrides) + ';',
+    '  const SO = ' + JSON.stringify(sigilOverrides) + ';',
+    '  Gf.forEach(m => { if (MO[m.id]) { m.start = MO[m.id].start; m.route = MO[m.id].route; } });',
+    '  pl.forEach(r => { if (RO[r.id]) { r.start = RO[r.id].start; r.route = RO[r.id].route; } });',
+    '  ko.forEach(s => { if (SO[s.id]) { s.anchor = SO[s.id].anchor; } });',
+    '})();',
+  ];
+  return lines.join('\n');
+}
+
+function moduleOk(filePath) {
+  if (!fs.existsSync(filePath)) return true;
+  const tmp = filePath + '.check.mjs';
+  fs.copyFileSync(filePath, tmp);
+  const r = cp.spawnSync(process.execPath, ['--check', tmp], { encoding: 'utf8' });
+  fs.unlinkSync(tmp);
+  return r.status === 0;
+}
+
+// Historical-breakage guard. An older patch-bounds spliced its remapper into the middle of the
+// comma-chained sigil declaration (`VT=new Map(...);`, IIFE, then `,gj={...}`), which orphaned
+// the rest of the chain and broke the parse. Repair it in place before injecting, so re-running
+// the script on any damaged overlay is always safe.
+function repairMisplacedIife(filePath) {
+  if (!fs.existsSync(filePath)) return false;
+  const content = fs.readFileSync(filePath, 'utf8');
+  const anchor = content.indexOf(SIGIL_CHAIN_ANCHOR);
+  const vtAt = content.indexOf('VT=new Map(ko.map(r=>[r.id,r]))');
+  const badMark = vtAt < 0 ? -1 : content.indexOf('(function(){', vtAt);
+  // Only a bundle that does not parse is a candidate for repair; the damaged shape always is.
+  if (anchor < 0 || badMark < 0 || moduleOk(filePath)) return false;
+  if (!/}\)\(\);\n+,gj=/.test(content)) return false;
+
+  const start = badMark; // index of "(function(){"
+  const m = /^\(function\(\)\{[\s\S]*?\}\)\(\);/.exec(content.slice(start));
+  if (!m) {
+    console.error('repair: IIFE does not terminate in', filePath);
+    return false;
+  }
+  const iife = m[0];
+
+  // Reconnect the chain. `...VT=new Map(ko.map(r=>[r.id,r]))` + `;` + IIFE + `\n,gj={` becomes
+  // `...VT=new Map(ko.map(r=>[r.id,r]))\n,gj={`: the declared `VT` value is already complete,
+  // so only the `;` that cut the chain has to go; the comma before `gj` stays.
+  // Reconnect the chain: `VT=new Map(...));` + IIFE + `\n,gj={` -> `VT=new Map(...))\n\n,gj={`
+  // (the blank line is where the IIFE used to sit, matching a clean injection layout).
+  // Reconnect the chain. Cutting the IIFE leaves `VT=new Map(...));` immediately before the
+  // chain's `,gj={` (with a variable number of newlines between). Drop the `;` that closed
+  // VT and keep the comma, collapsing the gap to the clean injection layout.
+  let fixed = content.slice(0, start) + content.slice(start + iife.length);
+  const vtClose = 'VT=new Map(ko.map(r=>[r.id,r]));';
+  const at2 = fixed.indexOf(vtClose);
+  if (at2 < 0) {
+    console.error('repair: VT declarator missing after IIFE extraction in', filePath);
+    return false;
+  }
+  const after = fixed.slice(at2 + vtClose.length).replace(/^\s*,gj=/, '\n\n,gj=');
+  fixed = fixed.slice(0, at2) + 'VT=new Map(ko.map(r=>[r.id,r]))' + after;
+
+  // Re-attach the IIFE after the chain terminator so the remapper still runs.
+  const k = chainEndAfter(fixed);
+  if (k < 0) {
+    console.error('repair: chain end not found in', filePath);
+    return false;
+  }
+  fixed = fixed.slice(0, k) + '\n' + iife + ';' + fixed.slice(k);
+  if (!moduleOk(fixed)) {
+    // Nothing is written unless the relocated bundle is a valid module.
+    console.error('repair: repaired bundle still fails to parse in', filePath);
+    return false;
+  }
+  fs.writeFileSync(filePath, fixed);
+  console.log('Repaired a misplaced Ampang remapper IIFE in', filePath);
+  return true;
+}
+
 function patchFile(filePath) {
   let content = fs.readFileSync(filePath, 'utf8');
 
-  // Inject coordinate remapper function once before missions/races/sigils are combined
-  // Find 'bb=[...Gf,...pl]'
+  // Sanity: refuse to patch a bundle whose data objects are missing.
   const target = 'bb=[...Gf,...pl]';
   if (!content.includes(target)) {
-    console.error('Target bb=[...Gf,...pl] not found in', filePath);
+    console.error('Target ' + target + ' not found in', filePath);
     return;
   }
 
-  // Create compact lookup injection
-  const injection = `
-(function(){
-  const isAmpang = (typeof location !== "undefined" && new URLSearchParams(location.search).get("map") === "ampang");
-  if (!isAmpang) return;
-  const MO = ${JSON.stringify(missionOverrides)};
-  const RO = ${JSON.stringify(raceOverrides)};
-  const SO = ${JSON.stringify(sigilOverrides)};
-  Gf.forEach(m => { if (MO[m.id]) { m.start = MO[m.id].start; m.route = MO[m.id].route; } });
-  pl.forEach(r => { if (RO[r.id]) { r.start = RO[r.id].start; r.route = RO[r.id].route; } });
-  ko.forEach(s => { if (SO[s.id]) { s.anchor = SO[s.id].anchor; } });
-})();
-`;
-
-  // Place immediately after ko is defined and before bb is populated
-  // Find 'VT=new Map(ko.map(r=>[r.id,r]))'
-  const postKo = 'VT=new Map(ko.map(r=>[r.id,r]))';
-  if (content.includes(postKo)) {
-    content = content.replace(postKo, postKo + ';' + injection);
-    console.log('Successfully injected Ampang coordinate remapper into', filePath);
-    fs.writeFileSync(filePath, content);
-  } else {
-    console.error('postKo marker not found in', filePath);
+  // Already injected (idempotent re-run)?
+  if (content.includes(INJECTED_MARK)) {
+    if (!moduleOk(filePath)) {
+      console.error('Ampang remapper present but bundle does not parse:', filePath);
+      process.exitCode = 1;
+      return;
+    }
+    console.log('Ampang coordinate remapper already present in', filePath);
+    return;
   }
+
+  // The bundle declares the sigils (and the car catalog that follows) as ONE comma-chained
+  // const: `...,VT=new Map(...),gj={...},xb=r=>gj[r]??r,...,Lo=[{...}],E_="quadra";`.
+  // Inserting the remapper *inside* that chain splits it and leaves gj undeclared, so the
+  // IIFE must sit after the chain's terminating ';'.
+  const k = chainEndAfter(content);
+  if (k < 0) {
+    console.error('Sigil declarator chain (' + SIGIL_CHAIN_ANCHOR + ') not found in', filePath);
+    return;
+  }
+  const injection = buildInjection();
+  content = content.slice(0, k) + '\n' + injection + content.slice(k);
+  fs.writeFileSync(filePath, content);
+  console.log('Successfully injected Ampang coordinate remapper into', filePath);
 }
 
-patchFile('captures/live/assets/index-BF0aHqAk.js');
-patchFile('mods/ampang/overlay/assets/index-BF0aHqAk.js');
+// The capture is the pristine source of truth for builds (toolkit deploy copies it), so the
+// patch is applied to the overlay only.
+const OVERLAY = 'mods/ampang/overlay/assets/index-BF0aHqAk.js';
+repairMisplacedIife(OVERLAY);
+patchFile(OVERLAY);
 console.log('Bundle coordinate patches applied!');

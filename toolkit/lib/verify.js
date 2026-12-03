@@ -43,8 +43,41 @@ async function waitForCdp(port, timeoutMs) {
   return false;
 }
 
-async function runScenario(page, scenario, screenshotDir) {
+async function runScenario(page, scenario, screenshotDir, opts = {}) {
   const shots = [];
+  // World select: bundle shows an "ENTER METRO / ENTER AMPANG" intro screen
+  // (buttons enable on intro end). Clicking the matching world button navigates
+  // to ?map=<world>, which in turn selects /maps/<world>/ — required for the
+  // gameplay markers. Failure is non-fatal for the `boot` scenario.
+  let enteredWorld = null;
+  try {
+    // Poll until the intro world buttons exist AND are enabled, then click the requested
+    // world's button. The intro mounts late (loader ~6.7 s) and enables after its gsap
+    // animation, so a single early count() would miss it.
+    const wantedWorld = opts.mapName || 'metro';
+    const deadline = Date.now() + 90000;
+    while (Date.now() < deadline) {
+      const ready = await page
+        .waitForFunction((w) => {
+          const b = document.querySelector(`button.intro-button[data-world="${w}"]`);
+          return !!b && !b.disabled;
+        }, wantedWorld, { timeout: 2000 })
+        .then(() => true)
+        .catch(() => false);
+      if (ready) break;
+      await page.waitForTimeout(1000);
+    }
+    const worldBtn = page.locator(`button.intro-button[data-world="${wantedWorld}"]`);
+    if (await worldBtn.count()) {
+      await Promise.all([
+        page.waitForURL(new RegExp(`[?&]map=${wantedWorld}\\b`), { timeout: 60000 }).catch(() => {}),
+        worldBtn.click({ timeout: 5000 }),
+      ]);
+      enteredWorld = (await page.url()).includes(`map=${wantedWorld}`) ? wantedWorld : null;
+      await page.waitForLoadState('domcontentloaded').catch(() => {});
+    }
+  } catch {}
+
   // Boot heuristics (verify-boot.js pattern)
   const deadline = Date.now() + 120000;
   let booted = false;
@@ -125,7 +158,7 @@ async function runScenario(page, scenario, screenshotDir) {
   }
 
   const gpuAvailable = await page.evaluate(() => !!navigator.gpu).catch(() => false);
-  return { booted, bootError, gpuAvailable, hudSpeedDelta, shots };
+  return { booted, bootError, gpuAvailable, hudSpeedDelta, shots, enteredWorld };
 }
 
 async function verify(dir, opts = {}) {
@@ -207,9 +240,15 @@ async function verify(dir, opts = {}) {
     const ctx = browser.contexts()[0] || (await browser.newContext());
     const page = await ctx.newPage();
     page.on('response', async (r) => {
-      if (r.url().endsWith('/maps/metro/map.json')) {
+      // Watch any world's map.json (metro or ampang) so map-name matching
+      // reflects what the game actually fetched after world select.
+      if (/\/maps\/(metro|ampang)\/map\.json$/.test(r.url())) {
         if (r.status() === 200) markers.mapFetch200 = true;
-        try { markers.observedMapName = (await r.json()).name; } catch {}
+        try {
+          const j = await r.json();
+          markers.observedMapName = j.name;
+          markers.observedMapPath = new URL(r.url()).pathname;
+        } catch {}
       }
     });
     page.on('console', (m) => {
@@ -220,7 +259,7 @@ async function verify(dir, opts = {}) {
 
     // 4. Run the scenario.
     await page.goto(`http://localhost:${servePort}/`, { waitUntil: 'domcontentloaded' });
-    const result = await runScenario(page, scenario, screenshotDir);
+    const result = await runScenario(page, scenario, screenshotDir, opts);
     await page.close();
 
     // 5. Fresh-profile two-sided probe.
@@ -248,6 +287,7 @@ async function verify(dir, opts = {}) {
       }
     }
     if (result.bootError) errors.push(`boot error: ${result.bootError}`);
+    if (!result.enteredWorld) errors.push(`world select: could not enter the ${expectedMapName ?? 'metro'} world via the intro screen`);
     if (pageErrors.length) errors.push(`page errors: ${pageErrors.slice(0, 3).join(' | ')}`);
 
     const verdict = errors.length === 0 ? 'PASS' : 'FAIL';
@@ -256,7 +296,13 @@ async function verify(dir, opts = {}) {
       verb: 'verify',
       scenario,
       verdict,
-      markers: { ...allMarkers, observedMapName: markers.observedMapName, expectedMapName },
+      markers: {
+        ...allMarkers,
+        observedMapName: markers.observedMapName,
+        observedMapPath: markers.observedMapPath ?? null,
+        enteredWorld: result.enteredWorld,
+        expectedMapName,
+      },
       freshProfile,
       profileUsed,
       screenshots: result.shots.map((s) => path.join(screenshotDir, s)),
