@@ -531,7 +531,14 @@ async function runTitleScenario(page, servePort, screenshotDir, opts, collector)
     noBundleBeforePick: cls.bundle.length === 0,
     noCanvasBeforePick: canvasesAtReady === 0 && canvasesAfterSettle === 0,
     // A probe that cannot look must not pass (T-11-01): null + explicit FAIL.
-    noWebGpuBeforePick: gpuProbe.supported === true ? gpuAdapterRequests === 0 : null,
+    // WR-01: also require the probe to have actually INSTALLED (how !== null).
+    // If navigator.gpu exists but both wrap attempts failed, requestAdapter can
+    // never increment, so a zero would be a false PASS — fail closed instead.
+    noWebGpuBeforePick: gpuProbe.supported === true && gpuProbe.how !== null ? gpuAdapterRequests === 0 : null,
+    // WR-01: explicit liveness marker — the probe proved it is on the call path
+    // (installed). Gated alongside noWebGpuBeforePick so a dead probe fails the
+    // title scenario even when the adapter count is coincidentally zero.
+    gpuProbeLive: gpuProbe.supported === true && gpuProbe.how !== null,
     // Amendment D-12: no captured audio file may be fetched before the pick.
     noAudioBeforePick: audioRequests.length === 0,
   };
@@ -1147,7 +1154,12 @@ function titleDetail(name, r) {
     case 'noBundleBeforePick': return `leaked ${JSON.stringify(c.bundleRequests || [])}`;
     case 'noAudioBeforePick': return `leaked ${JSON.stringify(c.audioRequests || [])}`;
     case 'noCanvasBeforePick': return `canvases at ready=${r.canvasesAtReady}, after settle=${r.canvasesAfterSettle}`;
-    case 'noWebGpuBeforePick': return r.gpuProbe && r.gpuProbe.supported ? `navigator.gpu.requestAdapter called ${r.gpuProbe.requestAdapterCalls}× before the pick` : 'gpu probe unsupported';
+    case 'noWebGpuBeforePick': return r.gpuProbe && r.gpuProbe.supported
+      ? (r.gpuProbe.how ? `navigator.gpu.requestAdapter called ${r.gpuProbe.requestAdapterCalls}× before the pick` : 'gpu probe did not install (how=null): a zero adapter count cannot be observed — failing closed')
+      : 'gpu probe unsupported';
+    case 'gpuProbeLive': return r.gpuProbe && r.gpuProbe.supported
+      ? `navigator.gpu is present but the probe did not install (how=${JSON.stringify(r.gpuProbe.how)}); the zero-GPU marker cannot be trusted`
+      : 'navigator.gpu absent in this Chrome';
     case 'titleShellReady': return 'the #title-shell[data-shell="static"][data-ready="true"] gate was never reached';
     case 'mapJsonFetches': return `map fetches ${JSON.stringify(r.probe && r.probe.mapFetches)} (expected exactly one)`;
     case 'mapPathMatches': return `map fetches ${JSON.stringify(r.probe && r.probe.mapFetches)} / other worlds ${JSON.stringify(r.probe && r.probe.otherWorldFetches)}`;
