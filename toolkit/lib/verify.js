@@ -45,36 +45,67 @@ async function waitForCdp(port, timeoutMs) {
 
 async function runScenario(page, scenario, screenshotDir, opts = {}) {
   const shots = [];
-  // World select: bundle shows an "ENTER METRO / ENTER AMPANG" intro screen
-  // (buttons enable on intro end). Clicking the matching world button navigates
-  // to ?map=<world>, which in turn selects /maps/<world>/ — required for the
-  // gameplay markers. Failure is non-fatal for the `boot` scenario.
+  // World select: the static title shell (overlay/index.html) renders both world
+  // cards before any 3D. Clicking a card's ENTER button performs a single
+  // history.replaceState('?map=<world>&nointro') + one bundle import — no
+  // navigation. Failure is non-fatal for the `boot` scenario.
   let enteredWorld = null;
+  let pickUrl = null;
+  let shellReady = false;
+  let zwspMarkers = false;
+  let shellHandedOff = false;
+  let bootStatusState = null;
   try {
-    // Poll until the intro world buttons exist AND are enabled, then click the requested
-    // world's button. The intro mounts late (loader ~6.7 s) and enables after its gsap
-    // animation, so a single early count() would miss it.
+    // Poll until the shell reports ready AND the requested world's button is
+    // enabled, then click it. The shell is static markup, so this is fast.
     const wantedWorld = opts.mapName || 'metro';
     const deadline = Date.now() + 90000;
     while (Date.now() < deadline) {
       const ready = await page
         .waitForFunction((w) => {
+          const shell = document.querySelector('#title-shell[data-shell="static"][data-ready="true"]');
           const b = document.querySelector(`button.intro-button[data-world="${w}"]`);
-          return !!b && !b.disabled;
+          return !!shell && !!b && !b.disabled;
         }, wantedWorld, { timeout: 2000 })
         .then(() => true)
         .catch(() => false);
       if (ready) break;
       await page.waitForTimeout(1000);
     }
+    shellReady = await page.evaluate((w) => {
+      const shell = document.querySelector('#title-shell[data-shell="static"][data-ready="true"]');
+      const all = [].slice.call(document.querySelectorAll('button.intro-button[data-world]'));
+      return !!shell && all.length === 2 && all.every((b) => !b.disabled) && all.some((b) => b.getAttribute('data-world') === w);
+    }, wantedWorld).catch(() => false);
+    zwspMarkers = await page.evaluate(() => {
+      const names = [].slice.call(document.querySelectorAll('.intro-card__name'));
+      const taglines = [].slice.call(document.querySelectorAll('.intro-card__tagline'));
+      return names.length > 0 && taglines.length > 0 &&
+        names.every((n) => n.textContent.includes('\u200B')) &&
+        taglines.every((t) => t.textContent.includes('\u200B'));
+    }).catch(() => false);
+
     const worldBtn = page.locator(`button.intro-button[data-world="${wantedWorld}"]`);
     if (await worldBtn.count()) {
-      await Promise.all([
-        page.waitForURL(new RegExp(`[?&]map=${wantedWorld}\\b`), { timeout: 60000 }).catch(() => {}),
-        worldBtn.click({ timeout: 5000 }),
-      ]);
-      enteredWorld = (await page.url()).includes(`map=${wantedWorld}`) ? wantedWorld : null;
-      await page.waitForLoadState('domcontentloaded').catch(() => {});
+      await worldBtn.click({ timeout: 5000 });
+      // No navigation: the loader rewrites the URL with replaceState and imports in place.
+      const entered = await page
+        .waitForFunction((w) => location.search.includes('map=' + w) && location.search.includes('nointro'), wantedWorld, { timeout: 15000 })
+        .then(() => true)
+        .catch(() => false);
+      pickUrl = page.url();
+      enteredWorld = entered ? wantedWorld : null;
+      // Shell handoff: the static shell is removed once the bundle has booted.
+      try {
+        await page.locator('#title-shell').waitFor({ state: 'detached', timeout: 15000 });
+        shellHandedOff = true;
+      } catch {
+        shellHandedOff = false;
+      }
+      bootStatusState = await page.evaluate(() => {
+        const el = document.getElementById('boot-status');
+        return el ? el.getAttribute('data-state') : null;
+      }).catch(() => null);
     }
   } catch {}
 
@@ -93,20 +124,26 @@ async function runScenario(page, scenario, screenshotDir, opts = {}) {
   await page.screenshot({ path: path.join(screenshotDir, 'boot.png') });
 
   let hudSpeedDelta = null;
+  let bodyTextAtBoot = '';
+  let storyToken = null;
+  if (booted) bodyTextAtBoot = await page.locator('body').innerText().catch(() => '');
   if (booted && (scenario === 'walk' || scenario === 'drive')) {
-    // The title ENTER button starts disabled and enables when the gsap intro
-    // animation completes (n.disabled = false onComplete, deobfuscated/index.js).
-    // Wait for enabled, then click; fall back to the Enter key handler.
+    // The static shell is normally already gone (handoff on boot). Only if a legacy
+    // title with an ENTER button is still present do we click it; with the static
+    // shell there is no button left and no Enter key must be pressed (the game owns
+    // focus and Enter would surprise it).
     const enterBtn = page.locator('button.intro-button');
-    try {
-      await enterBtn.waitFor({ state: 'attached', timeout: 15000 });
-      await page.waitForFunction(() => {
-        const b = document.querySelector('button.intro-button');
-        return b && !b.disabled;
-      }, { timeout: 30000 });
-      await enterBtn.click({ timeout: 5000 });
-    } catch {
-      await page.keyboard.press('Enter');
+    if (await enterBtn.count()) {
+      try {
+        await enterBtn.first().waitFor({ state: 'attached', timeout: 15000 });
+        await page.waitForFunction(() => {
+          const b = document.querySelector('button.intro-button');
+          return b && !b.disabled;
+        }, { timeout: 30000 });
+        await enterBtn.first().click({ timeout: 5000 });
+      } catch {
+        await page.keyboard.press('Enter');
+      }
     }
     // Wait for the title overlay to leave (intro fade + shader compile).
     for (let i = 0; i < 20; i++) {
@@ -130,6 +167,10 @@ async function runScenario(page, scenario, screenshotDir, opts = {}) {
       await page.waitForTimeout(2000);
     }
     await page.waitForTimeout(2000);
+    // D-08 spike: does the story opening mount on its own under ?nointro?
+    bodyTextAtBoot = await page.locator('body').innerText().catch(() => '');
+    const storyMatch = bodyTextAtBoot.match(/INCOMING MESSAGE|LET'S RIDE/i);
+    storyToken = storyMatch ? storyMatch[0] : null;
     await page.keyboard.down('w');
     await page.waitForTimeout(3000);
     await page.keyboard.up('w');
@@ -158,7 +199,11 @@ async function runScenario(page, scenario, screenshotDir, opts = {}) {
   }
 
   const gpuAvailable = await page.evaluate(() => !!navigator.gpu).catch(() => false);
-  return { booted, bootError, gpuAvailable, hudSpeedDelta, shots, enteredWorld };
+  return {
+    booted, bootError, gpuAvailable, hudSpeedDelta, shots,
+    enteredWorld, pickUrl, shellReady, zwspMarkers, shellHandedOff, bootStatusState,
+    bodyTextAtBoot, storyToken,
+  };
 }
 
 async function verify(dir, opts = {}) {
@@ -171,14 +216,16 @@ async function verify(dir, opts = {}) {
   const browserExe = findBrowser();
   if (!browserExe) return { ok: false, error: 'no Chrome/Edge found in well-known locations' };
 
-  // Expected map name: --map-name or the deployed dir's own map.json (read from disk).
-  let expectedMapName = opts.mapName;
-  if (!expectedMapName) {
-    try {
-      expectedMapName = JSON.parse(fs.readFileSync(path.join(dir, 'maps/metro/map.json'), 'utf8')).name;
-    } catch {
-      expectedMapName = null;
-    }
+  // Expected map: --map-name is the authority. The served path must be
+  // /maps/<mapName>/map.json; the name expectation is whatever that world's
+  // map.json actually declares. Without --map-name, fall back to maps/metro/map.json.
+  const requestedWorld = opts.mapName || null;
+  let expectedMapPath = requestedWorld ? `/maps/${requestedWorld}/map.json` : null;
+  let expectedMapName = null;
+  try {
+    expectedMapName = JSON.parse(fs.readFileSync(path.join(dir, requestedWorld ? `maps/${requestedWorld}` : 'maps/metro', 'map.json'), 'utf8')).name;
+  } catch {
+    expectedMapName = requestedWorld || null;
   }
 
   const screenshotDir = path.join('builds', 'verify-artifacts', runId);
@@ -199,6 +246,8 @@ async function verify(dir, opts = {}) {
   const markers = {
     mapFetch200: false,
     observedMapName: null,
+    observedMapPath: null,
+    mapJsonFetches: 0,
     metroLogPresent: false,
   };
   const consoleErrors = [];
@@ -239,10 +288,41 @@ async function verify(dir, opts = {}) {
     browser = await chromium.connectOverCDP(`http://localhost:${cdpPort}`);
     const ctx = browser.contexts()[0] || (await browser.newContext());
     const page = await ctx.newPage();
+    // Test instrumentation only (never shipped): record every AudioContext instance
+    // and its lifecycle state so the probe can report whether the engine audio
+    // context reached "running" inside the pick's user-gesture chain (D-09).
+    await page.addInitScript(() => {
+      const proto = window.AudioContext || window.webkitAudioContext;
+      window.__acxProbe = [];
+      if (!proto) return;
+      const Wrapped = function (...args) {
+        const inst = new proto(...args);
+        const rec = { state: inst.state, createdAt: Date.now(), resumedStates: [] };
+        window.__acxProbe.push(rec);
+        try {
+          const r = inst.resume.bind(inst);
+          inst.resume = function () {
+            const p = r.apply(inst, arguments);
+            Promise.resolve(p).then(
+              () => { rec.state = inst.state; rec.resumedStates.push(inst.state); },
+              () => { rec.state = inst.state; },
+            );
+            return p;
+          };
+        } catch {}
+        try { inst.addEventListener('statechange', () => { rec.state = inst.state; }); } catch {}
+        return inst;
+      };
+      Wrapped.prototype = proto.prototype;
+      window.AudioContext = Wrapped;
+      if (window.webkitAudioContext) window.webkitAudioContext = Wrapped;
+    });
     page.on('response', async (r) => {
-      // Watch any world's map.json (metro or ampang) so map-name matching
-      // reflects what the game actually fetched after world select.
+      // Watch any world's map.json (metro or ampang) so map-path/name matching
+      // reflects what the game actually fetched after the world pick. One
+      // document, one map load: the count must stay at 1 (BOOT-02).
       if (/\/maps\/(metro|ampang)\/map\.json$/.test(r.url())) {
+        markers.mapJsonFetches += 1;
         if (r.status() === 200) markers.mapFetch200 = true;
         try {
           const j = await r.json();
@@ -259,7 +339,33 @@ async function verify(dir, opts = {}) {
 
     // 4. Run the scenario.
     await page.goto(`http://localhost:${servePort}/`, { waitUntil: 'domcontentloaded' });
+    // 4. Run the scenario.
+    await page.goto(`http://localhost:${servePort}/`, { waitUntil: 'domcontentloaded' });
     const result = await runScenario(page, scenario, screenshotDir, opts);
+
+    // 5. Runtime probe (D-08 / D-09) — page is still open: read the intro/shell
+    // presence, HUD signals, story-opening, and AudioContext lifecycle.
+    const bodyForProbe = result.bodyTextAtBoot || '';
+    const hudMatch = bodyForProbe.match(/MPH|KM\/H|F ENTER CAR|EXIT CAR|INCOMING MESSAGE|LET'S RIDE/i);
+    const probe = {
+      introMounted: await page.evaluate(() => !!document.querySelector('.intro-container')).catch(() => null),
+      shellStillMounted: await page.evaluate(() => !!document.getElementById('title-shell')).catch(() => null),
+      hudSignals: !!hudMatch,
+      hudToken: hudMatch ? hudMatch[0] : null,
+      storyOpened: /INCOMING MESSAGE|LET'S RIDE/i.test(bodyForProbe),
+      storyToken: result.storyToken || null,
+      audioStates: await page.evaluate(() => (window.__acxProbe || []).map((a) => a.state)).catch(() => []),
+      audioInstances: await page.evaluate(() => (window.__acxProbe || []).length).catch(() => 0),
+      audioRunningCount: await page.evaluate(() => (window.__acxProbe || []).filter((a) => a.state === 'running').length).catch(() => 0),
+      audioGestureRequired: null,
+      audioNote: 'states read from real AudioContext instances via addInitScript instrumentation',
+    };
+    if (scenario === 'drive') {
+      // Re-read after the drive: a context can leave "suspended" behind the lap's gesture.
+      probe.audioStatesAfterDrive = await page.evaluate(() => (window.__acxProbe || []).map((a) => a.state)).catch(() => []);
+      probe.audioRunningAfterDrive = probe.audioStatesAfterDrive.includes('running');
+    }
+    probe.audioGestureRequired = probe.audioStates.length > 0 && !probe.audioStates.includes('running');
     await page.close();
 
     // 5. Fresh-profile two-sided probe.
@@ -268,26 +374,37 @@ async function verify(dir, opts = {}) {
 
     // 6. Verdict: PASS iff every required marker is true (VER-02).
     const mapNameMatches = expectedMapName != null && markers.observedMapName === expectedMapName;
+    const mapPathMatches = expectedMapPath == null || markers.observedMapPath === expectedMapPath;
     const allMarkers = {
       booted: result.booted,
       gpuAvailable: result.gpuAvailable,
       mapFetch200: markers.mapFetch200,
       mapNameMatches,
+      mapPathMatches,
+      mapJsonFetches: markers.mapJsonFetches === 1,
+      shellHandedOff: result.shellHandedOff === true,
       metroLogPresent: markers.metroLogPresent,
     };
-    if (scenario === 'drive') allMarkers.hudSpeedDelta = result.hudSpeedDelta === true;
+    if (scenario === 'drive') {
+      allMarkers.hudSpeedDelta = result.hudSpeedDelta === true;
+      allMarkers.audioRunning = probe.audioRunningAfterDrive === true;
+    }
 
     const errors = [];
     for (const [name, value] of Object.entries(allMarkers)) {
       if (value !== true) {
         const observed = name === 'mapNameMatches'
           ? `observed served map name ${JSON.stringify(markers.observedMapName)}, expected ${JSON.stringify(expectedMapName)}`
-          : name === 'metroLogPresent' ? 'no [metro] console line within the boot window' : '';
+          : name === 'mapPathMatches'
+            ? `observed served map path ${JSON.stringify(markers.observedMapPath)}, expected ${JSON.stringify(expectedMapPath)} (any world when --map-name is omitted)`
+            : name === 'mapJsonFetches' ? `mapJsonFetches=${markers.mapJsonFetches}, expected 1`
+              : name === 'audioRunning' ? `AudioContext states after drive: ${JSON.stringify(probe.audioStatesAfterDrive)}`
+                : name === 'metroLogPresent' ? 'no [metro] console line within the boot window' : '';
         errors.push(`marker failed: ${name}${observed ? ' — ' + observed : ''}`);
       }
     }
     if (result.bootError) errors.push(`boot error: ${result.bootError}`);
-    if (!result.enteredWorld) errors.push(`world select: could not enter the ${expectedMapName ?? 'metro'} world via the intro screen`);
+    if (!result.enteredWorld) errors.push(`world select: could not enter the ${requestedWorld ?? 'metro'} world via the title shell`);
     if (pageErrors.length) errors.push(`page errors: ${pageErrors.slice(0, 3).join(' | ')}`);
 
     const verdict = errors.length === 0 ? 'PASS' : 'FAIL';
@@ -300,9 +417,17 @@ async function verify(dir, opts = {}) {
         ...allMarkers,
         observedMapName: markers.observedMapName,
         observedMapPath: markers.observedMapPath ?? null,
-        enteredWorld: result.enteredWorld,
         expectedMapName,
+        expectedMapPath,
+        mapJsonFetches: markers.mapJsonFetches,
+        enteredWorld: result.enteredWorld,
+        pickUrl: result.pickUrl,
+        shellReady: result.shellReady,
+        shellHandedOff: result.shellHandedOff,
+        bootStatusState: result.bootStatusState,
+        zwspMarkers: result.zwspMarkers,
       },
+      probe,
       freshProfile,
       profileUsed,
       screenshots: result.shots.map((s) => path.join(screenshotDir, s)),
