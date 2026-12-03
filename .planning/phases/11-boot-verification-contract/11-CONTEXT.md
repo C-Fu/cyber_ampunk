@@ -48,6 +48,11 @@ Out of scope: title shell / serve implementation (Phase 10), landmarks (Phase 12
 ### Claude's Discretion
 - New scenario names if `title`/`select` collide with anything; exact marker keys; whether negative serve tests are a scenario or a separate verb; the settle-window duration (must be bounded and recorded); how the "not re-mounted" identity check records the shell element (MutationObserver count vs element `uid` property).
 
+### Amendments (post-planning, user-confirmed 2026-12-03)
+- **D-12 (pre-pick audio gate):** VER-01 gains a **7th zero-3D marker**: **no `/audio/*.mp3|wav` (and no `/audio/engine/*`) request before the pick**. This must be gated, not merely fixed — the `v8.wav` preload 404 found in Phase 10 review gets a test that would have caught it. Evidence in the verdict (`audioRequests: []` pre-pick).
+- **D-13 (audio-node gating):** `audioNodesCreated > 0` is **hard-gated on `builds/ampang` only**; on pristine `builds/metro` it is recorded as **informational** (phase 13 may promote it once measured). Do not broaden the marker silently; a zero count on ampang = FAIL.
+- **D-14 (MCP check home):** MCP `verify` compatibility lives in a **new `tools/check-mcp-verify.js`** that asserts an actual `verify` tool call returns a well-formed verdict; `tools/check-mcp-tools.js` remains an inventory check.
+
 </decisions>
 
 <canonical_refs>
