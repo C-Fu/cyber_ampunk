@@ -33,8 +33,12 @@ function summarize(obj, source) {
   // legitimate for a build whose two trees are one map, D-17), and
   // `worldPathIsolationSkipped` is descriptive — neither is a gate.
   const INFORMATIONAL = new Set(['worldsByteDistinct', 'worldPathIsolationSkipped']);
+  // Shell-only markers are recorded but not required on a shell-less (pristine)
+  // build (Phase 11 T-11-02): verify.js only requires them when shellExpected.
+  const SHELL_ONLY = new Set(['shellReady', 'zwspMarkers', 'bundleIntroMounted', 'shellHandedOff']);
+  const noShell = obj && (obj.shellExpected === false || obj.buildShell === false);
   const failed = markers
-    ? Object.entries(markers).filter(([k, v]) => typeof v === 'boolean' && v !== true && !INFORMATIONAL.has(k)).map(([k]) => k)
+    ? Object.entries(markers).filter(([k, v]) => typeof v === 'boolean' && v !== true && !INFORMATIONAL.has(k) && !(noShell && SHELL_ONLY.has(k))).map(([k]) => k)
     : [];
   // selfcheck/pass-state shapes: a `cases` array of {pass} rows and/or an `ok`.
   const failedCases = Array.isArray(obj && obj.cases) ? obj.cases.filter((c) => c && c.pass === false).map((c) => c.case) : [];

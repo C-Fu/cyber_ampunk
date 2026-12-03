@@ -41,8 +41,9 @@ list → validate → pack → deploy → verify:
 | pack | `node toolkit/index.js pack <mod>` | `pack_deploy` (pack + deploy) |
 | deploy | `node toolkit/index.js deploy <mod> <build> [--map metro\|ampang]` | `pack_deploy` (pack + deploy) |
 | serve | `node toolkit/index.js serve <build> --port 8899 [--host 0.0.0.0]` — stateless; document requests with an unknown `?map=` return 400 | (manual) |
-| verify | `node toolkit/index.js verify <build> --scenario boot\|walk\|drive\|title\|select\|serve [--map-name metro\|ampang] [--direct-url]` | `verify_boot` |
-| serve contract | `node toolkit/index.js serve-contract <build>` (browser-free; same verdict as `verify --scenario serve`) | — |
+| verify | `node toolkit/index.js verify <build> --scenario boot\|walk\|drive\|title\|select [--map-name metro\|ampang] [--direct-url] [--settle <ms>] [--num <name>]` | `verify_boot` (optional `scenario`, default `boot`) |
+| serve contract | `node toolkit/index.js serve-contract <build>` (browser-free; the same checks the gate's last row runs) | — |
+| gate | `npm run verify:gate` — the whole two-world matrix in one command (`node tools/run-verify-gate.js`) | — |
 
 Notes on deploy:
 
@@ -54,7 +55,10 @@ Notes on deploy:
   | `deploy <mod> <build>` | capture + overlay modules/shell; the mod's `maps/` replace the capture's wholesale when it has any | whatever the mod ships |
   | `deploy <mod> <build> --map ampang` (or `deploy --ampang <build>`) | Ampang base: capture assets, the mod's `maps/` **replaced wholesale**, shell on top, entry rewritten | `maps/ampang/` (+ `maps/metro/` only if the mod ships one) |
   | `deploy --shell <build> [--from <dir>]` | title-only build: a verbatim copy of the overlay directory (no capture, no city assets) | none |
-  | `deploy --pristine [--from captures/live] <build>` | verbatim capture copy, no overlay, no `mod.json`, no `data-entry` | `maps/metro/` only (`kind: "pristine-capture"`) |
+  | `deploy --pristine [--from captures/live] <build>` | verbatim capture copy, no overlay, no `mod.json`, no `data-entry`, no second tree (`kind: "pristine-capture"`) | `maps/metro/` only |
+
+- **`deploy --pristine` is the capture-only path.** It copies the captured site byte-for-byte and makes exactly one build-side repair: the capture's bundle contains a hand-spliced Ampang data patch whose block was injected *inside* the sigil list (`…,ko=[ … ],VT=new Map(…)`), leaving an orphan `})();` that V8 refuses — the pristine page cannot parse without it. The deploy closes that list where the patch hijacked it, runs the patch as its own IIFE, re-declares the remaining bindings, and records the repair in `mod-manifest.json` as `bundleRepairs` (`[]` when a bundle already has the intended shape). `captures/live` itself is never touched (`npm run check:capture` stays byte-pristine). `builds/metro` is exactly this build.
+- A pristine build has **no title shell and no `data-entry`**: its entry path is the direct URL `/?map=<world>&nointro` (the bundle's own rewrite), never a `/` card pick. `verify` detects this from the build's `index.html` (`shellExpected:false`) and boots the direct URL; it never polls for a shell that cannot exist.
 
 - `--map ampang` requires the overlay's `maps/ampang/map.json` to declare `name: "ampang"` — a build must never serve a world under the wrong URL. The old "both routed trees" rule is retired: every world a build ships is a world its title cards can offer, and stateless serving selects the tree from the bundle's own `/maps/<world>/` URL.
 - `builds/ampang` is the Ampang base; `builds/metro` is the pristine capture (`deploy --pristine`). Both are rebuilt by the verification gate, so a PASS always refers to freshly deployed output.
@@ -93,9 +97,26 @@ See `docs/engine/map-discovery-verdict.md` for the bundle evidence.
 
 ## What verify PASS means
 
-A PASS verdict requires ALL markers true: the deployed map.json was fetched (HTTP 200) at the requested world's path (`/maps/<--map-name>/map.json`), exactly **one** map.json load occurred, the served response body's `name` equals the world named by `--map-name` (a fixed per-world expectation: `metro` expects `name === "metro"`, `ampang` expects `name === "ampang"` — **not** whatever that tree's own `map.json` declares, which would be a self-comparison and could never fail), the static title shell handed off (`#title-shell` detached), the game's `[metro]` city-build log appeared, the game booted (canvas + HUD), and WebGPU is available. drive scenarios additionally require an HUD speed delta and a **running** `AudioContext`. Anything less is a FAIL citing the failed marker.
+A PASS verdict requires ALL markers true: the deployed map.json was fetched (HTTP 200) at the requested world's path (`/maps/<--map-name>/map.json`), exactly **one** map.json load occurred, the served response body's `name` equals the world named by `--map-name` (a fixed per-world expectation: `metro` expects `name === "metro"`, `ampang` expects `name === "ampang"` — **not** whatever that tree's own `map.json` declares, which would be a self-comparison and could never fail), the game's `[metro]` city-build log appeared, the game booted (canvas + HUD), and WebGPU is available. On a **shell build** the static title shell must additionally have handed off (`#title-shell` detached); on a pristine build the proof is the direct URL plus the map path/name, and shell-only markers (`shellReady`, `zwspMarkers`, `bundleIntroMounted`, `shellHandedOff`) are recorded but not required. drive scenarios additionally require an HUD speed delta and a **running** `AudioContext`. Anything less is a FAIL citing the failed marker.
 
-World identity is therefore a real check: `verify builds/ampang --map-name metro` **FAILS** today with `maps/metro serves "ampang" data, expected world "metro"` because the Ampang overlay's metro tree is not pristine metro content (D-17). A pristine `builds/metro` and its PASS belong to Phase 11. The run also reports `declaredMapName` (what the on-disk `maps/<world>/map.json` says) next to `expectedMapName`, so a wrong-tree build names its divergence. Omitting `--map-name` keeps the legacy check (any world may be served; the name is not asserted).
+### What each scenario proves
+
+Every scenario is a named marker set; a marker that is not `true` fails the run, and the failure message carries the observation (requests, counts, names) that tripped it.
+
+| Scenario | Markers |
+|---|---|
+| `title` (VER-01) | `noMapBeforePick`, `noKitBeforePick`, `noKtx2BeforePick`, `noBundleBeforePick`, `noCanvasBeforePick`, `noWebGpuBeforePick`, `noAudioBeforePick`, plus the shell's own `static`/`ready` state — the shell is up and **nothing** of the city has started (no map, kit, KTX2, bundle, canvas, GPU adapter, or `/audio/*` fetch). |
+| `select` (VER-02) | `mapJsonFetches` (exactly one), `mapPathMatches` (`/maps/<world>/map.json`), `mapNameMatches` (served body name), `zeroMetroFetches`/`zeroAmpangFetches` (the other world is never touched), `titleNotRemounted` (the static shell is never appended by script and is gone after the handoff), `audioRunning` + `audioInstances` + `audioNodesCreated` (a running `AudioContext` with engine nodes; on ampang this is a hard gate), `singleBundleRequest` (one import, query string ignored), `noRenavigation` (the pick is `history.replaceState`, not a navigation), `hudRevealed`. |
+| `select --direct-url` (BOOT-04) | One fresh page per world **the build ships**; `noShellOnDirect`, `singleBundleRequest`, `mapJsonFetches`, `mapPathMatches`, `hudRevealed`, `noRenavigation`, `gpuAdapterRequested`. On `builds/ampang` that is both worlds; on `builds/metro` it is metro only (the build has no ampang tree — a missing tree is skipped by construction, never probed into a manufactured 404). |
+| `boot` / `walk` / `drive` (VER-05) | `booted`, `gpuAvailable`, `mapFetch200`, `mapNameMatches`, `mapPathMatches`, `mapJsonFetches`, `metroLogPresent`, `shellHandedOff` (shell builds); `drive` adds `hudSpeedDelta` and `audioRunning`. |
+| serve contract (BOOT-05) | The 13 server markers of `toolkit serve` (unknown-world 400 across every document spelling, no `/__map/` route, no `activeMap`, path-only world isolation, traversal refusal…) — browser-free. |
+
+Negative self-checks prove the markers **can** fail, and no marker may be weakened to make a build pass:
+
+- `npm run verify:gate:selftest` — the serve-contract self-check (deliberately wrong servers), the title gate (a leaked map/canvas/audio request → FAIL) and the select gate (double bundle import → `singleBundleRequest` false; disabled audio nodes → `audioNodesCreated` false; a swapped world body → `mapNameMatches` false).
+- Removing a build makes `verify:gate` exit 2 naming the deploy command; `--only <substring>` runs are labelled `PARTIAL` and can never stand in for the gate.
+
+World identity is a real check in both directions: `verify builds/ampang --map-name metro` **FAILS** with `maps/metro serves "ampang" data, expected world "metro"` because the Ampang overlay's metro tree is a copy of the Ampang map (D-17), while `verify builds/metro --map-name metro` **PASSES** against the pristine capture. The run also reports `declaredMapName` (what the on-disk `maps/<world>/map.json` says) next to `expectedMapName`, so a wrong-tree build names its divergence. Omitting `--map-name` keeps the legacy check (any world may be served; the name is not asserted).
 
 The run also records a runtime `probe` block (not pass/fail on its own, except audio in drive):
 `introMounted` (bundle intro — expected `false` under `?nointro`), `shellStillMounted`

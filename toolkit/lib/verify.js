@@ -819,6 +819,12 @@ async function verify(dir, opts = {}) {
   }
 
   const screenshotDir = path.join('builds', 'verify-artifacts', runId);
+  // Which worlds this build can honestly serve: the ones with a map tree. A
+  // world is "available" iff maps/<w>/map.json exists — for pristine metro that
+  // is metro only (T-11-02: never assume a tree exists just because the URL
+  // shape is valid; a missing world must be skipped with a reason, never probed
+  // into a 404 FAIL).
+  const availableWorlds = WORLDS.filter((w) => fs.existsSync(path.join(dir, 'maps', w, 'map.json')));
   fs.mkdirSync(screenshotDir, { recursive: true });
 
   const servePort = await freePort();
@@ -882,7 +888,7 @@ async function verify(dir, opts = {}) {
       const result = scenario === 'title'
         ? await runPageProbe(ctx, (page, collector) => runTitleScenario(page, servePort, screenshotDir, { ...opts, entryPath: entryAttr }, collector), runId)
         : opts.directUrl
-          ? await runDirectUrlScenario(ctx, servePort, screenshotDir, { ...opts, entryPath: entryAttr }, runId)
+          ? await runDirectUrlScenario(ctx, servePort, screenshotDir, { ...opts, entryPath: entryAttr, worlds: availableWorlds }, runId)
           : await runPageProbe(ctx, (page, collector) => runSelectScenario(page, servePort, screenshotDir, { ...opts, entryPath: entryAttr, buildDir: dir }, collector), runId);
       if (scenario === 'select' && !opts.directUrl) {
         // An error status is a fetch that resolved to the wrong resource; the
@@ -1134,11 +1140,15 @@ function titleDetail(name, r) {
   }
 }
 
-// `select --direct-url`: both worlds, fresh page each, every marker hard-gated.
+// `select --direct-url`: every world this build can serve, fresh page each, every
+// marker hard-gated. The world list is the build's own map trees (opts.worlds),
+// never a fixed pair: a pristine build has one world, and probing a tree it does
+// not ship would manufacture a 404 FAIL instead of proving the contract.
 async function runDirectUrlScenario(ctx, servePort, screenshotDir, opts, runId) {
+  const worlds = Array.isArray(opts.worlds) && opts.worlds.length ? opts.worlds : DIRECT_URL_WORLDS;
   const directUrls = {};
   const errors = [];
-  for (const world of DIRECT_URL_WORLDS) {
+  for (const world of worlds) {
     const r = await runDirectUrlProbe(ctx, servePort, screenshotDir, world, opts);
     for (const [name, value] of Object.entries(r.markers)) {
       if (value !== true) {
@@ -1153,13 +1163,13 @@ async function runDirectUrlScenario(ctx, servePort, screenshotDir, opts, runId) 
     }
     directUrls[world] = r;
   }
-  const screenshots = DIRECT_URL_WORLDS.map((w) => path.join(screenshotDir, `direct-${w}.png`));
+  const screenshots = worlds.map((w) => path.join(screenshotDir, `direct-${w}.png`));
   // Flat marker set for tools that read one marker table: `<world>.<marker>`.
   const flat = {};
-  for (const w of DIRECT_URL_WORLDS) {
+  for (const w of worlds) {
     for (const [k, v] of Object.entries(directUrls[w].markers)) flat[`${w}.${k}`] = v;
   }
-  return { evidence: { mode: 'direct-url', directUrls }, markers: flat, errors, screenshots, runId };
+  return { evidence: { mode: 'direct-url', worlds, directUrls }, markers: flat, errors, screenshots, runId };
 }
 
 module.exports = { verify, isHashedEntry };

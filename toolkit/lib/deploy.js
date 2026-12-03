@@ -306,6 +306,26 @@ function finishAmpangBuild(modDir, buildDir, applied, copiedFiles, entry, maps) 
   return { ok: true, build: buildDir, kind: 'ampang-base', worlds: maps, entry, copiedFiles, appliedFiles: applied, manifest: 'mod-manifest.json' };
 }
 
+// Repair the one statement-boundary break the captured bundle ships with (see
+// deployPristine). Idempotent: a bundle already carrying the repaired shape no
+// longer matches the signature, so a second deploy is a no-op. Any other module
+// layout returns unchanged — a future capture change must fail loudly at boot,
+// never be silently rewritten.
+function repairCaptureSplice(src) {
+  const M = ',VT=new Map(ko.map(r=>[r.id,r]));';
+  const i = src.indexOf(M);
+  if (i === -1) return src;
+  // `close` is the newline before the injected IIFE's closer `})();`. The run is
+  // `\n(function(){ … })();` and the list resumes at `,gj=` (close + 7).
+  const close = src.indexOf('\n})();\n', i);
+  if (close === -1) return src;
+  const tail = src.slice(close + 7, close + 10);
+  if (tail !== ',gj') return src;
+  const run = src.slice(i + 1 + M.length, close + 6);
+  if (!/^\(function\(\)\{/.test(run) || !run.endsWith(')();')) return src;
+  return src.slice(0, i) + M + ';' + run + ';const ' + src.slice(close + 8);
+}
+
 // Pristine capture-only build (Phase 11 D-10/D-11): a verbatim copy of the
 // captured site, with NO mod.json, NO overlay, NO data-entry rewrite and NO
 // second routed tree. This is what `builds/metro` is — the real purchased metro
@@ -333,6 +353,30 @@ function deployPristine(captureDir, buildDir) {
   const copy = deployDirectory(source, null, buildDir);
   if (!copy.ok) return { ok: false, pristine: true, error: copy.error };
 
+  // The captured bundle carries a hand-spliced Ampang data patch that broke a
+  // statement boundary: the patch block was injected after the last sigil of the
+  // `…,ko=[ …],VT=new Map(…)` list and closes with `})();` — i.e. INSIDE that
+  // list, where a statement cannot exist — then the list resumes with `,gj={…}`.
+  // V8 refuses the whole module, so the pristine build cannot boot. The repair
+  // restores the intended shape and nothing more: close the list where the patch
+  // hijacked it, run the patch as its own IIFE statement, then re-declare the
+  // list's remaining bindings (`const gj=…`). The capture itself stays
+  // byte-untouched (`npm run check:capture`); the repair is recorded in the build
+  // manifest and only applies to this exact splice signature.
+  const bundleRepairs = [];
+  const assetsDir = path.join(buildDir, 'assets');
+  if (fs.existsSync(assetsDir)) {
+    for (const name of fs.readdirSync(assetsDir).filter((n) => /^index-[A-Za-z0-9_-]{8}\.js$/.test(n))) {
+      const file = path.join(assetsDir, name);
+      const src = fs.readFileSync(file, 'latin1');
+      const repaired = repairCaptureSplice(src);
+      if (repaired !== src) {
+        fs.writeFileSync(file, repaired, 'latin1');
+        bundleRepairs.push({ file: `assets/${name}`, kind: 'ampang-splice', count: 1 });
+      }
+    }
+  }
+
   let html = '';
   try { html = fs.readFileSync(path.join(buildDir, 'index.html'), 'utf8'); } catch {}
   const entryMatch = html.match(/data-entry="([^"]+)"/);
@@ -352,6 +396,7 @@ function deployPristine(captureDir, buildDir) {
     source: source.split(path.sep).join('/'),
     maps,
     entry: inventory.entry,
+    bundleRepairs,
     deployedAt: new Date().toISOString(),
   };
   fs.writeFileSync(path.join(buildDir, 'mod-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
@@ -364,6 +409,7 @@ function deployPristine(captureDir, buildDir) {
     source,
     copiedFiles: copy.copiedFiles,
     ...inventory,
+    bundleRepairs,
     manifest: 'mod-manifest.json',
   };
 }

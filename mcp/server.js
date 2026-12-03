@@ -86,8 +86,8 @@ const TOOLS = [
   },
   {
     name: 'verify_boot',
-    description: 'Boot-verify a deployed build in a fresh-profile Chrome with mod-marker assertions (map fetch, map name, city-build log). Takes ~5-40 seconds. Returns the full structured verdict. Wraps `toolkit verify --scenario boot`.',
-    inputSchema: { type: 'object', properties: { build: { type: 'string', description: 'Deployed build directory, e.g. builds/my-build' }, mapName: { type: 'string', description: 'Expected map name (default: the deployed map.json name)' } }, required: ['build'] },
+    description: 'Boot-verify a deployed build in a fresh-profile Chrome. Scenarios: boot (default; world entry, map fetch, city-build log), walk, drive (movement + HUD), title (VER-01: static shell up, no 3D/city requests), select (VER-02: one bundle import, one map fetch at the picked world, audio running, no re-navigation). Takes ~5-90 seconds. Returns the full structured verdict. Wraps `toolkit verify --scenario <scenario>`.',
+    inputSchema: { type: 'object', properties: { build: { type: 'string', description: 'Deployed build directory, e.g. builds/my-build' }, mapName: { type: 'string', description: 'Expected map name / world (metro|ampang)' }, scenario: { type: 'string', enum: ['boot', 'walk', 'drive', 'title', 'select'], description: 'Verification scenario (default: boot — the pre-Phase-11 behaviour)' } }, required: ['build'] },
   },
   {
     name: 'read_extracted_data',
@@ -136,7 +136,13 @@ async function callTool(name, args) {
         : deployResult;
     }
     case 'verify_boot': {
-      const cliArgs = ['verify', args.build, '--scenario', 'boot'];
+      // Backward compatible: no scenario means boot, exactly as before Phase 11.
+      const VERIFY_SCENARIOS = ['boot', 'walk', 'drive', 'title', 'select'];
+      const scenario = args.scenario || 'boot';
+      if (!VERIFY_SCENARIOS.includes(scenario)) {
+        return { ok: false, error: `unknown scenario: ${scenario} (only ${VERIFY_SCENARIOS.join('|')})` };
+      }
+      const cliArgs = ['verify', args.build, '--scenario', scenario];
       if (args.mapName) cliArgs.push('--map-name', args.mapName);
       return runCli(cliArgs, 240000);
     }

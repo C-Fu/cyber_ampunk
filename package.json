@@ -16,6 +16,8 @@
     "verify:probe": "node tools/check-gpu-probe-live.js",
     "verify:select": "node toolkit/index.js verify builds/ampang --scenario select --map-name ampang",
     "verify:select:gate": "node tools/check-select-gate.js",
+    "verify:gate": "node tools/run-verify-gate.js",
+    "verify:gate:selftest": "node tools/check-serve-contract.js --self-check && node tools/check-title-gate.js && node tools/check-select-gate.js",
     "roundtrip": "node tools/roundtrip-map.js",
     "tk": "node toolkit/index.js",
     "mcp": "node mcp/server.js"

@@ -11,8 +11,8 @@
 - [x] **BOOT-01**: Player sees the CYBER_AMPUNK title screen before any 3D work starts — no WebGPU adapter request, no `/maps/*/map.json`, no `kit.glb`, no KTX2 fetch occurs before a world is chosen.
 - [x] **BOOT-02**: Choosing a world is a single document load: the game bundle is imported exactly once with the chosen world, the title never re-mounts, and the HUD reveals correctly after boot.
 - [x] **BOOT-03**: Content after selection deterministically matches the chosen world — for every request and every tab, `?map=metro` yields metro data and `?map=ampang` yields Ampang data, with no cross-world leakage.
-- [ ] **BOOT-04**: A direct URL (`/?map=ampang&nointro` or `/?map=metro&nointro`) skips the title shell and boots straight into that world.
-- [ ] **BOOT-05**: `toolkit serve` resolves the map from the request path only (no process-global state); `/__map/` is read-only or removed, and only `metro`/`ampang` are accepted.
+- [x] **BOOT-04**: A direct URL (`/?map=ampang&nointro` or `/?map=metro&nointro`) skips the title shell and boots straight into that world.
+- [x] **BOOT-05**: `toolkit serve` resolves the map from the request path only (no process-global state); `/__map/` is read-only or removed, and only `metro`/`ampang` are accepted.
 - [x] **BOOT-06**: The world-selection click synchronously resumes the AudioContext so the first drive has engine audio.
 
 ### Brand
@@ -40,11 +40,11 @@
 
 ### Verification
 
-- [ ] **VER-01**: Automated title-first test asserts no map/kit/GPU activity before the world pick.
-- [ ] **VER-02**: Automated selection test asserts exactly one `/maps/ampang/map.json` fetch, zero metro fetches, observed name AND path match, title not re-mounted, and audio `running`.
+- [x] **VER-01**: Automated title-first test asserts no map/kit/GPU activity before the world pick.
+- [x] **VER-02**: Automated selection test asserts exactly one `/maps/ampang/map.json` fetch, zero metro fetches, observed name AND path match, title not re-mounted, and audio `running`.
 - [ ] **VER-03**: Screenshots prove each of the five landmarks exists in-world.
 - [ ] **VER-04**: Two-frame screenshots prove trains and the Saloma LED cycle animate.
-- [ ] **VER-05**: Existing boot/walk/drive scenarios still pass on both metro and Ampang after the boot refactor.
+- [x] **VER-05**: Existing boot/walk/drive scenarios still pass on both metro and Ampang after the boot refactor.
 - [ ] **VER-06**: Minimap and landuse are regenerated from the same generator seed/road graph and verified consistent with new geometry.
 
 ### Tooling
@@ -90,8 +90,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 | BOOT-01 | Phase 10 | Complete |
 | BOOT-02 | Phase 10 | Complete |
 | BOOT-03 | Phase 10 | Complete |
-| BOOT-04 | Phase 11 | Pending |
-| BOOT-05 | Phase 11 | Pending |
+| BOOT-04 | Phase 11 | Complete — gate: `npm run verify:gate` |
+| BOOT-05 | Phase 11 | Complete — gate: `npm run verify:gate` |
 | BOOT-06 | Phase 10 | Complete |
 | BRAND-01 | Phase 10 | Complete |
 | BRAND-02 | Phase 10 | Complete |
@@ -107,11 +107,11 @@ Which phases cover which requirements. Updated during roadmap creation.
 | DENSITY-03 | Phase 13 | Pending |
 | DENSITY-04 | Phase 13 | Pending |
 | DENSITY-05 | Phase 13 | Pending |
-| VER-01 | Phase 11 | Pending |
-| VER-02 | Phase 11 | Pending |
+| VER-01 | Phase 11 | Complete — gate: `npm run verify:gate` |
+| VER-02 | Phase 11 | Complete — gate: `npm run verify:gate` |
 | VER-03 | Phase 13 | Pending |
 | VER-04 | Phase 13 | Pending |
-| VER-05 | Phase 11 | Pending |
+| VER-05 | Phase 11 | Complete — gate: `npm run verify:gate` |
 | VER-06 | Phase 12 | Pending |
 | TOOL-01 | Phase 12 | Pending |
 | TOOL-02 | Phase 12 | Pending |
