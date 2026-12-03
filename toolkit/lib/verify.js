@@ -689,6 +689,18 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
   };
   const realNavigations = collector.navigations.filter((u) => !/^(about:|data:)/.test(u) && !sameDocumentPick(u));
   const navigationsAfterDocument = realNavigations.length;
+  // WR-02: `sameDocumentPick` filters out EVERY root-pathname navigation, including
+  // a genuine `location.reload()` of `/` (same path, no framenavigated URL change
+  // that survives the filter). Ask the page whether THIS document is a reload: the
+  // Navigation Timing entry type is 'reload' iff the document was reloaded.
+  const documentReloaded = await page
+    .evaluate(() => {
+      try {
+        const nav = performance.getEntriesByType('navigation')[0];
+        return !!nav && nav.type === 'reload';
+      } catch { return false; }
+    })
+    .catch(() => true); // a failed read must not pass: fail closed
   const engineNodes = audioProbe.counts.worklet + audioProbe.counts.bufferSource;
   const otherWorld = mapName === 'metro' ? 'ampang' : 'metro';
   const markers = {
@@ -703,7 +715,9 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
     // CR-01: gate on the raw execution count (never the deduped URL list), so a
     // second import of the SAME entry URL fails the marker.
     singleBundleRequest: bundleFetchCount === 1,
-    noRenavigation: navigationsAfterDocument <= 0,
+    // WR-02: a same-pathname reload is not a URL change, so also reject when the
+    // live document reports navigation type 'reload'.
+    noRenavigation: navigationsAfterDocument <= 0 && !documentReloaded,
     hudRevealed: hud.revealed === true,
   };
   return {
@@ -734,6 +748,7 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
       shellInDom,
       navigations: collector.navigations.slice(),
       navigationsAfterDocument,
+      documentReloaded,
       hudRevealed: hud.revealed,
       gpuAdapterRequests: gpuProbe.calls ? gpuProbe.calls.requestAdapter : 0,
       mapFetches: mapFetches.map((p) => ({ path: p })),
@@ -1171,7 +1186,7 @@ function titleDetail(name, r) {
     case 'audioInstances': return `AudioContext instances ${r.probe && r.probe.audioStates ? r.probe.audioStates.length : 0}`;
     case 'audioNodesCreated': return `counts ${JSON.stringify(r.probe && r.probe.audioNodeCounts)}`;
     case 'singleBundleRequest': return `bundle fetch executions ${r.probe && r.probe.bundleFetchCount}, distinct URLs ${JSON.stringify(r.probe && r.probe.bundleRequests)} (expected 1 execution)`;
-    case 'noRenavigation': return `navigations ${JSON.stringify(r.probe && r.probe.navigations)}`;
+    case 'noRenavigation': return `navigations ${JSON.stringify(r.probe && r.probe.navigations)}; document reloaded=${r.probe && r.probe.documentReloaded}`;
     case 'hudRevealed': return 'the HUD never appeared';
     default: return '';
   }

@@ -1,9 +1,11 @@
-// Negative self-checks for the selection gate (VER-02, BOOT-04). Five runs on
+// Negative self-checks for the selection gate (VER-02, BOOT-04). Six runs on
 // copies under gitignored builds/ — never on builds/ampang itself:
 //   control          clean build           → PASS
 //   double-import    a second, distinct-URL bundle import → FAIL on singleBundleRequest
 //   same-url-reimport  two requests to the IDENTICAL bundle URL (CR-01: the
 //                    deduped collector used to collapse them and PASS) → FAIL
+//   reload           a same-pathname location.reload() after the pick (WR-02:
+//                    invisible to the URL filter) → FAIL on noRenavigation
 //   silent-audio     audio node creation thrown away → FAIL on audioNodesCreated
 //                    (map/audio-boot must still succeed, so the failure is attributable)
 //   swapped-worlds   maps/ampang holds the metro map → FAIL on mapNameMatches
@@ -21,6 +23,8 @@ const CASES = {
   // deduped collector collapses them to one entry and the OLD marker PASSed; the
   // raw execution count must now fail it.
   'same-url-reimport': path.join('builds', 'verify-neg-same-url'),
+  // WR-02: a same-pathname reload after the pick (invisible to the URL filter).
+  'reload': path.join('builds', 'verify-neg-reload'),
   'silent-audio': path.join('builds', 'verify-neg-silent-audio'),
   // The ampang URL serves a tree whose map.json declares a different world:
   // the path resolves, the content is not the requested world.
@@ -95,6 +99,29 @@ function makeSameUrlReimport(file, entry) {
   fs.writeFileSync(file, html.slice(0, cut) + '\n' + driver + html.slice(cut));
 }
 
+// 1c. WR-02 exact regression: a same-pathname reload after the pick. `location
+//    .reload()` keeps the URL, so no `realNavigation` (URL change) fires — the
+//    reload is invisible to the URL filter. The fix reads Navigation Timing
+//    `type === 'reload'`. Reload a beat after the click so the shell's own pick
+//    handler (replaceState + import) runs first, exactly the "player picked, then
+//    the page reloaded" regression.
+function makeReload(file) {
+  const html = fs.readFileSync(file, 'utf8');
+  const driver = `<script>
+  (function () {
+    document.addEventListener('click', function (ev) {
+      var b = ev.target && ev.target.closest ? ev.target.closest('button.intro-button[data-world]') : null;
+      if (!b) return;
+      setTimeout(function () { try { location.reload(); } catch (e) {} }, 700);
+    }, true);
+  })();
+</script>`;
+  const at = html.lastIndexOf('</script>');
+  if (at === -1) throw new Error('reload fixture: no script to anchor the driver');
+  const cut = at + '</script>'.length;
+  fs.writeFileSync(file, html.slice(0, cut) + '\n' + driver + html.slice(cut));
+}
+
 // 2. Audio node creation is made impossible (throws on construction). The bundle's
 //    engine-audio path must be the only thing this breaks; the world still loads.
 function makeSilentAudio(file) {
@@ -137,6 +164,8 @@ function makeSwappedWorlds(dir) {
   makeDoubleImport(path.join(CASES['double-import'], 'index.html'), entry);
   copyDir(SRC, CASES['same-url-reimport']);
   makeSameUrlReimport(path.join(CASES['same-url-reimport'], 'index.html'), entry);
+  copyDir(SRC, CASES['reload']);
+  makeReload(path.join(CASES['reload'], 'index.html'));
   copyDir(SRC, CASES['silent-audio']);
   makeSilentAudio(path.join(CASES['silent-audio'], 'index.html'));
   copyDir(SRC, CASES['swapped-worlds']);
@@ -146,6 +175,7 @@ function makeSwappedWorlds(dir) {
   const control = await run(SRC);
   const doubleImport = await run(CASES['double-import']);
   const sameUrl = await run(CASES['same-url-reimport']);
+  const reload = await run(CASES['reload']);
   const silentAudio = await run(CASES['silent-audio']);
   const swapped = await run(CASES['swapped-worlds']);
 
@@ -153,6 +183,7 @@ function makeSwappedWorlds(dir) {
     { case: 'control', build: SRC, verdict: control.verdict, markers: control.markers, errors: control.errors },
     { case: 'double-import', build: CASES['double-import'], verdict: doubleImport.verdict, markers: doubleImport.markers, errors: doubleImport.errors, bundleFetchCount: doubleImport.probe && doubleImport.probe.bundleFetchCount, bundleRequests: doubleImport.probe && doubleImport.probe.bundleRequests },
     { case: 'same-url-reimport', build: CASES['same-url-reimport'], verdict: sameUrl.verdict, markers: sameUrl.markers, errors: sameUrl.errors, bundleFetchCount: sameUrl.probe && sameUrl.probe.bundleFetchCount, bundleRequests: sameUrl.probe && sameUrl.probe.bundleRequests },
+    { case: 'reload', build: CASES['reload'], verdict: reload.verdict, markers: reload.markers, errors: reload.errors, documentReloaded: reload.probe && reload.probe.documentReloaded, navigationsAfterDocument: reload.probe && reload.probe.navigationsAfterDocument },
     { case: 'silent-audio', build: CASES['silent-audio'], verdict: silentAudio.verdict, markers: silentAudio.markers, errors: silentAudio.errors, audioNodeCounts: silentAudio.probe && silentAudio.probe.audioNodeCounts },
     { case: 'swapped-worlds', build: CASES['swapped-worlds'], verdict: swapped.verdict, markers: swapped.markers, errors: swapped.errors, observedMapName: swapped.observedMapName, declaredMapName: swapped.declaredMapName },
   ];
@@ -175,6 +206,12 @@ function makeSwappedWorlds(dir) {
     `singleBundleRequest=${sameUrl.markers.singleBundleRequest} fetchCount=${sameUrl.probe && sameUrl.probe.bundleFetchCount} distinctUrls=${JSON.stringify(sameUrl.probe && sameUrl.probe.bundleRequests)}`);
   check('same-url-reimport bundleFetchCount >= 2', (sameUrl.probe && sameUrl.probe.bundleFetchCount) >= 2,
     `fetchCount=${sameUrl.probe && sameUrl.probe.bundleFetchCount}`);
+  // WR-02: a same-pathname reload must FAIL noRenavigation (and the document must
+  // report a reload) even though the URL never changed.
+  check('reload noRenavigation === false', reload.markers.noRenavigation === false,
+    `noRenavigation=${reload.markers.noRenavigation} documentReloaded=${reload.probe && reload.probe.documentReloaded} navigationsAfterDocument=${reload.probe && reload.probe.navigationsAfterDocument}`);
+  check('reload documentReloaded === true', reload.probe && reload.probe.documentReloaded === true,
+    `documentReloaded=${reload.probe && reload.probe.documentReloaded}`);
   check('silent-audio FAIL', silentAudio.verdict === 'FAIL', `verdict=${silentAudio.verdict}`);
   check('silent-audio audioNodesCreated === false', silentAudio.markers.audioNodesCreated === false,
     `audioNodesCreated=${silentAudio.markers.audioNodesCreated} counts=${JSON.stringify(silentAudio.probe && silentAudio.probe.audioNodeCounts)}`);
@@ -192,6 +229,7 @@ function makeSwappedWorlds(dir) {
       control: control.verdict,
       'double-import': doubleImport.verdict,
       'same-url-reimport': sameUrl.verdict,
+      reload: reload.verdict,
       'silent-audio': silentAudio.verdict,
       'swapped-worlds': swapped.verdict,
     },
