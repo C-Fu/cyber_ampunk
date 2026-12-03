@@ -367,15 +367,38 @@ function deployPristine(captureDir, buildDir) {
   // manifest and only applies to this exact splice signature.
   const bundleRepairs = [];
   const assetsDir = path.join(buildDir, 'assets');
-  if (fs.existsSync(assetsDir)) {
-    for (const name of fs.readdirSync(assetsDir).filter((n) => /^index-[A-Za-z0-9_-]{8}\.js$/.test(n))) {
-      const file = path.join(assetsDir, name);
-      const src = fs.readFileSync(file, 'latin1');
-      const repaired = repairCaptureSplice(src);
-      if (repaired !== src) {
-        fs.writeFileSync(file, repaired, 'latin1');
-        bundleRepairs.push({ file: `assets/${name}`, kind: 'ampang-splice', count: 1 });
-      }
+  const bundleNames = fs.existsSync(assetsDir)
+    ? fs.readdirSync(assetsDir).filter((n) => /^index-[A-Za-z0-9_-]{8}\.js$/.test(n))
+    : [];
+  // WR-04: a pristine build with no bundle cannot boot — fail loudly, never a
+  // silent ok:true with bundleRepairs:[].
+  if (!bundleNames.length) {
+    return { ok: false, pristine: true, build: buildDir, error: `no index-[A-Za-z0-9_-]{8}.js bundle under ${assetsDir} — the pristine build cannot boot` };
+  }
+  for (const name of bundleNames) {
+    const file = path.join(assetsDir, name);
+    const src = fs.readFileSync(file, 'latin1');
+    const repaired = repairCaptureSplice(src);
+    if (repaired !== src) {
+      fs.writeFileSync(file, repaired, 'latin1');
+      bundleRepairs.push({ file: `assets/${name}`, kind: 'ampang-splice', count: 1 });
+    }
+    // WR-04: verify the on-disk bundle is now REPAIRED. If the repair still wants
+    // to change it, the splice survived our pass — a pristine build that cannot
+    // boot must not report success.
+    const written = fs.readFileSync(file, 'latin1');
+    if (repairCaptureSplice(written) !== written) {
+      return { ok: false, pristine: true, build: buildDir, error: `assets/${name} still carries the broken splice after repair — the pristine build cannot boot; update repairCaptureSplice` };
+    }
+    // WR-04: residual broken-splice detection. The broken shape is the injected
+    // `})();` closer sitting inside the `…,VT=new Map(…)` list, i.e. a `\n})();\n`
+    // between the splice footprint and the point the list resumes. Search by the
+    // GENERIC footprint `,VT=new Map(` (not the exact signature) so a future
+    // capture that drifts the argument while keeping the broken closer still fails
+    // loudly instead of reporting a successful (unbootable) pristine build.
+    const footIdx = written.indexOf(',VT=new Map(');
+    if (footIdx !== -1 && written.indexOf('\n})();\n', footIdx) !== -1) {
+      return { ok: false, pristine: true, build: buildDir, error: `assets/${name} still carries the broken splice (a '\\n})();\\n' closer inside the VT=new Map list) after repair — a future capture change likely moved the signature; update repairCaptureSplice` };
     }
   }
 
