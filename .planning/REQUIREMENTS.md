@@ -87,42 +87,52 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| BOOT-01 | — | Pending |
-| BOOT-02 | — | Pending |
-| BOOT-03 | — | Pending |
-| BOOT-04 | — | Pending |
-| BOOT-05 | — | Pending |
-| BOOT-06 | — | Pending |
-| BRAND-01 | — | Pending |
-| BRAND-02 | — | Pending |
-| BRAND-03 | — | Pending |
-| LANDMARK-01 | — | Pending |
-| LANDMARK-02 | — | Pending |
-| LANDMARK-03 | — | Pending |
-| LANDMARK-04 | — | Pending |
-| LANDMARK-05 | — | Pending |
-| LANDMARK-06 | — | Pending |
-| DENSITY-01 | — | Pending |
-| DENSITY-02 | — | Pending |
-| DENSITY-03 | — | Pending |
-| DENSITY-04 | — | Pending |
-| DENSITY-05 | — | Pending |
-| VER-01 | — | Pending |
-| VER-02 | — | Pending |
-| VER-03 | — | Pending |
-| VER-04 | — | Pending |
-| VER-05 | — | Pending |
-| VER-06 | — | Pending |
-| TOOL-01 | — | Pending |
-| TOOL-02 | — | Pending |
-| TOOL-03 | — | Pending |
-| TOOL-04 | — | Pending |
+| BOOT-01 | Phase 10 | Pending |
+| BOOT-02 | Phase 10 | Pending |
+| BOOT-03 | Phase 10 | Pending |
+| BOOT-04 | Phase 11 | Pending |
+| BOOT-05 | Phase 11 | Pending |
+| BOOT-06 | Phase 10 | Pending |
+| BRAND-01 | Phase 10 | Pending |
+| BRAND-02 | Phase 10 | Pending |
+| BRAND-03 | Phase 10 | Pending |
+| LANDMARK-01 | Phase 12 | Pending |
+| LANDMARK-02 | Phase 12 | Pending |
+| LANDMARK-03 | Phase 12 | Pending |
+| LANDMARK-04 | Phase 12 | Pending |
+| LANDMARK-05 | Phase 12 | Pending |
+| LANDMARK-06 | Phase 12 | Pending |
+| DENSITY-01 | Phase 13 | Pending |
+| DENSITY-02 | Phase 13 | Pending |
+| DENSITY-03 | Phase 13 | Pending |
+| DENSITY-04 | Phase 13 | Pending |
+| DENSITY-05 | Phase 13 | Pending |
+| VER-01 | Phase 11 | Pending |
+| VER-02 | Phase 11 | Pending |
+| VER-03 | Phase 13 | Pending |
+| VER-04 | Phase 13 | Pending |
+| VER-05 | Phase 11 | Pending |
+| VER-06 | Phase 12 | Pending |
+| TOOL-01 | Phase 12 | Pending |
+| TOOL-02 | Phase 12 | Pending |
+| TOOL-03 | Phase 12 | Pending |
+| TOOL-04 | Phase 12 | Pending |
 
 **Coverage:**
 - v2.0 requirements: 30 total
-- Mapped to phases: 0
-- Unmapped: 30 ⚠️
+- Mapped to phases: 30
+- Unmapped: 0 ✅
+
+**Phase breakdown:**
+- Phase 10 (Boot Foundation): BOOT-01, BOOT-02, BOOT-03, BOOT-06, BRAND-01, BRAND-02, BRAND-03 — 7
+- Phase 11 (Boot Verification Contract): BOOT-04, BOOT-05, VER-01, VER-02, VER-05 — 5
+- Phase 12 (forma Adoption & Landmark Kit): TOOL-01..04, LANDMARK-01..06, VER-06 — 11
+- Phase 13 (Density Polish, Motion & Budget Verification): DENSITY-01..05, VER-03, VER-04 — 7
+
+**Assignment notes:**
+- BOOT-04 and BOOT-05 are implemented in Phase 10's shell/serve but become observable and gateable in Phase 11, so they are mapped to Phase 11 (where the tests assert them).
+- LANDMARK-04 (LRT station identity) is static signage → Phase 12; DENSITY-03 (platform/canopy/stair detail + moving trains) → Phase 13.
 
 ---
 *Requirements defined: 2026-12-03*
-*Last updated: 2026-12-03 after initial definition*
+*Last updated: 2026-12-03 after v2.0 roadmap creation (Phases 10–13)*

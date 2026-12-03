@@ -1,39 +1,95 @@
-# Roadmap: Threejs-Punk Ampang — Milestone v1.1
+# Roadmap: Threejs-Punk Ampang — Milestone v2.0
 
-**Milestone:** v1.1 — Title World Selector & Gameplay Bounds Fixes
-**Phases:** 7 – 9 (continues from v1.0 Phase 6)
+**Milestone:** v2.0 — Title-First Boot & Ampang Map v2
+**Phases:** 10 – 13 (continues from v1.1 Phase 9)
+**Granularity:** focused (4 phases)
+**Coverage:** 30 / 30 v2.0 requirements mapped
 
 ## Overview
 
-| # | Phase | Goal | Requirements |
-|---|---|---|---|
-| 7 | Title Screen Dual-World Selector & Routing | Split title screen Start button into `ENTER METRO` and `ENTER AMPANG` with seamless world switching | UI-01, UI-02, UI-03, UI-04 | Complete |
-| 8 | Mission, Race & Sigil Bounds Fixes | Audit and road-snap all out-of-bounds mission checkpoints, race gates, and sigils for Ampang | FIX-01, FIX-02, FIX-03, FIX-04 | Complete |
-| 9 | End-to-End Verification & Polish | Verify both worlds boot from title screen and all missions/tokens pass bounds & gameplay checks | VER-03, VER-04 | Complete |
+| # | Phase | Goal | Requirements | Status |
+|---|---|---|---|---|
+| 10 | Boot Foundation: Stateless Serve & Import-Once Title | Title paints with zero 3D/map work; choosing a world is one document load that deterministically lands in the chosen world, labelled ENTER AMPUNK | BOOT-01, BOOT-02, BOOT-03, BOOT-06, BRAND-01, BRAND-02, BRAND-03 | Not started |
+| 11 | Boot Verification Contract | The new title-first boot is an automated, regressible contract — no 3D before pick, exactly one map fetch after, audio running, both worlds still play | BOOT-04, BOOT-05, VER-01, VER-02, VER-05 | Not started |
+| 12 | forma Adoption & Landmark Kit | forma replaces Blender as the authoring tool; five KL landmarks are authored, merged into the kit and placed within bounds with regenerated minimap/landuse | TOOL-01, TOOL-02, TOOL-03, TOOL-04, LANDMARK-01, LANDMARK-02, LANDMARK-03, LANDMARK-04, LANDMARK-05, LANDMARK-06, VER-06 | Not started |
+| 13 | Density Polish, Motion & Budget Verification | The district reads as dense cyberpunk KL — signage, variation, LRT detail with moving trains, props — proven within draw-call budget and screenshot-verified | DENSITY-01, DENSITY-02, DENSITY-03, DENSITY-04, DENSITY-05, VER-03, VER-04 | Not started |
 
 ---
 
 ## Phase Details
 
-### Phase 7: Title Screen Dual-World Selector & Routing
-**Goal:** Players can choose between Metro World and Ampang directly from the title screen.
-**Requirements:** UI-01, UI-02, UI-03, UI-04
-**Success Criteria:**
-1. Title screen displays `ENTER METRO` and `ENTER AMPANG` buttons side by side.
-2. Clicking either button loads the selected world (`metro` or `ampang`) with its matching `map.json`, `landuse.webp`, and `minimap.webp`.
-3. Pressing `Enter` on the title screen still launches the game cleanly.
+### Phase 10: Boot Foundation — Stateless Serve & Import-Once Title
+**Goal:** The CYBER_AMPUNK title screen renders before any 3D, audio, or map work; choosing a world is a single document load (bundle imported exactly once) that deterministically boots the chosen world, with the Ampang button reading ENTER AMPUNK while the internal id stays `ampang`.
+**Depends on:** Nothing (first phase of v2.0; builds on v1.1 dual-world routing)
+**Requirements:** BOOT-01, BOOT-02, BOOT-03, BOOT-06, BRAND-01, BRAND-02, BRAND-03
+**Success Criteria** (what must be TRUE):
+  1. Loading `/` with no world chosen renders the static CYBER_AMPUNK title with no WebGPU adapter request, no `/maps/*/map.json`, no `kit.glb`, and no KTX2 fetch.
+  2. Clicking `ENTER AMPUNK` (or `ENTER METRO`) loads the game bundle exactly once for the chosen world, the title never re-mounts, and the HUD appears after boot.
+  3. After selection, every request is server-resolved from the request path only — `?map=ampang` serves Ampang data and `?map=metro` serves metro data, with no cross-world leakage and no process-global map state.
+  4. The world-selection click resumes the AudioContext before any await, so the first drive has engine audio.
+  5. The Ampang button reads `ENTER AMPUNK` while URLs, `/maps/ampang/`, data files and tests keep the internal id `ampang`; each world's tagline reflects its framing.
+**Plans:** TBD
+**UI hint**: yes
 
-### Phase 8: Mission, Race & Sigil Bounds Fixes
-**Goal:** Every mission checkpoint, race gate, and sigil token is within playable map bounds and reachable on Ampang's road network.
-**Requirements:** FIX-01, FIX-02, FIX-03, FIX-04
-**Success Criteria:**
-1. Zero mission `start` or `route` points fall outside `[-1200, 1200] x [-1000, 1000]` when Ampang is active.
-2. Zero race `start` or `route` gates fall outside Ampang bounds.
-3. Zero sigil `anchor` points fall outside Ampang bounds, and relocated points snap to navigable roads.
+### Phase 11: Boot Verification Contract
+**Goal:** The title-first boot and stateless serve are locked behind automated browser tests that fail if any 3D work leaks before the world pick, if more than one map loads after selection, or if the existing boot/walk/drive flows regress on either world.
+**Depends on:** Phase 10 (asserts against the static shell + stateless serve)
+**Requirements:** BOOT-04, BOOT-05, VER-01, VER-02, VER-05
+**Success Criteria** (what must be TRUE):
+  1. An automated title-first test asserts zero map/kit/GPU activity before the world click and fails otherwise.
+  2. An automated selection test asserts exactly one `/maps/ampang/map.json` fetch and zero metro fetches, that the observed map name AND path both match, that the title is not re-mounted, and that audio state is `running`.
+  3. `toolkit serve` accepts only `metro`/`ampang`, resolves the map from the request path only (no `activeMap` global), and `/__map/` is read-only or removed.
+  4. A direct URL (`/?map=ampang&nointro` or `/?map=metro&nointro`) skips the title shell and boots straight into that world.
+  5. The existing boot, walk and drive scenarios still pass on both metro and Ampang after the boot refactor.
+**Plans:** TBD
 
-### Phase 9: End-to-End Verification & Polish
-**Goal:** Both worlds and all bounds fixes are verified end-to-end in Chrome WebGPU.
-**Requirements:** VER-03, VER-04
-**Success Criteria:**
-1. Bounds validation script reports 0 out-of-bounds entries for both Metro and Ampang.
-2. `toolkit verify` passes boot and driving checks for both `ENTER METRO` and `ENTER AMPANG`.
+### Phase 12: forma Adoption & Landmark Kit
+**Goal:** forma is the repo's authoring tool (devDependency + MCP server + `forma-build` verb routed through the kit merge contract), and five KL landmarks — KL Tower, Saloma Link, Ampang Point, named LRT stations, Batu Caves — are authored, registered and placed within Ampang bounds with minimap/landuse regenerated from the same generator seed.
+**Depends on:** Phase 11 (landmark presence is verifiable only once boot is deterministic)
+**Requirements:** TOOL-01, TOOL-02, TOOL-03, TOOL-04, LANDMARK-01, LANDMARK-02, LANDMARK-03, LANDMARK-04, LANDMARK-05, LANDMARK-06, VER-06
+**Success Criteria** (what must be TRUE):
+  1. `forma-3d` is installed as a dev dependency and registered as an OpenCode MCP server; a `forma-build` verb evaluates a forma script in strict mode and validates the produced GLB, and `merge-into-kit.js` accepts forma output (rename, `_MATID`, LOD emission, meshopt/quantization) before merging; the optional `gltf-validator` gate runs alongside `lintglb`.
+  2. Driving the Ampang world shows KL Tower near KLCC (tapered shaft + pod + lattice spire + emissive crown), the Saloma Link curved LED canopy with a diamond-panel grid, Ampang Point as a multi-storey mall on the Jalan Ampang corridor, LRT stations carrying real AG-order station names, and Batu Caves (gold Murugan statue + rainbow stairs) on the northern edge.
+  3. Every new landmark is ground-connected, registered in `kit.json` and `map.json`, and passes `lintglb` + pack-time name-resolution checks (GLB node = `kit.json lods[].node` = `map.json landmarks.assets` = `kit.json towers[].name`).
+  4. Minimap and landuse are regenerated from the same generator seed/road graph and are consistent with the new geometry, with bounds and placement still valid.
+**Plans:** TBD
+**Research flag:** YES — forma→kit rename/`_MATID`/LOD emission is the highest-risk integration item (MEDIUM confidence; needs an in-repo round-trip spike to lead the phase).
+
+### Phase 13: Density Polish, Motion & Budget Verification
+**Goal:** The Ampang district reads as a dense cyberpunk KL streetscape — layered neon/signage, building variation, detailed LRT stations with moving trains, and street props/ambience — measured to stay within the captured build's draw-call/frame-pacing budget and proven by landmark and motion screenshots.
+**Depends on:** Phase 12 (density rides on the static landmark kit + placements)
+**Requirements:** DENSITY-01, DENSITY-02, DENSITY-03, DENSITY-04, DENSITY-05, VER-03, VER-04
+**Success Criteria** (what must be TRUE):
+  1. Driving the Ampang corridor shows denser neon signs and billboards (instanced, not per-mesh), increased building density/variation via palette/material and placements rather than unique geometry, and richer street props (trees, furniture, cable clutter, puddles).
+  2. LRT stations have platform/canopy/stairs detail and trains visibly move along the elevated corridor.
+  3. Screenshots prove each of the five landmarks exists in-world, and two-frame screenshots prove trains and the Saloma LED cycle animate.
+  4. After all density additions, the measured draw-call count and frame pacing stay within the captured build's conventions (an explicit ceiling gates the phase), and drive verification still passes with the new detail present.
+**Plans:** TBD
+**UI hint**: yes
+
+---
+
+## Progress
+
+| Phase | Plans Complete | Status | Completed |
+|-------|----------------|--------|-----------|
+| 10. Boot Foundation | 0/TBD | Not started | - |
+| 11. Boot Verification Contract | 0/TBD | Not started | - |
+| 12. forma Adoption & Landmark Kit | 0/TBD | Not started | - |
+| 13. Density Polish, Motion & Budget Verification | 0/TBD | Not started | - |
+
+## Coverage
+
+- BOOT-01..06 → Phase 10 (BOOT-01/02/03/06) + Phase 11 (BOOT-04/05)
+- BRAND-01..03 → Phase 10
+- TOOL-01..04 → Phase 12
+- LANDMARK-01..06 → Phase 12
+- DENSITY-01..05 → Phase 13
+- VER-01, VER-02, VER-05 → Phase 11; VER-06 → Phase 12; VER-03, VER-04 → Phase 13
+- **Total: 30 / 30 mapped. No orphans. No duplicates.**
+
+## Dependencies & Ordering
+
+- Phase 10 → 11 → 12 → 13 (strict). Boot fix precedes all content verification; landmarks precede motion/polish; minimap regen follows Phase 12 geometry.
+- BOOT-04 and BOOT-05 are observable once the Phase 10 shell and stateless serve exist, so they are pinned to Phase 11 (which asserts them), not Phase 10.
+- Locked decisions in force: one-document import-once boot (no literal runtime swap); metro keeps captured content and `generate-map.js` writes `maps/ampang/` only; AMPUNK is display-only with internal id `ampang`; forma is the authoring tool and every export passes rename + `_MATID` + LOD + meshopt/quantization + `lintglb` before merge.
