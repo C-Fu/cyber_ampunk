@@ -96,12 +96,12 @@ verbs.deploy = (args) => {
     if (!args.pos[0]) return { ok: false, shell: true, error: 'usage: deploy --shell <build-dir> [--from <shell-dir>]' };
     return deployShell(args.flags.from || 'mods/ampang/overlay', args.pos[0]);
   }
-  if (args.flags.map === 'ampang') {
-    if (!(args.pos[0] && args.pos[1])) return { ok: false, error: 'usage: deploy <mod-dir> <build-dir> --map ampang' };
-    return deploy(args.pos[0], args.pos[1], { map: 'ampang' });
-  }
+  // WR-03: pass --map through UNCONDITIONALLY so deploy() validates it. Previously
+  // only `--map ampang` was routed and every other value was silently dropped,
+  // letting `--map bogus` exit 0 with the default build. deploy() rejects any
+  // value outside metro|ampang and routes `ampang` to the Ampang base.
   if (!(args.pos[0] && args.pos[1])) return { ok: false, error: 'usage: deploy <mod-dir> <build-dir> [--map metro|ampang]' };
-  return deploy(args.pos[0], args.pos[1]);
+  return deploy(args.pos[0], args.pos[1], args.flags.map !== undefined ? { map: args.flags.map } : {});
 };
 verbs.serve = async (args) => {
   const result = await serve(args.pos[0], args.flags.port, args.flags.host);

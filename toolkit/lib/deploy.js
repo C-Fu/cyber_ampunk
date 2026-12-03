@@ -99,13 +99,15 @@ function checkEntry(buildDir) {
 }
 
 function deploy(modDir, buildDir, opts = {}) {
+  // WR-03: reject an unknown --map FIRST. It is a bad argument regardless of the
+  // filesystem state, so the error must name the map, not a missing capture.
+  if (opts.map !== undefined && !WORLDS.includes(opts.map)) {
+    return { ok: false, error: `unknown --map: ${opts.map} (only metro|ampang)` };
+  }
   if (!fs.existsSync(modDir)) return { ok: false, error: `mod dir not found: ${modDir}` };
   if (!fs.existsSync(CAPTURE)) return { ok: false, error: `capture not found: ${CAPTURE}` };
   if (!fs.existsSync(path.join(modDir, 'mod.json'))) {
     return { ok: false, error: `mod.json not found in ${modDir}` };
-  }
-  if (opts.map !== undefined && !WORLDS.includes(opts.map)) {
-    return { ok: false, error: `unknown --map: ${opts.map} (only metro|ampang)` };
   }
 
   // `--map ampang` produces the Ampang base (one world, replaced wholesale).
