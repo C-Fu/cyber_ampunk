@@ -37,3 +37,18 @@ why this step is manual.)
 
 A harness error (exit 2) warns but does not block, so a broken Node install can't
 deadlock the repo. Hashing all 332 files takes well under a second.
+
+## Known divergence: the local capture bundle
+
+`check:capture` currently reports `RESULT: DIVERGED` with two files:
+
+| File | Status |
+|------|--------|
+| `assets/index-BF0aHqAk.js` | **Locally modified (2026-11-25).** This bundle is not pristine upstream: it carries the rebrand/dual-button/Rm stroke patches *and* an early `tools/patch-bounds.js` mis-splice that broke the module parse. It is the damaged fixture the repair guard in `patch-bounds.js` is validated against, and its current bytes are what `mods/ampang/overlay/assets/index-BF0aHqAk.js` is derived from. |
+| `assets/index-EZerhYt4.css` | Locally modified; cause not recorded. |
+
+Because of this, the pre-commit hook fails its capture check and commits proceed on
+the "harness error" warning path. That is expected until the capture is either
+re-fetched from upstream (`npm run manifest` afterwards) or the baseline is
+deliberately re-pinned to the current bytes.
+
