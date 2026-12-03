@@ -41,11 +41,9 @@ The CSS is authored inline in the overlay `<style>` (the captured `index-EZerhYt
 
 ## Component Inventory
 
-> Omit not-applicable — project has no design system (`Tool: none`). The shell is hand-authored, not an installed package. Provenance:
->
-> Could not enumerate: `mods/ampang/overlay/` ships no component package and no CSS bundle (`assets/` contains only `index-BF0aHqAk.js`); the shell is plain markup authored in this phase.
+> Could not enumerate: `mods/ampang/overlay/` ships no component package and no CSS bundle (`assets/` contains only `index-BF0aHqAk.js`); the shell is plain markup authored in this phase (`Tool: none`, no design system).
 
-Known-good elements this phase authors (non-exhaustive — the list the contract binds):
+Known-good elements this phase authors. **This table is a NON-EXHAUSTIVE list of known-good elements, not a closed allowlist** — the executor may add small structural/utility elements (wrapper divs, `noscript` notices, decorative spans) that are not named here, provided they follow the Typography, Color, and Spacing contracts below and do not add new interactive destinations.
 
 | Element | Selector / class | Notes |
 |---------|------------------|-------|
