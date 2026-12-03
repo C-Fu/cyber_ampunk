@@ -133,7 +133,10 @@
     </script>
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/orbitron-latin.woff2" />
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/gloock-latin.woff2" />
-    <link rel="stylesheet" crossorigin href="/assets/index-EZerhYt4.css">
+    <!-- The captured game stylesheet (index-EZerhYt4.css) is NOT linked here: the
+         shell is self-contained (UI-SPEC §Asset Bindings). The bundle re-injects
+         it itself once a world is picked, and its retained shell-era rules fought
+         this page's inline CSS (tagline size, force-glazed fonts). -->
     <style>
       /* CYBER_AMPUNK static title shell (UI-SPEC 10-UI-SPEC.md).
          Self-contained: the captured game stylesheet is not relied on for these classes. */
@@ -259,6 +262,16 @@
         max-width: 60ch;
         text-wrap: balance;
       }
+      /* Defensive: even if a game stylesheet is present (e.g. a future build that
+         re-injects it before the pick), the UI-SPEC tagline sizing must win. */
+      #title-shell.intro-container .intro-tagline,
+      .intro-card .intro-card__tagline {
+        font-family: "Gloock", Georgia, "Times New Roman", serif;
+        font-size: 16px;
+        line-height: 1.5;
+        color: #c8d3e0;
+        text-shadow: none;
+      }
 
       .intro-cards {
         display: flex;
@@ -293,6 +306,9 @@
         display: block;
         width: 100%;
         aspect-ratio: 16 / 9;
+        /* Explicit auto height wins over the img[height] attribute (else 9:16 sliver).
+           A real inline rule (IN-02): no insertRule/styleSheets ordering hack. */
+        height: auto;
         object-fit: cover;
         border-radius: 4px;
         background: #0d131a;
@@ -559,10 +575,9 @@
     <script data-entry="/assets/index-BF0aHqAk.js">
       (function () {
         'use strict';
-        // img[height] + CSS aspect-ratio: without auto height the HTML height
-        // attribute wins the conflict and the still renders as a 9:16 sliver.
-        var STILL_RULE = '.intro-card__still{height:auto}';
-        try { document.styleSheets[document.styleSheets.length - 1].insertRule(STILL_RULE); } catch (e) {}
+        // img[height] + CSS aspect-ratio: .intro-card__still carries an explicit
+        // `height: auto` rule in the inline stylesheet, so the HTML height
+        // attribute no longer wins the conflict (no insertRule hack — IN-02).
         var EMPTY = '\u200B';
         var script = document.currentScript;
         var ENTRY = script && script.getAttribute('data-entry');
@@ -576,7 +591,12 @@
 
         function setState(s) {
           state = s;
-          if (statusEl) statusEl.setAttribute('data-state', s);
+          if (statusEl) {
+            statusEl.setAttribute('data-state', s);
+            // aria-live announces only on TEXT change (WR-04): keep the machine
+            // hook in data-state, and give screen readers the human string.
+            statusEl.textContent = { ready: 'Ready', chosen: 'Loading world', handoff: 'Loaded', error: 'Load failed' }[s] || '';
+          }
         }
 
         function showError(msg) {
@@ -607,7 +627,7 @@
           if (card) card.classList.add('intro-card--chosen');
           var hint = shell.querySelector('.intro-hint');
           var errBox = shell.querySelector('.intro-error');
-          if (hint) hint.hidden = false;
+          if (hint) { hint.hidden = false; hint.textContent = 'LOADING WORLD'; }
           if (errBox) errBox.hidden = true;
         }
 
