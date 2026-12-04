@@ -142,11 +142,19 @@ async function render(map, outDir) {
     }
   }
 
-  // Landmarks (Petronas Twin Towers)
+  // Landmarks (twins + forma-built KL landmarks) — colour + size from the table kind.
+  const LMK = require('./landmarks/data.js');
+  const KIND_STYLE = {
+    twin: [255, 205, 50],
+    tower: [120, 220, 255],
+    sign: [255, 120, 200],
+  };
   const assets = map.landmarks.assets || [];
   for (let i = 0; i < (map.landmarks.placements || []).length; i += 6) {
     const [x, y] = toPx(map.landmarks.placements[i + 1], map.landmarks.placements[i + 3], mw, mh);
-    dot(mini, mw, mh, x, y, 3, assets[map.landmarks.placements[i]]?.includes('klcc') ? [255, 205, 50] : [120, 220, 255]);
+    const row = LMK.byName(assets[map.landmarks.placements[i]]);
+    const kind = (row && row.kind) || (String(assets[map.landmarks.placements[i]]).includes('klcc') ? 'twin' : 'tower');
+    dot(mini, mw, mh, x, y, kind === 'twin' ? 3 : 2, KIND_STYLE[kind] || [120, 220, 255]);
   }
 
   // Spawn marker
@@ -183,6 +191,14 @@ async function render(map, outDir) {
     const prw = Math.round(220 / (tb.maxX - tb.minX) * lw);
     const prh = Math.round(180 / (tb.maxZ - tb.minZ) * lh);
     fillRect(land, lw, lh, pcx - (prw >> 1), pcy - (prh >> 1), prw, prh, [1, 255, 60]);
+  }
+
+  // Landmark plazas: a generous paved apron from the table's clearance radius
+  // (R=1, G=255, B=20 => solid, near-black pavement under each landmark).
+  for (const l of require('./landmarks/data.js').LANDMARKS) {
+    const [px, py] = toTex(l.placement.x, l.placement.z);
+    const rad = Math.round((l.clearance || 90) / (tb.maxX - tb.minX) * lw);
+    fillRect(land, lw, lh, px - rad, py - rad, rad * 2, rad * 2, [1, 255, 20]);
   }
 
   // Building lots infill

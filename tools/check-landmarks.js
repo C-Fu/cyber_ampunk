@@ -1,0 +1,273 @@
+// Landmark resolution checker — the hard admission gate for authored landmarks.
+// For every expected name it proves FOUR name spaces agree, and that the placed
+// geometry is on the ground, inside the map, within budget, and not overlapping:
+//   kit.json towers[].name  ·  kit.glb node + _MATID  ·  map.json landmarks.assets
+//   ·  stride-6 placement inside map.bounds
+// Placement footprints come from the kit.json HULL extents (the model-unit GNOMON
+// boxes are KHR_mesh_quantization-dequantized at runtime, so raw accessor mins are
+// not world metres). Ground contact reads the decoded accessor instead.
+// The bundle resolves landmarks by `map.landmarks.assets` → `kit.towers.find(name)`, and
+// SILENTLY nulls the whole landmark set if any name misses — so every miss is a FAIL here.
+// Usage: node tools/check-landmarks.js [--mod mods/ampang] [--build builds/ampang]
+//          --expect a,b,c [--fail-only]
+// Exit codes: 0 pass, 1 a check failed, 2 harness error.
+const fs = require('node:fs');
+const path = require('node:path');
+const process = require('node:process');
+
+const LM = require('./landmarks/data.js');
+
+function arg(name, def) {
+  const i = process.argv.indexOf(name);
+  return i !== -1 && process.argv[i + 1] ? process.argv[i + 1] : def;
+}
+
+function readGlbJson(file) {
+  const b = fs.readFileSync(file);
+  if (b.readUInt32LE(0) !== 0x46546c67) throw new Error(`${file}: not a GLB (bad magic)`);
+  const len = b.readUInt32LE(12);
+  if (b.readUInt32LE(16) !== 0x4e4f534a) throw new Error(`${file}: first chunk is not JSON`);
+  return JSON.parse(b.slice(20, 20 + len).toString('utf8'));
+}
+
+const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''));
+
+// World-space AABB of a node's mesh from its (quantized) POSITION accessor bounds.
+function localBounds(glb, node) {
+  if (!node || node.mesh === undefined) return null;
+  const prims = (glb.meshes[node.mesh] || {}).primitives || [];
+  let min = [Infinity, Infinity, Infinity];
+  let max = [-Infinity, -Infinity, -Infinity];
+  for (const p of prims) {
+    const acc = (glb.accessors || [])[p.attributes.POSITION];
+    if (!acc || !acc.min || !acc.max) continue;
+    for (let i = 0; i < 3; i++) { min[i] = Math.min(min[i], acc.min[i]); max[i] = Math.max(max[i], acc.max[i]); }
+  }
+  return min[0] === Infinity ? null : { min, max };
+}
+
+function num(v, i, d) {
+  if (Array.isArray(v)) return v[i] === undefined ? d : v[i];
+  return v === undefined || v === null ? d : v;
+}
+
+function worldBox(local, node) {
+  const t = [num(node.translation, 0, 0), num(node.translation, 1, 0), num(node.translation, 2, 0)];
+  const s = [num(node.scale, 0, 1), num(node.scale, 1, 1), num(node.scale, 2, 1)];
+  const out = { min: [0, 0, 0], max: [0, 0, 0] };
+  for (let i = 0; i < 3; i++) {
+    const a = local.min[i] * s[i] + t[i];
+    const b = local.max[i] * s[i] + t[i];
+    out.min[i] = Math.min(a, b);
+    out.max[i] = Math.max(a, b);
+  }
+  return out;
+}
+
+// Rotate an x/z footprint AABB by yaw (conservative: rotated corners' bounds).
+function rotatedR(halfW, halfD, yaw) {
+  const c = Math.abs(Math.cos(yaw));
+  const s = Math.abs(Math.sin(yaw));
+  return Math.hypot(halfW * c + halfD * s, halfW * s + halfD * c);
+}
+
+function overlaps(a, b) {
+  return a.min[0] < b.max[0] && a.max[0] > b.min[0] && a.min[2] < b.max[2] && a.max[2] > b.min[2];
+}
+
+function main() {
+  const mod = arg('--mod', 'mods/ampang');
+  const build = arg('--build', null);
+  const expect = String(arg('--expect', '')).split(',').map((s) => s.trim()).filter(Boolean);
+  const failOnly = Boolean(arg('--fail-only', null)) || process.argv.includes('--fail-only');
+  if (!expect.length) { console.error('usage: node tools/check-landmarks.js --expect a,b,c [--build <dir>]'); process.exit(2); }
+  // eslint-disable-next-line global-require
+  return mainAsync();
+}
+
+// Decoded local Y of a node's mesh (KHR_mesh_quantization + meshopt applied).
+async function decodedYExtent(glbPath, nodeName) {
+  const { NodeIO } = require('@gltf-transform/core');
+  const { KHRMeshQuantization, EXTMeshoptCompression } = require('@gltf-transform/extensions');
+  const { MeshoptDecoder } = require('meshoptimizer');
+  await MeshoptDecoder.ready;
+  const io = new NodeIO().registerExtensions([KHRMeshQuantization, EXTMeshoptCompression])
+    .registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
+  const doc = await io.read(glbPath);
+  const node = doc.getRoot().listNodes().find((n) => n.getName() === nodeName);
+  if (!node || !node.getMesh()) return null;
+  // `getElement` already dequantizes KHR_mesh_quantization int16 to [-1, 1]; the node's own
+  // scale (the twins' 75×, the forma landmarks' unit height) turns that into metres.
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of node.getMesh().listPrimitives()) {
+    const a = p.getAttribute('POSITION');
+    for (let i = 0; i < a.getCount(); i++) {
+      const y = a.getElement(i, [])[1];
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  return Number.isFinite(minY) && Number.isFinite(maxY) ? { minY, maxY } : null;
+}
+
+async function mainAsync() {
+  const mod = arg('--mod', 'mods/ampang');
+  const build = arg('--build', null);
+  const expect = String(arg('--expect', '')).split(',').map((s) => s.trim()).filter(Boolean);
+  const failOnly = Boolean(arg('--fail-only', null)) || process.argv.includes('--fail-only');
+  if (!expect.length) { console.error('usage: node tools/check-landmarks.js --expect a,b,c [--build <dir>]'); process.exit(2); }
+
+  const cityDir = path.join(mod, 'overlay', 'models', 'game', 'city');
+  const kit = readJson(path.join(cityDir, 'kit.json'));
+  const glb = readGlbJson(path.join(cityDir, 'kit.glb'));
+  const mapDir = path.join(mod, 'overlay', 'maps', 'ampang');
+  const map = readJson(path.join(mapDir, 'map.json'));
+  const buildMap = build ? readJson(path.join(build, 'maps', 'ampang', 'map.json')) : null;
+
+  const nodeByName = new Map((glb.nodes || []).map((n) => [n.name, n]));
+  const assets = (map.landmarks || {}).assets || [];
+  const placements = (map.landmarks || {}).placements || [];
+  const failures = [];
+  const landmarks = [];
+  const boxes = []; // {name, min, max} for the clearance check
+
+  // Placement row per asset name (first match).
+  const placementFor = (name) => {
+    for (let i = 0; i < placements.length; i += 6) {
+      if (assets[placements[i]] === name) return { x: placements[i + 1], yOff: placements[i + 2], z: placements[i + 3], rotY: placements[i + 4], scale: placements[i + 5] };
+    }
+    return null;
+  };
+
+  for (const name of expect) {
+    const towerHit = (kit.towers || []).filter((t) => t.name === name);
+    const tower = towerHit.length === 1 ? towerHit[0] : null;
+    const inMap = assets.includes(name);
+    const buildInMap = buildMap ? ((buildMap.landmarks || {}).assets || []).includes(name) : null;
+    const placement = placementFor(name);
+    const resolved = { tower: Boolean(tower), lodNodes: false, mapAsset: inMap, glbNode: false, matid: false };
+
+    let tris = { lod0: 0, lod1: 0 };
+    let groundContact = false;
+    let inBounds = false;
+    let drag = null;
+
+    if (tower) {
+      let allNodes = true;
+      let allMatid = true;
+      const lods = tower.lods || [];
+      for (const lod of lods) {
+        const n = nodeByName.get(lod.node);
+        if (!n || n.mesh === undefined) { allNodes = false; failures.push({ name, check: 'glbNode', message: `lods[].node "${lod.node}" missing from kit.glb` }); continue; }
+        const prims = (glb.meshes[n.mesh] || {}).primitives || [];
+        if (!prims.length || !prims.every((p) => p.attributes && p.attributes._MATID !== undefined)) {
+          allMatid = false;
+          failures.push({ name, check: 'matid', message: `"${lod.node}" has a primitive without _MATID` });
+        }
+      }
+      resolved.lodNodes = lods.length > 0 && allNodes;
+      resolved.glbNode = resolved.lodNodes;
+      resolved.matid = allMatid;
+
+      // Tri budget from the declared LOD tris (lod0 = first, lod1 = second).
+      const declared = [...lods.map((l) => l.tris || 0)].sort((a, b) => b - a);
+      tris = { lod0: declared[0] || 0, lod1: declared[1] || 0 };
+      if (tris.lod0 > 8000) failures.push({ name, check: 'tris', message: `lod0 tris ${tris.lod0} > 8000` });
+      if (tris.lod1 > tris.lod0) failures.push({ name, check: 'tris', message: `lod1 tris ${tris.lod1} > lod0 ${tris.lod0}` });
+
+      const lod0Node = nodeByName.get(lods[0] && lods[0].node);
+      if (lod0Node && placement) {
+        // Footprint from the hull (kit.json width/depth × placement scale, rotated).
+        const hull = tower.hull && tower.hull[0] ? {
+          minX: Math.min(...tower.hull.map((h) => h[0])),
+          minY: Math.min(...tower.hull.map((h) => h[1])),
+          minZ: Math.min(...tower.hull.map((h) => h[2])),
+          maxY: Math.max(...tower.hull.map((h) => h[4])),
+        } : null;
+        const halfW = hull ? ((tower.width || 0) / 2) * (placement.scale || 1) : 0;
+        const halfD = hull ? ((tower.depth || 0) / 2) * (placement.scale || 1) : 0;
+        const r = rotatedR(halfW, halfD, placement.rotY || 0);
+
+        // Ground contact on the DECODED geometry of EVERY LOD. The bundle swaps LOD meshes,
+        // so each one lands on the ground independently; the captured twins put their base
+        // pad in plugin-band geometry and their LOD0 node translation is not `yOff + 0`, so
+        // checking only LOD0 would accept (or reject) a tower that pops when it swaps.
+        const nodeS = num(lod0Node.scale, 1, 1);
+        const groundY = Number.isFinite(map.groundY) ? map.groundY : -5.4;
+        const lodLowest = [];
+        const lodHeight = [];
+        for (const lod of lods) {
+          const n = nodeByName.get(lod.node);
+          if (!n) continue;
+          const sY = num(n.scale, 1, 1);
+          const tY = num(n.translation, 1, 0);
+          const ext = await decodedYExtent(path.join(cityDir, 'kit.glb'), lod.node);
+          if (ext === null) {
+            failures.push({ name, check: 'groundContact', message: `could not decode "${lod.node}"` });
+            continue;
+          }
+          lodLowest.push(ext.minY * sY + tY + (placement.yOff || 0) + groundY);
+          lodHeight.push((ext.maxY - ext.minY) * sY);
+        }
+        const lowestLod = lodLowest.length ? Math.min(...lodLowest) : null;
+        const nodeT = num(lod0Node.translation, 1, 0);
+        if (lowestLod === null) {
+          // already reported above
+        } else {
+          const lowest = lowestLod;
+          groundContact = lowest >= groundY - 1.5 && lowest <= groundY + 1.5;
+          if (!groundContact) failures.push({ name, check: 'groundContact', message: `lowest point lands at y=${lowest.toFixed(3)} (want groundY ${groundY} ± 1.5); per-LOD ${lodLowest.map((v) => v.toFixed(2)).join(',')}` });
+        }
+
+        // Bounds: the placed footprint must be inside bounds ± 20 m.
+        const b = map.bounds;
+        inBounds = placement.x - r >= b.minX - 20 && placement.x + r <= b.maxX + 20
+          && placement.z - r >= b.minZ - 20 && placement.z + r <= b.maxZ + 20;
+        if (!inBounds) failures.push({ name, check: 'inBounds', message: `footprint r=${r.toFixed(1)} at (${placement.x}, ${placement.z}) leaves bounds ±20` });
+        // World AABB: the DECODED LOD0 height in metres, anchored at the lowest decoded point
+        // of any LOD (the ground plane). The twins' captured hull is raw int16 storage, so
+        // hull units × TRS would over-report their height by the quantization scale.
+        const baseY = Number.isFinite(lowestLod) ? lowestLod : groundY;
+        const topY = lodHeight.length ? baseY + lodHeight[0] : baseY;
+        const wb = hull
+          ? { min: [placement.x - r, baseY, placement.z - r], max: [placement.x + r, topY, placement.z + r] }
+          : { min: [placement.x, 0, placement.z], max: [placement.x, 0, placement.z] };
+        boxes.push({ name, min: wb.min, max: wb.max });
+        drag = { placement, footprintRadius: r, worldAabb: wb };
+      }
+    }
+
+    if (!placement) failures.push({ name, check: 'placement', message: 'no stride-6 placement in map.landmarks' });
+    if (!inMap) failures.push({ name, check: 'mapAsset', message: 'map.landmarks.assets does not list this name (the bundle would null the set)' });
+    if (buildMap && buildInMap === false) failures.push({ name, check: 'buildMapAsset', message: `deployed ${build}: landmarks.assets does not list this name` });
+    if (towerHit.length !== 1) failures.push({ name, check: 'tower', message: `kit.json towers[] has ${towerHit.length} entries named "${name}"` });
+    for (const [k, v] of Object.entries(resolved)) if (!v) failures.push({ name, check: k, message: `${k} not resolved` });
+
+    landmarks.push({ name, resolved, groundContact, inBounds, tris, placement: drag, hullOverlaps: [] });
+  }
+
+  // Clearance: landmark footprints must not overlap each other. The twins are one
+      // plaza pair and may touch; everything else must stand clear.
+      for (let i = 0; i < boxes.length; i++) {
+        for (let j = i + 1; j < boxes.length; j++) {
+          const a = LM.byName(boxes[i].name);
+          const b = LM.byName(boxes[j].name);
+          if (a && b && a.kind === 'twin' && b.kind === 'twin') continue;
+          if (overlaps(boxes[i], boxes[j])) {
+            landmarks[i].hullOverlaps.push(boxes[j].name);
+            landmarks[j].hullOverlaps.push(boxes[i].name);
+            failures.push({ name: boxes[i].name, check: 'hullOverlaps', message: `footprint overlaps ${boxes[j].name}` });
+          }
+        }
+      }
+
+  const ok = failures.length === 0;
+  const out = { ok, verdict: ok ? 'PASS' : 'FAIL', mod, build, expect, landmarks, failures };
+  if (failOnly) console.log(`${out.verdict} ${expect.join(',')}${ok ? '' : ' — ' + failures.map((f) => `${f.name}:${f.check}`).join(', ')}`);
+  // One line, always: `inspect-verdict --run` reads the LAST line as the verdict.
+  else console.log(JSON.stringify(out));
+  return ok ? 0 : 1;
+}
+
+main().then((code) => process.exit(code), (e) => { console.error('HARNESS ERROR:', e); process.exit(2); });

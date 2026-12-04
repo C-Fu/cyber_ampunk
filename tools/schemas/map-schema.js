@@ -55,11 +55,11 @@ const mapSchema = z.object({
   // nodes: [x, z, w] per node (w = road width/lane weight)
   nodes: z.array(z.tuple([z.number(), z.number(), z.number()])),
   roads: z.array(road),
-  // stride 5: [assetIdx, x, z, scale, rotY] (Dd default; y = groundY)
+  // stride 5: [assetIdx, x, z, rotY, scale] (Dd default; y = groundY)
   buildings: flatFloats(5),
   towers: flatFloats(5),
   props: flatFloats(5),
-  // stride 6: [assetIdx, x, yOff, z, scale, rotY]
+  // stride 6: [assetIdx, x, yOff, z, rotY, scale]
   signs: flatFloats(6),
   landmarks: z.object({
     assets: z.array(z.string()),

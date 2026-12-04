@@ -34,7 +34,7 @@ const KLCC_TOWERS = [
       { node: 'twr_klcc_1_lod1', tris: 120 },
       { node: 'twr_klcc_1_lod2', tris: 12 },
     ],
-    placement: { x: 0, z: -500, yOff: 0, scale: 1.2, rotY: 0 },
+    placement: { x: -21, z: -500, yOff: 0, scale: 1.2, rotY: 0 },
     kind: 'twin',
   },
   {
@@ -51,7 +51,7 @@ const KLCC_TOWERS = [
       { node: 'twr_klcc_2_lod1', tris: 120 },
       { node: 'twr_klcc_2_lod2', tris: 12 },
     ],
-    placement: { x: 0, z: -500, yOff: 0, scale: 1.2, rotY: 0 },
+    placement: { x: 21, z: -500, yOff: 0, scale: 1.2, rotY: 0 },
     kind: 'twin',
   },
 ];
@@ -77,7 +77,7 @@ const LANDMARKS = [
       { node: 'twr_kl_tower', tris: 3734 },
       { node: 'twr_kl_tower_lod1', tris: 1554 },
     ],
-    placement: { x: -95, z: -445, yOff: 0, scale: 1, rotY: 0 },
+    placement: { x: -95, z: -380, yOff: 0, scale: 1, rotY: 0 },
     // shaft (plaster) 0..166, pods (window) 166..197, spire (blue neon) 197..394,
     // crown + beacon (blue neon .001) 394..402.4
     palette: [
@@ -112,13 +112,15 @@ function entryNames() {
   return KLCC_TOWERS.map((t) => t.name).concat(LANDMARKS.map((l) => l.name));
 }
 
-// Stride-6 landmark placement rows in asset order: [assetIdx, x, yOff, z, scale, rotY].
+// Stride-6 landmark placement rows in asset order: [assetIdx, x, yOff, z, rotY, scale].
+// The engine's placement reader (bundle `Dd`) puts rotation at +4 and scale at +5 for
+// stride 6 — the captured `signs` rows confirm it (`[idx, x, y, z, rotY, scale]`).
 function placements() {
   const rows = [];
   const all = KLCC_TOWERS.concat(LANDMARKS);
   all.forEach((e, i) => {
     const p = e.placement;
-    rows.push(i, p.x, p.yOff, p.z, p.scale, p.rotY);
+    rows.push(i, p.x, p.yOff, p.z, p.rotY, p.scale);
   });
   return rows;
 }
@@ -146,11 +148,22 @@ function observedTris(observation, part) {
 
 const OVERLAY_KIT = path.join('mods', 'ampang', 'overlay', 'models', 'game', 'city', 'kit.json');
 
+// Minified names in the captured entry that a capture-time probe may rely on. These are
+// bundle-derived and version-pinned (see docs/engine/map-city-kit.md): they map to three's
+// `Camera` class and `Scene` class as emitted by the 3.15.0 build. A live-site rebuild will
+// change them; `tools/check-probe.js` re-derives + verifies them so the failure is loud.
+const PROBE = {
+  camera: 'Zk',
+  scene: 'xg',
+  module: '/__lm-probe.js',
+};
+
 module.exports = {
   LANDMARKS,
   KLCC_TOWERS,
   PALETTE,
   OVERLAY_KIT,
+  PROBE,
   byName,
   kitEntry,
   entryNames,

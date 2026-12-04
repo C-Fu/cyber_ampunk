@@ -29,6 +29,27 @@ sAmpang.forEach(s => {
 const SIGIL_CHAIN_ANCHOR = 'xb=r=>gj[r]??r';
 const INJECTED_MARK = 'const isAmpang = (typeof location';
 
+// Yields the code character at `i`, skipping // and /* */ comments and string/template text,
+// so delimiters inside comments cannot unbalance the depth count.
+function skipNonCode(content, i) {
+  let j = i;
+  while (j < content.length) {
+    const c = content[j];
+    if (c === '/' && content[j + 1] === '/') {
+      const nl = content.indexOf('\n', j);
+      j = nl < 0 ? content.length : nl + 1;
+      continue;
+    }
+    if (c === '/' && content[j + 1] === '*') {
+      const end = content.indexOf('*/', j + 2);
+      j = end < 0 ? content.length : end + 2;
+      continue;
+    }
+    return j;
+  }
+  return j;
+}
+
 // End index (exclusive) of the top-level `;` that closes the statement containing `from`.
 function statementEnd(content, from) {
   let depth = 0;
@@ -38,6 +59,13 @@ function statementEnd(content, from) {
     if (quote) {
       if (c === '\\') { i++; continue; }
       if (c === quote) quote = null;
+      continue;
+    }
+    const n = skipNonCode(content, i);
+    if (n !== i) {
+      // A comment starts here (or the file ended inside one): resume after it.
+      if (n >= content.length) return -1;
+      i = n - 1;
       continue;
     }
     if (c === '"' || c === "'" || c === '`') { quote = c; continue; }
@@ -52,7 +80,11 @@ function statementEnd(content, from) {
 function chainEndAfter(content) {
   const anchor = content.indexOf(SIGIL_CHAIN_ANCHOR);
   if (anchor < 0) return -1;
-  return statementEnd(content, anchor);
+  // `ko`/`VT` are declared between `bb` and the anchor; the statement they belong to starts
+  // at the `bb` mutation, so counting depth from there avoids landing on a `;` that sits
+  // inside a template literal or comment earlier in the module.
+  const start = content.lastIndexOf('bb=[...Gf,...pl]', anchor);
+  return statementEnd(content, start < 0 ? anchor : start);
 }
 
 function buildInjection() {
@@ -176,6 +208,9 @@ function patchFile(filePath) {
 // The capture is the pristine source of truth for builds (toolkit deploy copies it), so the
 // patch is applied to the overlay only.
 const OVERLAY = 'mods/ampang/overlay/assets/index-BF0aHqAk.js';
-repairMisplacedIife(OVERLAY);
-patchFile(OVERLAY);
-console.log('Bundle coordinate patches applied!');
+if (require.main === module) {
+  repairMisplacedIife(OVERLAY);
+  patchFile(OVERLAY);
+  console.log('Bundle coordinate patches applied!');
+}
+module.exports = { repairMisplacedIife, patchFile, chainEndAfter, statementEnd, moduleOk };

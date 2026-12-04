@@ -5,6 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const process = require('node:process');
+const LM = require('./landmarks/data.js');
 
 // ---------------- parameters ----------------
 const BOUNDS = { minX: -1200, maxX: 1200, minZ: -1000, maxZ: 1000 };
@@ -309,6 +310,12 @@ function buildPlacements(map, roadGraph) {
 
   // 1. BUILDINGS FLANKING ALL 180+ STREETS
   // Stride 5: [idx, x, z, rotY, scale]
+  // Landmark clearings come from the single table (twins share one downtown zone).
+  const clearings = LM.KLCC_TOWERS.length
+    ? [{ x: LM.KLCC_TOWERS[0].placement.x, z: LM.KLCC_TOWERS[0].placement.z, r: 180 }]
+    : [];
+  for (const l of LM.LANDMARKS) clearings.push({ x: l.placement.x, z: l.placement.z, r: l.clearance || 90 });
+  const inClearing = (x, z) => clearings.some((c) => Math.hypot(x - c.x, z - c.z) < c.r);
   for (const road of map.roads) {
     const spacing = road.width >= 16 ? 26 : 32;
     for (let i = 0; i < road.points.length - 1; i++) {
@@ -325,8 +332,7 @@ function buildPlacements(map, roadGraph) {
 
         for (const side of [-1, 1]) {
           if (rand() < 0.20) continue; // alleyway openings
-          const idx = Math.floor(rand() * kitBuildings);
-          const bldAsset = KIT_SIZES.buildings[idx];
+          const idx = Math.floor(rand() * kitBuildings);          const bldAsset = KIT_SIZES.buildings[idx];
           const dK = Math.hypot(cx - KLCC.x, cz - KLCC.z);
           const nearDowntown = dK < 350;
           const scale = 0.75 + rand() * 0.4 + (nearDowntown ? 0.35 : 0);
@@ -337,8 +343,8 @@ function buildPlacements(map, roadGraph) {
 
           // Spawn clearing: 40m clear
           if (Math.hypot(bx - map.spawn.position[0], bz - map.spawn.position[1]) < 40) continue;
-          // KLCC tower plaza clearing
-          if (Math.hypot(bx - KLCC.x, bz - KLCC.z) < 160) continue;
+          // Landmark plaza / clearance zone
+          if (inClearing(bx, bz)) continue;
           // Must not encroach on any other road
           if (minClearanceToAllRoads(bx, bz, bldRad) < 1.2) continue;
 
@@ -354,7 +360,7 @@ function buildPlacements(map, roadGraph) {
   for (let i = 0; i < 450; i++) {
     const x = BOUNDS.minX + 60 + rand() * (BOUNDS.maxX - BOUNDS.minX - 120);
     const z = BOUNDS.minZ + 60 + rand() * (BOUNDS.maxZ - BOUNDS.minZ - 120);
-    if (Math.hypot(x - KLCC.x, z - KLCC.z) < 180) continue; // KLCC clearing
+    if (inClearing(x, z)) continue; // landmark keep-out zones
     if (Math.hypot(x - map.spawn.position[0], z - map.spawn.position[1]) < 50) continue;
 
     const idx = validTowerIndices[Math.floor(rand() * validTowerIndices.length)];
@@ -456,13 +462,22 @@ function buildPlacements(map, roadGraph) {
     screens.push(1, r2(x), y, r2(z), r2(rand()), r2(rand()), Math.floor(rand() * 10));
   }
 
-  // 7. KLCC LANDMARK PETRONAS TWIN TOWERS
-  // Stride 6: [assetIndex, x, y, z, yaw, scale]
-  map.landmarks.assets = ['twr_klcc_1', 'twr_klcc_2'];
-  map.landmarks.placements = [
-    0, r2(KLCC.x), 0, r2(KLCC.z), 0, 1.2,
-    1, r2(KLCC.x), 0, r2(KLCC.z), 0, 1.2,
-  ];
+  // 7. LANDMARKS (table-driven: twins + forma-built KL landmarks).
+  // Stride 6: [assetIndex, x, yOff, z, rotY, scale] — D-11. Values come from
+  // tools/landmarks/data.js so the map, the minimap and the kit cannot drift apart.
+  map.landmarks.assets = LM.assets();
+  map.landmarks.placements = LM.placements();
+  if (map.landmarks.placements.length !== 6 * map.landmarks.assets.length) {
+    throw new Error(`landmark placements must be stride 6 (got ${map.landmarks.placements.length} for ${map.landmarks.assets.length} assets)`);
+  }
+  // Each landmark's footprint must resolve inside the kit that ships with the overlay.
+  {
+    const kitPath = path.join(MOD, 'overlay', 'models', 'game', 'city', 'kit.json');
+    const kit = JSON.parse(fs.readFileSync(kitPath, 'utf8').replace(/^\uFEFF/, ''));
+    const kitNames = new Set(kit.towers.map((t) => t.name));
+    const missing = map.landmarks.assets.filter((a) => !kitNames.has(a));
+    if (missing.length) throw new Error(`landmark asset(s) missing from ${kitPath}: ${missing.join(', ')}`);
+  }
 
   map.buildings = buildings;
   map.towers = towers;
@@ -489,14 +504,28 @@ function main() {
   fs.writeFileSync(path.join(MOD, 'mod.json'), JSON.stringify({ name: 'ampang', version: '0.3.0' }, null, 2) + '\n');
 
   console.log(`ampang map.json written (${json.length} bytes):`);
-  console.log(`  - ${map.nodes.length} nodes`);
-  console.log(`  - ${map.roads.length} roads`);
-  console.log(`  - ${map.highways.length} highways (${map.highways[0].points.length} 3D points)`);
-  console.log(`  - ${map.buildings.length / 5} buildings`);
-  console.log(`  - ${map.towers.length / 5} towers`);
-  console.log(`  - ${map.lamps.length / 4} lamps`);
-  console.log(`  - ${map.signs.length / 6} signs`);
-  console.log(`  - ${map.fillers.length / 7} fillers`);
+  // The LAST stdout line is a one-line verdict so `inspect-verdict --run` can gate this.
+  const summary = {
+    'nodes': map.nodes.length,
+    'roads': map.roads.length,
+    'highways': map.highways.length,
+    'buildings': map.buildings.length / 5,
+    'towers': map.towers.length / 5,
+    'lamps': map.lamps.length / 4,
+    'landmarks': map.landmarks.assets.length,
+    'placements': map.landmarks.placements.length,
+    'signs': map.signs.length / 6,
+    'fillers': map.fillers.length / 7,
+  };
+  for (const [k, v] of Object.entries(summary)) console.log(`  - ${k}: ${v}`);
+  {
+    const kitPath = path.join(MOD, 'overlay', 'models', 'game', 'city', 'kit.json');
+    const kit = JSON.parse(fs.readFileSync(kitPath, 'utf8').replace(/^\uFEFF/, ''));
+    const kitNames = new Set(kit.towers.map((t) => t.name));
+    const missing = map.landmarks.assets.filter((a) => !kitNames.has(a));
+    const strideOk = map.landmarks.placements.length === 6 * map.landmarks.assets.length;
+    console.log(JSON.stringify({ ok: missing.length === 0 && strideOk, verdict: missing.length === 0 && strideOk ? 'PASS' : 'FAIL', bytes: json.length, landmarks: map.landmarks.assets, missing, strideOk }));
+  }
 }
 
 try { main(); } catch (e) { console.error('HARNESS ERROR:', e); process.exit(2); }

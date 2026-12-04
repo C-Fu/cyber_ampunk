@@ -9,9 +9,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const process = require('node:process');
-const { NodeIO } = require('@gltf-transform/core');
+const { NodeIO, Document } = require('@gltf-transform/core');
 const { KHRMeshQuantization, EXTMeshoptCompression } = require('@gltf-transform/extensions');
-const { weld, quantize, mergeDocuments, dedup } = require('@gltf-transform/functions');
+const { weld, quantize, mergeDocuments } = require('@gltf-transform/functions');
 const { MeshoptEncoder, MeshoptDecoder } = require('meshoptimizer');
 const { KLCC_TOWERS, LANDMARKS, kitEntry, sourceFiles } = require('./landmarks/data.js');
 
@@ -30,6 +30,10 @@ const SRCS = argAll('--src');
 const ENTRIES = arg('--entries', null);
 const NAMES = arg('--names', null);
 
+// Entry names whose persisted source is ALREADY in kit model units (the Phase-5 twin
+// GLBs): they keep their authored node TRS and are never hull-fitted.
+const KIT_UNITS = new Set(['twr_klcc_1', 'twr_klcc_2']);
+
 function entrySet() {
   if (NAMES) {
     const out = [];
@@ -42,23 +46,6 @@ function entrySet() {
   const out = [];
   for (const n of base) out.push(n, `${n}_lod1`, `${n}_lod2`);
   return out;
-}
-
-// Snap the model onto its hull box: centre x/z on the hull, ground on hull y0, uniform
-// scale from the HULL height (kit.json height is the hull top; the model's own bbox
-// carries float drift). Returned in model units for the merge's per-LOD transform.
-function fitToHull(mn, mx, box) {
-  const modelW = Math.max(mx[0] - mn[0], 1e-6);
-  const modelH = Math.max(mx[1] - mn[1], 1e-6);
-  const s = box.h / modelH;
-  const TRS_EPS = 1e-3;
-  const snap = (v) => (Math.abs(v) < TRS_EPS ? 0 : Math.round(v * 1e5) / 1e5);
-  const t = [
-    (box.x0 + box.x1) / 2 - ((mn[0] + mx[0]) / 2) * s,
-    box.y0 - mn[1] * s,
-    (box.z0 + box.z1) / 2 - ((mn[2] + mx[2]) / 2) * s,
-  ].map(snap); // an exact 0 serializes as `"translation": 0` — valid glTF, valid Three.js
-  return { t, s: [s, s, s], modelWidth: modelW, scale: s };
 }
 
 function hullBoxOf(hull) {
@@ -100,6 +87,10 @@ async function main() {
 
   const kit = await io.read('captures/live/models/game/city/kit.glb');
   const scene = kit.getRoot().listScenes()[0];
+  // The bundle's kit loader (`vj` in the captured bundle) keys EVERY mesh of the GLB
+  // by its own `mesh.name` — NOT by node name — and bakes `matrixWorld` into the
+  // geometry there. One mesh per node with a name equal to the node name is therefore
+  // the contract; the pass after `kit.transform` enforces it on the written file.
   const fitted = [];
   const fittedTransforms = [];
   const fittedInfo = [];
@@ -119,30 +110,84 @@ async function main() {
       const baseName = name.replace(/_lod\d+$/, '');
       const entry = byName.get(baseName);
       if (!entry) { console.error(`ERROR: no kit.json entry for "${name}"`); process.exit(1); }
-      // kit-space transform from the entry hull (only when it is the primary LOD node).
-      if (name === baseName) {
-        // Snapshot ORIGINAL primitives before mergeDocuments consumes the source graph.
-        const pos = mesh.listPrimitives()[0].getAttribute('POSITION');
-        const fit = fitToHull(pos.getMin([]), pos.getMax([]), hullBoxOf(entry.hull));
-        fittedTransforms.push({ name, ...fit });
-        fittedInfo.push({ name, modelWidth: fit.modelWidth, scale: fit.scale });
-      }
     }
     mergeDocuments(kit, srcDoc);
   }
+  const root0 = kit.getRoot();
 
   // The kit is ONE scene ("CityKit"). mergeDocuments appends the source's scene(s);
   // drop every scene but the first and re-parent orphans into it.
-  const root0 = kit.getRoot();
   for (const s of root0.listScenes().slice(1)) s.dispose();
 
-  // Apply the hull fit on the MERGED nodes by exact name.
+  // Fit pass over the MERGED nodes (a single global bbox per entry is the honest
+  // measure). A source already authored in kit model units (the Phase-5 twin GLBs)
+  // keeps its own TRS untouched.
+  for (const name of names.filter((n) => !/_lod\d+$/.test(n) && !KIT_UNITS.has(n))) {
+    const entry = byName.get(name);
+    const base = root0.listNodes().find((x) => x.getName() === name);
+    if (!entry || !base || !base.getMesh()) { console.error(`ERROR: fitted entry "${name}" missing after merge`); process.exit(1); }
+    const mn = [Infinity, Infinity, Infinity];
+    const mx = [-Infinity, -Infinity, -Infinity];
+    for (const node of root0.listNodes().filter((x) => x === base || x.getName() === `${name}_lod1` || x.getName() === `${name}_lod2`)) {
+      for (const p of node.getMesh().listPrimitives()) {
+        const a = p.getAttribute('POSITION');
+        const amn = a.getMin([]);
+        const amx = a.getMax([]);
+        for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], amn[k]); mx[k] = Math.max(mx[k], amx[k]); }
+      }
+    }
+    const box = hullBoxOf(entry.hull);
+    const s = box.w / Math.max(mx[0] - mn[0], 1e-6);
+    const TRS_EPS = 1e-3;
+    const snap = (v) => (Math.abs(v) < TRS_EPS ? 0 : Math.round(v * 1e5) / 1e5);
+    const t = [
+      (box.x0 + box.x1) / 2 - ((mn[0] + mx[0]) / 2) * s,
+      box.y0 - mn[1] * s,
+      (box.z0 + box.z1) / 2 - ((mn[2] + mx[2]) / 2) * s,
+    ].map(snap); // an exact 0 serializes as `"translation": 0` — valid glTF, valid Three.js
+    fittedTransforms.push({ name, t, s: [s, s, s], modelWidth: mx[0] - mn[0], scale: s });
+  }
+
+  // Apply the fit to every LOD node of the entry, then bake the fit TRS into the vertex data
+  // so the written landmarks are float VEC3 POSITIONs at scale 1. The captured kit is
+  // quantized (KHR_mesh_quantization); the authored landmarks are deliberately NOT, so any
+  // consumer that honours quantization can never rescale them.
   for (const ft of fittedTransforms) {
-    const n = root0.listNodes().find((x) => x.getName() === ft.name);
-    if (!n) { console.error(`ERROR: merged node "${ft.name}" not found`); process.exit(1); }
-    n.setTranslation(ft.t);
-    n.setScale(ft.s);
+    for (const l of [ft.name, `${ft.name}_lod1`, `${ft.name}_lod2`]) {
+      const n = root0.listNodes().find((x) => x.getName() === l);
+      if (!n) continue;
+      n.setTranslation(ft.t);
+      n.setScale(ft.s);
+    }
     FITTED_NAMES.add(ft.name);
+    fittedInfo.push({ name: ft.name, modelWidth: ft.modelWidth, scale: ft.scale });
+  }
+  const mergeGroup = new Set(names.filter((n) => !/_lod\d+$/.test(n) && !KIT_UNITS.has(n)));
+  for (const node of kit.getRoot().listNodes()) {
+    if (!node.getMesh() || !mergeGroup.has(node.getName())) continue;
+    const t = Array.from(node.getTranslation());
+    const s = Array.from(node.getScale());
+    for (const prim of node.getMesh().listPrimitives()) {
+      const pos = prim.getAttribute('POSITION');
+      const arr = pos.getArray();
+      const sc = pos.getNormalized() ? 1 / 32767 : 1;
+      const out = new Float32Array(arr.length);
+      for (let k = 0; k < arr.length; k += 3) {
+        out[k] = arr[k] * sc * s[0] + t[0];
+        out[k + 1] = arr[k + 1] * sc * s[1] + t[1];
+        out[k + 2] = arr[k + 2] * sc * s[2] + t[2];
+      }
+      let ok = true;
+      for (let k = 0; k < out.length; k++) if (!Number.isFinite(out[k])) { ok = false; break; }
+      if (!ok) {
+        console.error(`ERROR: "${node.getName()}" POSITION is non-finite after fit — refusing to write`);
+        process.exit(1);
+      }
+      pos.setArray(out);
+    }
+    node.setTranslation([0, 0, 0]);
+    node.setScale([1, 1, 1]);
+    node.setRotation([0, 0, 0, 1]);
   }
 
   // Shared material + preserve a normalizer-written _MATID (fill 0 only if absent).
@@ -186,20 +231,40 @@ async function main() {
 
   const meshopt = kit.createExtension(EXTMeshoptCompression);
   meshopt.setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.EXT_meshopt });
-  // weld + dedup only. Quantization is deliberately NOT applied: document-level
-  // `quantize()` throws on this kit (matrix-provider node path) and `_MATID` palette
-  // indices must stay exact. The captured kit is already quantized; meshopt compresses
-  // the rest. `_MATID` stays intact for both new and captured meshes.
-  await kit.transform(weld(), dedup());
-  // Validate the fit maths (scale/t from hull size) separately from the writer; then
-  // apply TRS per LOD node. NOTE: glTF-transform's writer silently omits a node's TRS
-  // on this kit — the fit-on-disk step below proves what actually landed.
-  for (const ft of fittedTransforms) {
-    for (const l of [ft.name, `${ft.name}_lod1`, `${ft.name}_lod2`]) {
-      const n = root0.listNodes().find((x) => x.getName() === l);
-      if (!n) continue;
-      n.setTranslation(ft.t);
-      n.setScale(ft.s);
+  // Do NOT run `weld()` over the whole document: it prunes merged nodes (their `_MATID`
+  // primitives get merged/emptied) and, worse, rewrites *every* POSITION accessor of the
+  // captured kit to normalized int16 read back as ±1 — the captured format is float VEC3
+  // and the bundle expects that. `dedup()` is also deliberately not run (it merges
+  // identical captured LOD meshes into one mesh, and the bundle keys geometry by
+  // `mesh.name`). The forma-authored primitives already carry indices, normals, UVs and
+  // `_MATID`; they are written as-is with the captured kit's float VEC3 positions.
+
+  // Pin mesh names to their NODE names (see the comment at `meshNameBefore`). One mesh
+  // per node keeps every kit.json LOD resolvable by the bundle's name-keyed lookup. The
+  // whole mapping is snapshotted BEFORE any rename so a rename can never feed the next
+  // node's lookup.
+  const nodeNamesByMesh = new Map();
+  for (const n of kit.getRoot().listNodes()) {
+    const mesh = n.getMesh();
+    if (mesh && n.getName() && !nodeNamesByMesh.has(mesh)) nodeNamesByMesh.set(mesh, n.getName());
+  }
+  for (const mesh of kit.getRoot().listMeshes()) mesh.setName(nodeNamesByMesh.get(mesh) || '');
+
+  // The bundle's geometry converter (`Ej`) copies POSITION/NORMAL/UV/_matid and calls
+  // `index.clone()` — an unindexed position-only primitive (e.g. a raw cube keyed in
+  // with `_MATID`) would kill the whole city build with "boundingBox of undefined".
+  // Every merged primitive must therefore carry an index, UV and _MATID.
+  for (const entryName of names.filter((n) => !/_lod\d+$/.test(n))) {
+    for (const lod of (byName.get(entryName) || { lods: [] }).lods) {
+      const n = kit.getRoot().listNodes().find((x) => x.getName() === lod.node);
+      if (!n || !n.getMesh()) { console.error(`ERROR: entry node "${lod.node}" missing after merge`); process.exit(1); }
+      for (const p of n.getMesh().listPrimitives()) {
+        const missing = ['indices', 'uv', 'matid'].filter((k) => !(k === 'indices' ? p.getIndices() : p.getAttribute(k === 'uv' ? 'TEXCOORD_0' : '_MATID')));
+        if (missing.length) {
+          console.error(`ERROR: "${lod.node}" primitive lacks ${missing.join('/')} — the bundle's kit loader would throw (Ej: index.clone / attributes.uv / attributes._matid)`);
+          process.exit(1);
+        }
+      }
     }
   }
 
@@ -226,7 +291,7 @@ async function main() {
   let nodeCount = 0;
   let matidPrims = 0;
   for (const e of entries) {
-    if (!FITTED_NAMES.has(e.name)) continue; // entry not part of this merge pass
+    if (!names.includes(e.name)) continue; // entry not part of this merge pass
     for (const lod of e.lods) {
       const n = nodesByName.get(lod.node);
       if (!n || !n.getMesh()) { console.error(`ERROR: lod node "${lod.node}" missing from kit.glb`); process.exit(1); }
@@ -242,10 +307,36 @@ async function main() {
   {
     const b2 = fs.readFileSync(glbOut);
     const j2 = JSON.parse(b2.slice(20, 20 + b2.readUInt32LE(12)).toString('utf8'));
+    const bBase = fs.readFileSync('captures/live/models/game/city/kit.glb');
+    const jBase = JSON.parse(bBase.slice(20, 20 + bBase.readUInt32LE(12)).toString('utf8'));
+    // Bundle contract (`vj`): every mesh is keyed by `mesh.name`; a duplicate key
+    // makes one kit.json LOD resolve to another node's geometry (or undefined).
+    const keysOf = (j3) => {
+      const owners = new Map();
+      for (const n of j3.nodes) {
+        if (n.mesh === undefined) continue;
+        const key = (j3.meshes[n.mesh] && j3.meshes[n.mesh].name) || n.name;
+        owners.set(key, (owners.get(key) || []).concat(n.name));
+      }
+      return owners;
+    };
+    const owners = keysOf(j2);
+    const baseShares = new Set([...keysOf(jBase)].filter(([, v]) => v.length > 1).map(([k]) => k));
+    // The captured kit itself shares two mesh names between LODs (twr_06/twr_17 — the
+    // bundle tolerates them because both LODs are the same geometry); only NEW clashes
+    // or a renamed captured mesh is a regression.
+    const clashes = [...owners].filter(([k, v]) => v.length > 1 && !baseShares.has(k));
+    const renamed = j2.nodes.filter((n) => n.mesh !== undefined && (owners.get(j2.meshes[n.mesh].name) || [])[0] !== n.name && !baseShares.has(j2.meshes[n.mesh].name));
+    if (clashes.length || renamed.length) {
+      console.error(`ERROR: kit.glb mesh names are not one-per-node (bundle key clash): ${JSON.stringify(clashes.slice(0, 5))}`);
+      process.exitCode = 1;
+    }
+    console.log(`mesh-keys: ${owners.size} keys for ${j2.nodes.filter((n) => n.mesh !== undefined).length} mesh nodes; new clashes=${clashes.length}; capture-shared=${[...baseShares].join(',') || 'none'}`);
     for (const ft of fittedInfo) {
       const n = j2.nodes.find((x) => x.name === ft.name);
-      const num = (v) => (Array.isArray(v) ? v.every((k) => k === v[0]) && v[0] : v);
-      const ok = n && Math.abs(num(n.scale) - ft.scale) < 1e-6;
+      const num = (v, d) => (Array.isArray(v) ? (v.every((k) => k === v[0]) ? v[0] : NaN) : (v === undefined || v === null ? d : v));
+      // Identity TRS is omitted by the writer (valid glTF): absent scale/translation == 1 / 0.
+      const ok = n && Math.abs(num(n.scale, 1) - ft.scale) < 1e-6;
       console.log(`fit-on-disk ${ft.name}: ${ok ? 'ok' : 'FAIL'} ${JSON.stringify(n)}`);
       if (!ok) process.exitCode = 1;
     }

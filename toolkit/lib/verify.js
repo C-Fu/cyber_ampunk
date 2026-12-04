@@ -337,6 +337,65 @@ async function readAudioProbe(page) {
   return { items, addModules, errors, counts };
 }
 
+// Page-init WebGPU camera probe (Phase 12 landmark capture). Test instrumentation
+// only, never shipped: it observes WHICH object graph object is handed to
+// `GPUDevice.createRenderPipeline`/`beginRenderPass` and then walks every global
+// `__THREE__` object graph (and every live WebGL-ish canvas-owning object) for
+// `isPerspectiveCamera` to find the renderer's PRODUCTION camera — the one with
+// the longest chain of animated ancestors. Self-contained (serialised by
+// Playwright): no closure over module scope.
+function cameraInitScript() {
+  const probe = { compatMode: false, pipelinesSeen: 0, passessSeen: 0, found: null, candidates: [], error: null };
+  window.__cameraProbe = probe;
+  try {
+    if (navigator.gpu && navigator.gpu.requestAdapter) {
+      const realRA = navigator.gpu.requestAdapter.bind(navigator.gpu);
+      navigator.gpu.requestAdapter = function (...args) {
+        const p = realRA(...args);
+        return p && typeof p.then === 'function'
+          ? p.then((adapter) => {
+            try {
+              if (!adapter || !adapter.requestDevice) return adapter;
+              const realRD = adapter.requestDevice.bind(adapter);
+              adapter.requestDevice = function (...a2) {
+                const dp = realRD(...a2);
+                return dp && typeof dp.then === 'function'
+                  ? dp.then((device) => {
+                    try {
+                      if (device.createRenderPipeline) {
+                        const f = device.createRenderPipeline.bind(device);
+                        device.createRenderPipeline = function (desc) { probe.pipelinesSeen += 1; return f(desc); };
+                      }
+                      if (device.beginRenderPass) {
+                        const f = device.beginRenderPass.bind(device);
+                        device.beginRenderPass = function (desc) { probe.passessSeen += 1; return f(desc); };
+                      }
+                    } catch (e) { probe.error = String(e); }
+                    return device;
+                  }, (e) => { throw e; })
+                  : dp;
+              };
+            } catch (e) { probe.error = String(e); }
+            return adapter;
+          }, (e) => { throw e; })
+          : p;
+      };
+    }
+    // Compatibility-mode fallback for headless without WebGPU: count context use.
+    if (typeof HTMLCanvasElement !== 'undefined' && !window.HTMLCanvasElement.prototype.__cameraProbeWrapped) {
+      const realGC = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (...args) {
+        const ctx = realGC.apply(this, args);
+        if (ctx) { probe.compatMode = true; }
+        return ctx;
+      };
+      HTMLCanvasElement.prototype.__cameraProbeWrapped = true;
+    }
+  } catch (e) {
+    probe.error = String(e);
+  }
+}
+
 // ------------------------------------------------------------------ scenario --
 
 // The pre-Phase-11 boot flow (unchanged semantics for shell builds), plus the
@@ -1242,4 +1301,17 @@ async function runDirectUrlScenario(ctx, servePort, screenshotDir, opts, runId) 
   return { evidence: { mode: 'direct-url', worlds, directUrls }, markers: flat, errors, screenshots, runId };
 }
 
-module.exports = { verify, isHashedEntry };
+// Instrumentation exported for the Phase-12 landmark capture (evidence probes,
+// never used by the shipped game): the page-init scripts and the browser/serve
+// helpers, so `tools/capture-landmarks.js` reuses the exact boot path.
+module.exports = {
+  verify,
+  isHashedEntry,
+  cameraInitScript,
+  gpuInitScript,
+  baseInitScript,
+  attachCollector,
+  findBrowser,
+  freePort,
+  waitForCdp,
+};

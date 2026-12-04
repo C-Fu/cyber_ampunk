@@ -36,7 +36,7 @@ function check(file) {
     issues.push({ path: 'texture.bounds', message: 'texture bounds degenerate' });
   }
 
-  // Stride placements: [idx, x, z(, scale, rotY)] or stride-6 [idx, x, yOff, z, scale, rotY]
+  // Stride placements: [idx, x, z, rotY, scale] or stride-6 [idx, x, yOff, z, rotY, scale]
   const stride5 = { buildings: 5, towers: 5, props: 5 };
   const stride6 = { signs: 6 };
   const stride7 = { fillers: 7, wires: 7, screens: 7 };

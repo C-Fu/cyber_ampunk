@@ -63,6 +63,10 @@ async function normalize({ sources, bands, out }) {
   const buffer = doc.createBuffer('landmarks');
   const report = { nodes: [], matid: { primitives: 0, distribution: {} }, materials: 0 };
 
+  // Merged references must survive kit.load's re-serialization (Three's `load` output is
+  // cloned per node and keyed by `mesh.name`), so normalizer tags must be distinct. Nodes
+  // from separate source files are joined under the bundle's expected node name.
+  const touched = [];
   for (const src of sources) {
     const inDoc = await io().read(src.file);
     const inMesh = inDoc.getRoot().listMeshes()[0];
@@ -74,14 +78,22 @@ async function normalize({ sources, bands, out }) {
     let tris = 0;
     let min = [Infinity, Infinity, Infinity];
     let max = [-Infinity, -Infinity, -Infinity];
+    // ONE primitive per LOD node. The bundle's kit loader keys geometry by `mesh.name` and
+    // Three's GLTFLoader clones a multi-primitive mesh per node as `<name>_1..<name>_N`, so
+    // a node with band-split primitives is keyed as several nodes and kit.json's `<node>`
+    // lookup returns undefined — which kills the whole city build on `geometries[0]`.
+    // Bands are therefore carried per-vertex in `_MATID` inside a single primitive.
+    const merged = { POSITION: [], NORMAL: [], TEXCOORD_0: [], _MATID: [], index: [] };
+    let vertexBase = 0;
+    const comps = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
     for (const p of primitives) {
       const n = p.getAttribute('POSITION').getCount();
       const idxArr = p.getIndices() ? p.getIndices().getArray() : null;
       const triCountP = idxArr ? Math.floor(idxArr.length / 3) : Math.floor(n / 3);
-      // Classify each triangle by the band of its centroid y, then build one
-      // sub-primitive per band (forma merges all mat() bands into shared primitives,
-      // so the partition has to happen per triangle).
-      const groups = new Map();
+      // Classify each triangle by the band of its centroid y (forma merges all mat() bands
+      // into shared primitives, so the partition has to happen per triangle).
+      const matids = new Float32Array(n);
+      for (let v = 0; v < n; v++) matids[v] = -1;
       for (let t = 0; t < triCountP; t++) {
         const ia = idxArr ? idxArr[t * 3] : t * 3;
         const ib = idxArr ? idxArr[t * 3 + 1] : t * 3 + 1;
@@ -89,47 +101,27 @@ async function normalize({ sources, bands, out }) {
         const pa = p.getAttribute('POSITION').getElement(ia, []);
         const pb = p.getAttribute('POSITION').getElement(ib, []);
         const pc = p.getAttribute('POSITION').getElement(ic, []);
-        const cy = (pa[1] + pb[1] + pc[1]) / 3;
-        const matid = bandFor(bands, cy);
-        if (!groups.has(matid)) groups.set(matid, []);
-        groups.get(matid).push(ia, ib, ic);
+        const matid = bandFor(bands, (pa[1] + pb[1] + pc[1]) / 3);
+        matids[ia] = matid; matids[ib] = matid; matids[ic] = matid;
+        merged.index.push(vertexBase + ia, vertexBase + ib, vertexBase + ic);
       }
-      for (const [matid, remapArr] of [...groups.entries()].sort((a, b) => a[0] - b[0])) {
-        // Compact: keep only referenced vertices, remap indices.
-        const remap = new Map();
-        const used = [];
-        const newIdx = new Uint32Array(remapArr.length);
-        for (let k = 0; k < remapArr.length; k++) {
-          const v = remapArr[k];
-          if (!remap.has(v)) { remap.set(v, used.length); used.push(v); }
-          newIdx[k] = remap.get(v);
-        }
-        const prim = doc.createPrimitive();
-        const tag = `${src.nodeName}_${tris}`;
-        for (const sem of ['POSITION', 'NORMAL', 'TEXCOORD_0', '_MATID']) {
-          const a = sem === '_MATID' ? null : p.getAttribute(sem);
-          if (sem === '_MATID') {
-            const acc = doc.createAccessor(`${tag}_MATID`)
-              .setType('SCALAR').setArray(new Float32Array(used.length).fill(matid)).setBuffer(buffer);
-            prim.setAttribute('_MATID', acc);
-            continue;
-          }
-          if (!a) continue;
-          const srcArr = a.getArray();
-          const comps = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[a.getType()];
-          const out = new srcArr.constructor(used.length * comps);
-          for (let j = 0; j < used.length; j++) {
-            for (let c = 0; c < comps; c++) out[j * comps + c] = srcArr[used[j] * comps + c];
-          }
-          const acc = doc.createAccessor(`${tag}_${sem}`).setType(a.getType()).setArray(out).setBuffer(buffer);
-          prim.setAttribute(sem, acc);
-        }
-        prim.setIndices(doc.createAccessor(`${tag}_IDX`).setType('SCALAR').setArray(newIdx).setBuffer(buffer));
-        prim.setMaterial(null); // the kit has ONE shared material; merge assigns it
-        mesh.addPrimitive(prim);
-        report.matid.primitives += 1;
-        report.matid.distribution[matid] = (report.matid.distribution[matid] || 0) + 1;
+      // Vertices no (indexed) triangle uses still need a defined band.
+      for (let v = 0; v < n; v++) if (matids[v] < 0) matids[v] = bandFor(bands, p.getAttribute('POSITION').getElement(v, [])[1]);
+      for (const sem of ['POSITION', 'NORMAL', 'TEXCOORD_0']) {
+        const a = p.getAttribute(sem);
+        if (!a) continue;
+        const srcArr = a.getArray();
+        for (let k = 0; k < srcArr.length; k++) merged[sem].push(srcArr[k]);
       }
+      for (let v = 0; v < n; v++) merged._MATID.push(matids[v]);
+      vertexBase += n;
+      const dist = new Map();
+      for (let t = 0; t < triCountP; t++) {
+        const ia = idxArr ? idxArr[t * 3] : t * 3;
+        const m = matids[ia];
+        dist.set(m, (dist.get(m) || 0) + 1);
+      }
+      for (const [m, c] of dist) { report.matid.distribution[m] = (report.matid.distribution[m] || 0) + c; }
       tris += triCountP;
       const y = topY(p);
       for (let i = 0; i < 3; i++) {
@@ -137,10 +129,36 @@ async function normalize({ sources, bands, out }) {
         max[i] = Math.max(max[i], y.max[i]);
       }
     }
-    const node = doc.createNode(src.nodeName).setMesh(mesh).setTranslation(0, 0, 0);
+    const prim = doc.createPrimitive();
+    const tag = src.nodeName;
+    merged.POSITION = new Float32Array(merged.POSITION);
+    for (const sem of ['NORMAL', 'TEXCOORD_0']) {
+      const a = primitives[0].getAttribute(sem);
+      if (!a) continue;
+      const Ctor = a.getArray().constructor;
+      prim.setAttribute(sem, doc.createAccessor(`${tag}_${sem}`).setType(a.getType())
+        .setArray(new Ctor(merged[sem])).setBuffer(buffer));
+    }
+    prim.setAttribute('POSITION', doc.createAccessor(`${tag}_POSITION`).setType('VEC3')
+      .setArray(merged.POSITION).setBuffer(buffer));
+    prim.setAttribute('_MATID', doc.createAccessor(`${tag}_MATID`).setType('SCALAR')
+      .setArray(new Float32Array(merged._MATID)).setBuffer(buffer));
+    prim.setIndices(doc.createAccessor(`${tag}_IDX`).setType('SCALAR')
+      .setArray(new Uint32Array(merged.index)).setBuffer(buffer));
+    prim.setMaterial(null); // the kit has ONE shared material; merge assigns it
+    mesh.addPrimitive(prim);
+    report.matid.primitives += 1;
+    void comps;
+    const node = doc.createNode(src.nodeName).setMesh(mesh);
     scene.addChild(node);
+    touched.push(node);
     report.nodes.push({ name: src.nodeName, tris, primitives: mesh.listPrimitives().length, min, max });
   }
+
+  // Forma exports world positions for every block, so the geometry can sit on whichever node
+  // `kit.json` names. Every source stays its OWN node (`<name>` / `<name>_lod1`); extra root
+  // nodes under one name would make the bundle's name-keyed lookup ambiguous.
+  void touched;
 
   await doc.transform(dedup());
   report.materials = doc.getRoot().listMaterials().length;

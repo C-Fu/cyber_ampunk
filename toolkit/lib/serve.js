@@ -13,6 +13,178 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 
+// `PROBE` here mirrors tools/landmarks/data.js (the source of truth). It is duplicated rather
+// than required because the static server has no dependency on the modding tooling and must load
+// even when `tools/` is absent; `tools/check-probe.js` asserts the two agree.
+const PROBE = { camera: 'Zk', scene: 'xg' };
+const PROBE_URL = '/__lm-probe.js';
+
+// Compose the probe entry. Everything the capture needs lives in the closure of the app's boot
+// main: the render camera (\`const e=oie()\`) and the frame loop. Neither is reachable from the
+// window, the scene graph or three's devtools hook (Camera never announces itself, and the camera
+// is not a child of the world scene). The probe therefore adds ONE module-scope export — the boot
+// main — plus a claim mark on the entry's boot statement, and nothing else:
+//
+//   before: const tk=Fee();Mce(tk).catch(r=>{…
+//   after : const tk=Fee();__lmClaim(false),(__lmArm(),__lmClaim=null),__lmMain=Mce;Mce(tk).catch(…
+//
+// \`__lmClaim(false)\` is the PLAYER's claim and runs first (the entry is an ES module; the probe
+// payload is appended after it). The probe's \`__lmClaim(true)\` supersedes it only when it replays
+// the boot: exactly one camera is ever under capture control, and the loser's app stops on its
+// next animation frame. \`__lmArm\` is the boot camera factory under capture: a plain function
+// (created only after the page declares probe mode) that yields a stand-in camera which records
+// itself on construction and then hands the real instance back.
+//
+// Every anchor is required: if the bundle's text moves (a live-site rebuild) the probe refuses to
+// serve with a loud \`probe:\` error rather than capturing nothing.
+const ENTRY_BOOT = 'const tk=Fee();Mce(tk).catch(';
+// Through the chain the camera really is: the boot calls the factory, the factory constructs a
+// PerspectiveCamera, which extends Camera. Both are instrumented (plain functions from a
+// function declaration, so live binding is not an issue for them).
+const CAMERA_FACTORY_RE = /\bfunction ([A-Za-z_$][\w$]*)\(\)\{const [A-Za-z_$][\w$]*=new ([A-Za-z_$][\w$]*)\(NP,window\.innerWidth\//;
+// The boot main: async function <name>(<loader>){…<loader>.setProgress(.03),<loader>.setStatus("BOOTING SCENE")
+const MAIN_RE = /\basync function ([A-Za-z_$][\w$]*)\(([A-Za-z_$][\w$]*)\)\{[\s\S]{0,600}?\.setProgress\(\.03\),[A-Za-z_$][\w$]*\.setStatus\("BOOTING SCENE"\)/;
+// The frame step that carries the render camera into the pipeline.
+const ONSTEPDOWN_RE = /\bonStepDown:\(([\w$]+),([\w$]+)\)=>\{/;
+// The boot main's final call (after the world loaded, the intro ran and the loop started).
+const INSPECTOR_TAIL = 'M.bootstrapInspector(R.settingsPanel)';
+// The frame step calls `onFrame` (HUD update) exactly once; the pin is applied right after it.
+const ONFRAME_CALL = 'u==null||u(A)';
+// The frame's render call — a capture is only "drawn" once this runs with the pin armed.
+const POST_RENDER = '(G=l==null?void 0:l())==null||G.update(),i.render()';
+
+// The page-side payload: declares probe mode, then defines the hook.
+// The page-side payload (served as \`init\`): declares probe mode, then defines the hook.
+//   - \`__lmClaim\` is resolved by the composed entry: the player's claim runs first (module eval),
+//     the probe's second (replay). The newest claim wins; the older one's loop stops on its next
+//     frame, so only one app ever owns the camera.
+//   - \`__lmArm\` yields a stand-in boot camera that records the real instance on construction and
+//     on every subsequent world-matrix update.
+function payload(factoryName, classNames, mainName) {
+  return [
+    '/* probe mode: capture hook for the app boot main, see toolkit/lib/serve.js */',
+    'window.__lmProbeMode=true;',
+    'const __lmHook=window.__lmHook;',
+    '__lmHook.armed=false;__lmHook.camera=null;',
+    // The hook is bound from the entry body itself: `var __lmHook=window.__lmHook` there is a
+    // module binding, in scope for the exported boot main.
+    '__lmHook.className=' + JSON.stringify(classNames.persp) + ';',
+    // Liveness: `live` is raised by the boot main's very last statement (the world has loaded,
+    // the intro has run and the render loop is started) — the same moment the player sees the
+    // game, so a screenshot can never be taken of a loader. `scene` records the live scene there.
+    '__lmHook.renderer=null;__lmHook.scene=null;__lmHook.live=false;',
+    // The pin holds a capture pose across the frame that is drawn: the director would overwrite it
+    // every step, so the frame step re-applies `pin` to `pinCam` right before the frame lands.
+    '__lmHook.pin=null;__lmHook.pinCam=null;__lmHook.rendered=false;',
+  ].join('\n');
+}
+
+function buildProbe(root) {
+  const assetsDir = path.join(root, 'assets');
+  if (!fs.existsSync(assetsDir)) return { error: 'probe: no assets/ directory' };
+  const entries = fs.readdirSync(assetsDir).filter((n) => /^index-.*\.js$/.test(n));
+  if (entries.length !== 1) return { error: 'probe: expected one entry chunk, found ' + entries.length };
+  const entry = path.join(root, 'assets', entries[0]);
+  const base = fs.readFileSync(entry, 'utf8');
+
+  const at = base.lastIndexOf('export{');
+  const end = at < 0 ? -1 : base.indexOf('}', at);
+  if (at < 0 || end < 0) return { error: 'probe: entry has no final export{…} list' };
+  if (base.includes('__lmMain')) return { error: 'probe: entry already composed' };
+
+  const factory = CAMERA_FACTORY_RE.exec(base);
+  if (!factory) return { error: 'probe: boot camera factory not found (bundle reordered?)' };
+  const main = MAIN_RE.exec(base);
+  if (!main) return { error: 'probe: boot main not found (bundle reordered?)' };
+  if (!ONSTEPDOWN_RE.test(base)) return { error: 'probe: frame step handler not found (bundle reordered?)' };
+  const factoryName = factory[1];
+  const perspName = factory[2];
+  const mainName = main[1];
+  if (factoryName === mainName) return { error: 'probe: boot main and camera factory share a name' };
+  // The Camera class the perspective camera extends.
+  const camRe = new RegExp('\\bclass ' + perspName + ' extends ([A-Za-z_$][\\w$]*)');
+  const camM = camRe.exec(base);
+  if (!camM) return { error: 'probe: camera base class not found (bundle reordered?)' };
+  const cameraName = camM[1];
+  // The cache rewrite makes scopes interchangeable: this shape must also select the boot main
+  // when the probe entry itself is composed (the boot statement is then `Mce`s only).
+  const mainAt = base.indexOf('async function ' + mainName + '(');
+  if (mainAt < 0 || base.indexOf('async function ' + mainName + '(', mainAt + 1) >= 0) {
+    return { error: 'probe: boot main declaration not found exactly once (bundle reordered?)' };
+  }
+  const boot = ENTRY_BOOT.replace('Mce(', mainName + '(');
+  const bootAt = base.indexOf(boot);
+  if (bootAt < 0 || base.indexOf(boot, bootAt + 1) >= 0) return { error: 'probe: bootstrap statement not found exactly once (bundle reordered?)' };
+  // Everything before the final top-level `export{…}` is the module body — that is where the
+  // hook must live, because a binding declared after an export statement is not in scope.
+  // Only the BODY is edited: every edit keeps the export list (and its closing statements)
+  // byte-identical, so the cuts above can never move.
+  const body = base.slice(0, at);
+  if (body.includes('__lmHook')) return { error: 'probe: entry already composed' };
+
+  // The camera call: `const e=<factory>(),` right after the boot progress marks. It is the only
+  // place the game creates its camera, and it is replaced by one expression that stores the
+  // camera in the hook and then yields it — evaluation order is unchanged, so the boot is not.
+  const camCall = 'const e=' + factoryName + '(),';
+  if (body.split(camCall).length !== 2) return { error: 'probe: boot camera call not found exactly once (bundle reordered?)' };
+  // World liveness: the LAST statement of the boot main is the inspector bootstrap — it runs only
+  // after the world loaded, the intro ran, and the render loop started. Recording the scene
+  // there is the one signal that cannot be faked by shader warm-up or an early frame.
+  if (body.split(INSPECTOR_TAIL).length !== 2) return { error: 'probe: boot tail not found exactly once (bundle reordered?)' };
+  // The frame step: the director writes the camera every step, so the pin is re-applied right
+  // after `onFrame` (HUD) and before the render — the last write of the transform the renderer
+  // uses. It does nothing unless the capture armed it. A frame that renders with the pin armed
+  // sets `rendered`, so the capture can wait for the framed pose to reach the screen.
+  const stepM = ONSTEPDOWN_RE.exec(body);
+  if (!stepM) return { error: 'probe: frame step handler not found (bundle reordered?)' };
+  if (body.split(stepM[0]).length !== 2) return { error: 'probe: frame step handler not unique (bundle reordered?)' };
+  if (body.split(ONFRAME_CALL).length !== 2) return { error: 'probe: frame step body not found exactly once (bundle reordered?)' };
+  if (body.split(POST_RENDER).length !== 2) return { error: 'probe: render call not found exactly once (bundle reordered?)' };
+  const EDITS = [
+    [camCall, 'const e=(__lmHook.camera=' + factoryName + '(),__lmHook.camera),'],
+    [INSPECTOR_TAIL, '__lmHook.scene=s,__lmHook.live=true,' + INSPECTOR_TAIL],
+    [ONFRAME_CALL, ONFRAME_CALL +
+      ',__lmHook.pin&&(__lmHook.pinCam.position.set(__lmHook.pin[0],__lmHook.pin[1],__lmHook.pin[2]),' +
+      '__lmHook.pinCam.up.set(0,1,0),__lmHook.pinCam.lookAt(__lmHook.pin[3],__lmHook.pin[4],__lmHook.pin[5]),' +
+      '__lmHook.pinCam.updateMatrixWorld(true))'],
+    [POST_RENDER, POST_RENDER + ',__lmHook.pin&&(__lmHook.rendered=true)'],
+  ];
+  const atBoot = boot.replace('Fee()', 'Fee();var __lmMain=' + mainName + ';__lmClaim(false);');
+  // The splice runs FIRST, on the exact text the offset was measured on; the edits follow, and
+  // every pattern is verified unique and outside the mark beforehand, so none can touch it.
+  let sliced = base.slice(0, bootAt) + atBoot + base.slice(bootAt + boot.length);
+  if (sliced.length !== base.length + atBoot.length - boot.length) return { error: 'probe: bootstrap splice failed' };
+  for (const [from, to] of EDITS) {
+    sliced = sliced.split(from).join(to);
+  }
+  if (sliced.split(atBoot).length !== 2) return { error: 'probe: edits disturbed the bootstrap mark' };
+  const injectedBody = sliced;
+  // The export list is located in the EDITED text (edits are length-changing).
+  const expAt = injectedBody.lastIndexOf('export{');
+  const expEnd = expAt < 0 ? -1 : injectedBody.indexOf('}', expAt);
+  if (expAt < 0 || expEnd < 0) return { error: 'probe: edited body has no final export{…} list' };
+  // Ownership: the probe runs first (it is a preceding import) and installs the capture hook on
+  // `window`; the entry body below makes the player's claim, and the probe's claim (already made)
+  // keeps the hook armed for the single capture of the boot camera.
+  const source =
+    'var __lmMain;window.__lmClaim=window.__lmClaim||function(r){window.__lmOwner=r?"probe":"player"};' +
+    'var __lmHook=window.__lmHook;' +
+    'if(window.__lmProbeMode)window.__lmClaim(true);else window.__lmClaim(false);\n' +
+    // The export list is cut from the EDITED text: every edit changed the offsets after it.
+    injectedBody.slice(0, expAt) +
+    injectedBody.slice(expAt, expEnd) +
+    ',__lmMain,__lmHook' +
+    injectedBody.slice(expEnd);
+
+  return {
+    entry,
+    source: '/* probe mode: deployed entry verbatim + capture hook, served in memory */\n' + source,
+    module: '/* probe mode: re-exports the entry\'s boot main and hook */\nexport{__lmMain,__lmHook}from' + JSON.stringify('/assets/' + entries[0]) + ';\n',
+    init: payload(factoryName, { camera: cameraName, persp: perspName }, mainName),
+    url: PROBE_URL,
+    anchors: { factory: factoryName, camera: cameraName, persp: perspName, main: mainName },
+  };
+}
 const MIME = {
   '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.html': 'text/html',
   '.json': 'application/json', '.webmanifest': 'application/manifest+json',
@@ -46,7 +218,7 @@ function latestBuild() {
   return entries.length ? path.join(builds, entries[0].n) : null;
 }
 
-function serve(dirArg, portArg, hostArg) {
+function serve(dirArg, portArg, hostArg, probeArg) {
   const dir = dirArg || latestBuild();
   if (!dir || !fs.existsSync(dir)) {
     return { ok: false, error: dir ? `directory not found: ${dir}` : 'no directory given and no builds/ found' };
@@ -60,6 +232,17 @@ function serve(dirArg, portArg, hostArg) {
   }
 
   const indexPath = path.join(root, 'index.html');
+
+  // --probe: read-only inspection seam for the landmark capture. The served entry keeps every
+  // byte of the deployed game, followed by a second module whose static `import{}` names the
+  // bundle's minified camera class and whose `export` re-exports it. The game executes
+  // identically (the appended code only reads bindings); only the module's export surface grows,
+  // and only while this flag is on. Off by default, so the stateless serve contract and
+  // `verify` are unaffected.
+  // Probe composition below.
+  const probeOn = probeArg === true || probeArg === 'true';
+  const probe = probeOn ? buildProbe(root) : null;
+  if (probe && probe.error) return { ok: false, dir: root, port, error: probe.error };
 
   const server = http.createServer((req, res) => {
     const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
@@ -116,6 +299,18 @@ function serve(dirArg, portArg, hostArg) {
     // untouched by the whitelist above; the only containment guard is the root
     // prefix (string-resolved, and again against the realpath when the file exists).
     if (!withinRoot(f) || (fs.existsSync(f) && !withinRoot(fReal))) { res.writeHead(403); res.end(); return; }
+    // Probe mode: the camera re-export module is composed on demand from the served entry.
+    if (probe && p === PROBE_URL) {
+      res.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' });
+      res.end(probe.module);
+      return;
+    }
+    // Probe mode: the entry module is served from memory (deployed bytes + camera re-export).
+    if (probe && fs.existsSync(f) && fReal.toLowerCase() === probe.entry.toLowerCase()) {
+      res.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' });
+      res.end(probe.source);
+      return;
+    }
     fs.readFile(f, (err, data) => {
       if (err) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('404 ' + p); return; }
       res.writeHead(200, {
@@ -142,6 +337,10 @@ function serve(dirArg, portArg, hostArg) {
       // needs to close it). Non-enumerable so the `toolkit serve` startup JSON is
       // byte-identical to before.
       Object.defineProperty(startup, 'server', { value: server, enumerable: false });
+      // Probe mode: the served entry and the payload its capture hook needs. Enumerable, so the
+      // `toolkit serve --probe` startup object tells the caller exactly which bindings the
+      // bundle resolved and where the hook lives.
+      if (probe) Object.defineProperty(startup, 'probe', { value: probe, enumerable: true });
       resolve(startup);
     });
   });
