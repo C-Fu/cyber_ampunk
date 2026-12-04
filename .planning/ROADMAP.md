@@ -9,9 +9,9 @@
 
 | # | Phase | Goal | Requirements | Status |
 |---|---|---|---|---|
-| 10 | Boot Foundation: Stateless Serve & Import-Once Title | Title paints with zero 3D/map work; choosing a world is one document load that deterministically lands in the chosen world, labelled ENTER AMPUNK | BOOT-01, BOOT-02, BOOT-03, BOOT-06, BRAND-01, BRAND-02, BRAND-03 | Not started |
+| 10 | Boot Foundation: Stateless Serve & Import-Once Title | Title paints with zero 3D/map work; choosing a world is one document load that deterministically lands in the chosen world, labelled ENTER AMPUNK | BOOT-01, BOOT-02, BOOT-03, BOOT-06, BRAND-01, BRAND-02, BRAND-03 | Complete (verified) |
 | 11 | Boot Verification Contract | The new title-first boot is an automated, regressible contract — no 3D before pick, exactly one map fetch after, audio running, both worlds still play | BOOT-04, BOOT-05, VER-01, VER-02, VER-05 | Not started |
-| 12 | forma Adoption & Landmark Kit | forma replaces Blender as the authoring tool; five KL landmarks are authored, merged into the kit and placed within bounds with regenerated minimap/landuse | TOOL-01, TOOL-02, TOOL-03, TOOL-04, LANDMARK-01, LANDMARK-02, LANDMARK-03, LANDMARK-04, LANDMARK-05, LANDMARK-06, VER-06 | Not started |
+| 12 | forma Adoption & Landmark Kit | forma replaces Blender as the authoring tool; five KL landmarks are authored, merged into the kit and placed within bounds with regenerated minimap/landuse | TOOL-01, TOOL-02, TOOL-03, TOOL-04, LANDMARK-01, LANDMARK-02, LANDMARK-03, LANDMARK-04, LANDMARK-05, LANDMARK-06, VER-06 | Complete (verified 10/10) |
 | 13 | Density Polish, Motion & Budget Verification | The district reads as dense cyberpunk KL — signage, variation, LRT detail with moving trains, props — proven within draw-call budget and screenshot-verified | DENSITY-01, DENSITY-02, DENSITY-03, DENSITY-04, DENSITY-05, VER-03, VER-04 | Not started |
 
 ---
@@ -81,7 +81,7 @@
 |-------|----------------|--------|-----------|
 | 10. Boot Foundation | 4/4 | Complete | 2026-12-03 |
 | 11. Boot Verification Contract | 0/TBD | Not started | - |
-| 12. forma Adoption & Landmark Kit | 0/TBD | Not started | - |
+| 12. forma Adoption & Landmark Kit | 5/5 | Complete 2026-12-04 | - |
 | 13. Density Polish, Motion & Budget Verification | 0/TBD | Not started | - |
 
 ## Coverage
