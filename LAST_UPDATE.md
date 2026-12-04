@@ -27,7 +27,7 @@ when this file was written. It is working directly in the repo. On resume:
 |---|---|
 | **10** Boot Foundation — Stateless Serve & Import-Once Title | ✅ Complete, verified, code-reviewed, 7 findings fixed |
 | **11** Boot Verification Contract | ✅ Complete, verified, code-reviewed, blocker + 8 warnings fixed (10/10 gate) |
-| **12** forma Adoption & Landmark Kit | 🔄 **Plans 12-01..12-04 committed; 12-05 in progress (uncommitted)** |
+| **12** forma Adoption & Landmark Kit | ✅ **Complete + verified** (`12-VERIFICATION.md` status: passed) — review pending |
 | **13** Density Polish, Motion & Budget Verification | 📝 Context captured (`13-CONTEXT.md`), **not planned, not executed** |
 
 ### Phase 12 progress detail
@@ -43,7 +43,21 @@ when this file was written. It is working directly in the repo. On resume:
 
 ---
 
-## 2. Open decisions / constraints the resume must honour
+## 2. Resume status update (2026-12-04, after the restart)
+
+**Phase 12 finished and the working tree is clean** (commits `afebb56`, `cd7935e`). The §3
+snapshot below is historical — nothing is uncommitted any more, and `LAST_UPDATE.md` §5's resume
+prompt is no longer needed.
+
+Phase 12 gate evidence: `run-verify-gate.js` 10/10 PASS · `check-landmarks --all
+--strict-ground` 9/9 · pack-time name resolution with negative fixtures · minimap/landuse
+consistency 9/9 · `check:capture` unmutated 333/333.
+
+**Next action: code review Phase 12, then plan Phase 13.** See §6.
+
+---
+
+## 2b. Original constraints (still binding)
 
 From `.planning/phases/12-forma-adoption-landmark-kit/12-CONTEXT.md` (D-01..D-14):
 
