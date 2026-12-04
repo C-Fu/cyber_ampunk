@@ -78,12 +78,16 @@ function overlaps(a, b) {
 function main() {
   const mod = arg('--mod', 'mods/ampang');
   const build = arg('--build', null);
-  const expect = String(arg('--expect', '')).split(',').map((s) => s.trim()).filter(Boolean);
-  const failOnly = Boolean(arg('--fail-only', null)) || process.argv.includes('--fail-only');
-  if (!expect.length) { console.error('usage: node tools/check-landmarks.js --expect a,b,c [--build <dir>]'); process.exit(2); }
+  let expect = String(arg('--expect', '')).split(',').map((s) => s.trim()).filter(Boolean);
+  if (process.argv.includes('--all')) expect = LM.allNames();
+  if (!expect.length) { console.error('usage: node tools/check-landmarks.js --expect a,b,c | --all [--strict-ground] [--build <dir>]'); return 2; }
   // eslint-disable-next-line global-require
   return mainAsync();
 }
+
+// The strict gate (LANDMARK-06) lands every LOD within 1 cm of the ground plane; the default
+// keeps the 1.5 m tolerance the twins' captured base pads need.
+const GROUND_TOL = { strict: 0.01, default: 1.5 };
 
 // Decoded local Y of a node's mesh (KHR_mesh_quantization + meshopt applied).
 async function decodedYExtent(glbPath, nodeName) {
@@ -114,9 +118,11 @@ async function decodedYExtent(glbPath, nodeName) {
 async function mainAsync() {
   const mod = arg('--mod', 'mods/ampang');
   const build = arg('--build', null);
-  const expect = String(arg('--expect', '')).split(',').map((s) => s.trim()).filter(Boolean);
+  let expect = String(arg('--expect', '')).split(',').map((s) => s.trim()).filter(Boolean);
+  if (process.argv.includes('--all')) expect = LM.allNames();
   const failOnly = Boolean(arg('--fail-only', null)) || process.argv.includes('--fail-only');
-  if (!expect.length) { console.error('usage: node tools/check-landmarks.js --expect a,b,c [--build <dir>]'); process.exit(2); }
+  const groundTol = process.argv.includes('--strict-ground') ? GROUND_TOL.strict : GROUND_TOL.default;
+  if (!expect.length) { console.error('usage: node tools/check-landmarks.js --expect a,b,c | --all [--strict-ground] [--build <dir>]'); process.exit(2); }
 
   const cityDir = path.join(mod, 'overlay', 'models', 'game', 'city');
   const kit = readJson(path.join(cityDir, 'kit.json'));
@@ -130,6 +136,7 @@ async function mainAsync() {
   const placements = (map.landmarks || {}).placements || [];
   const failures = [];
   const landmarks = [];
+  const records = new Map(); // name -> {lodNodes, glbNodes} collected while resolving
   const boxes = []; // {name, min, max} for the clearance check
 
   // Placement row per asset name (first match).
@@ -169,6 +176,10 @@ async function mainAsync() {
       resolved.lodNodes = lods.length > 0 && allNodes;
       resolved.glbNode = resolved.lodNodes;
       resolved.matid = allMatid;
+      records.set(name, {
+        lodNodes: lods.map((l) => l.node),
+        glbNodes: lods.map((l) => l.node).filter((ln) => { const n = nodeByName.get(ln); return n && n.mesh !== undefined; }),
+      });
 
       // Tri budget from the declared LOD tris (lod0 = first, lod1 = second).
       const declared = [...lods.map((l) => l.tris || 0)].sort((a, b) => b - a);
@@ -216,8 +227,8 @@ async function mainAsync() {
           // already reported above
         } else {
           const lowest = lowestLod;
-          groundContact = lowest >= groundY - 1.5 && lowest <= groundY + 1.5;
-          if (!groundContact) failures.push({ name, check: 'groundContact', message: `lowest point lands at y=${lowest.toFixed(3)} (want groundY ${groundY} ± 1.5); per-LOD ${lodLowest.map((v) => v.toFixed(2)).join(',')}` });
+          groundContact = lowest >= groundY - groundTol && lowest <= groundY + groundTol;
+          if (!groundContact) failures.push({ name, check: 'groundContact', message: `lowest point lands at y=${lowest.toFixed(3)} (want groundY ${groundY} ± ${groundTol}); per-LOD ${lodLowest.map((v) => v.toFixed(2)).join(',')}` });
         }
 
         // Bounds: the placed footprint must be inside bounds ± 20 m. A `mountain` is a
@@ -251,6 +262,23 @@ async function mainAsync() {
     landmarks.push({ name, resolved, groundContact, inBounds, tris, placement: drag, hullOverlaps: [] });
   }
 
+  // The per-name record the verification report cites: four name spaces, the material in
+  // place of a glb node, ground, bounds and budget. `sharedMaterial` reads the primitive's
+  // own material OR the _MATID the bundle's processor consumes - a forma landmark is
+  // material-less by design and carries _MATID instead (12-01's contract).
+  for (const row of landmarks) {
+    const rec = records.get(row.name) || {};
+    row.tower = row.resolved.tower;
+    row.lodNodes = rec.lodNodes || [];
+    row.mapAsset = row.resolved.mapAsset;
+    row.glbNodes = rec.glbNodes || [];
+    row.matid = row.resolved.matid;
+    row.sharedMaterial = row.matid;
+    row.minY = row.placement ? Number(row.placement.worldAabb.min[1].toFixed(3)) : null;
+    row.footprintInBounds = row.inBounds;
+    row.checks = failures.filter((f) => f.name === row.name).map((f) => f.check);
+  }
+
   // Clearance: landmark footprints must not overlap each other. Two exceptions are
         // DELIBERATE and declared in the table (`kind`):
         //   - the twins are one plaza pair and may touch each other;
@@ -282,4 +310,74 @@ async function mainAsync() {
   return ok ? 0 : 1;
 }
 
-main().then((code) => process.exit(code), (e) => { console.error('HARNESS ERROR:', e); process.exit(2); });
+if (require.main === module) main().then((code) => { process.exitCode = code; }, (e) => { console.error('HARNESS ERROR:', e); process.exitCode = 2; });
+
+// Pack-time resolution (LANDMARK-06): the SAME four-way rule `mainAsync` enforces on a build,
+// run against the mod's OWN overlay files, so a pack cannot ship a dangling landmark name or a
+// landmark whose geometry has no _MATID. Never requires a browser or the table's GLBs.
+//   resolveLandmarks({ modDir }) -> { ok, landmarks, failures }
+function resolveLandmarks({ modDir = 'mods/ampang' } = {}) {
+  const cityDir = path.join(modDir, 'overlay', 'models', 'game', 'city');
+  const kitPath = path.join(cityDir, 'kit.json');
+  const glbPath = path.join(cityDir, 'kit.glb');
+  const mapsDir = path.join(modDir, 'overlay', 'maps');
+  // A mod without landmark data is not a landmark mod: absence stays ok.
+  if (!fs.existsSync(kitPath) || !fs.existsSync(mapsDir)) return { ok: true, landmarks: [], failures: [], skipped: 'no kit.json / maps' };
+  let kit;
+  try { kit = readJson(kitPath); } catch (e) { return { ok: false, landmarks: [], failures: [{ check: 'kit', message: `kit.json: ${e.message}` }] }; }
+  let glb = null;
+  if (fs.existsSync(glbPath)) {
+    try { glb = readGlbJson(glbPath); } catch (e) { return { ok: false, landmarks: [], failures: [{ check: 'glb', message: `kit.glb: ${e.message}` }] }; }
+  }
+  const nodeByName = new Map(((glb && glb.nodes) || []).map((n) => [n.name, n]));
+  const towers = kit.towers || [];
+  const failures = [];
+  const landmarks = [];
+  for (const dir of fs.readdirSync(mapsDir, { withFileTypes: true }).filter((d) => d.isDirectory())) {
+    const mapPath = path.join(mapsDir, dir.name, 'map.json');
+    if (!fs.existsSync(mapPath)) continue;
+    let map;
+    try { map = readJson(mapPath); } catch (e) { failures.push({ world: dir.name, check: 'map', message: `map.json: ${e.message}` }); continue; }
+    const assets = (map.landmarks && map.landmarks.assets) || [];
+    const placements = (map.landmarks && map.landmarks.placements) || [];
+    const towerNames = new Set(towers.map((t) => t.name));
+    for (const name of assets) {
+      const row = { world: dir.name, name, inKit: towerNames.has(name), placed: false, lodNodes: [], matid: false };
+      const t = towers.find((x) => x.name === name);
+      if (!t) {
+        failures.push({ world: dir.name, name, check: 'tower', message: `map.landmarks.assets lists "${name}" but kit.json towers[] does not (the bundle would null the whole landmark set)` });
+      } else {
+        row.lodNodes = (t.lods || []).map((l) => l.node);
+        let allNodes = row.lodNodes.length > 0;
+        let allMatid = true;
+        for (const ln of row.lodNodes) {
+          const n = nodeByName.get(ln);
+          if (!n || n.mesh === undefined) { allNodes = false; failures.push({ world: dir.name, name, check: 'glbNode', message: `lods[].node "${ln}" missing from kit.glb` }); continue; }
+          const prims = (glb.meshes[n.mesh] || {}).primitives || [];
+          if (!prims.length || !prims.every((p) => p.attributes && p.attributes._MATID !== undefined)) {
+            allMatid = false;
+            failures.push({ world: dir.name, name, check: 'matid', message: `"${ln}" has a primitive without _MATID (the geometry processor reads it unconditionally)` });
+          }
+        }
+        row.matid = allMatid && allNodes;
+      }
+      for (let i = 0; i < placements.length; i += 6) if (assets[placements[i]] === name) { row.placed = true; break; }
+      if (!row.placed) failures.push({ world: dir.name, name, check: 'placement', message: 'listed in map.landmarks.assets with no stride-6 placement' });
+      landmarks.push(row);
+    }
+    // The reverse direction: every landmark-class name in the kit must be placed. The kit's
+    // towers[] is the capture's city-kit gallery (all 61 entries) plus these nine, so the
+    // landmark names are exactly the table's - the same roster `--all` uses.
+    for (const t of towers) {
+      if (LM.byName(t.name) && !assets.includes(t.name)) {
+        failures.push({ world: dir.name, name: t.name, check: 'mapAsset', message: `kit.json towers[] carries the landmark "${t.name}" but map.landmarks.assets does not place it` });
+      }
+    }
+  }
+  if (!glb && towers.some((t) => (t.lods || []).length) && landmarks.length) {
+    failures.push({ check: 'glb', message: 'kit.glb is missing, so no _MATID can be proven' });
+  }
+  return { ok: failures.length === 0, landmarks, failures };
+}
+
+module.exports = { resolveLandmarks, mainAsync, readGlbJson, GROUND_TOL };

@@ -4242,71 +4242,71 @@
    ]
   },
   {
-   "name": "sign_lrt_cempaka",
-   "source": "sign_lrt_cempaka",
-   "width": 54,
-   "depth": 32.6,
-   "height": 17.1,
+   "name": "twr_lrt_cempaka",
+   "source": "twr_lrt_cempaka",
+   "width": 55.1,
+   "depth": 37.2,
+   "height": 21.8,
    "hull": [
     [
-     -27,
+     -27.55,
      0,
-     -16.3,
-     27,
-     17.4,
-     16.3
+     -18.6,
+     27.55,
+     21.8,
+     18.6
     ]
    ],
    "lods": [
     {
-     "node": "sign_lrt_cempaka",
-     "tris": 2636
+     "node": "twr_lrt_cempaka",
+     "tris": 3132
     }
    ]
   },
   {
-   "name": "sign_lrt_cahaya",
-   "source": "sign_lrt_cahaya",
-   "width": 54,
-   "depth": 32.6,
-   "height": 17.1,
+   "name": "twr_lrt_cahaya",
+   "source": "twr_lrt_cahaya",
+   "width": 55.1,
+   "depth": 37.2,
+   "height": 21.8,
    "hull": [
     [
-     -27,
+     -27.55,
      0,
-     -16.3,
-     27,
-     17.4,
-     16.3
+     -18.6,
+     27.55,
+     21.8,
+     18.6
     ]
    ],
    "lods": [
     {
-     "node": "sign_lrt_cahaya",
-     "tris": 2524
+     "node": "twr_lrt_cahaya",
+     "tris": 2972
     }
    ]
   },
   {
-   "name": "sign_lrt_pandan_indah",
-   "source": "sign_lrt_pandan_indah",
-   "width": 54,
-   "depth": 32.6,
-   "height": 17.1,
+   "name": "twr_lrt_pandan_indah",
+   "source": "twr_lrt_pandan_indah",
+   "width": 55.1,
+   "depth": 37.2,
+   "height": 21.8,
    "hull": [
     [
-     -27,
+     -27.55,
      0,
-     -16.3,
-     27,
-     17.4,
-     16.3
+     -18.6,
+     27.55,
+     21.8,
+     18.6
     ]
    ],
    "lods": [
     {
-     "node": "sign_lrt_pandan_indah",
-     "tris": 3518
+     "node": "twr_lrt_pandan_indah",
+     "tris": 3480
     }
    ]
   },

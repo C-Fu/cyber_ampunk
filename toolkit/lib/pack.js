@@ -41,10 +41,24 @@ function pack(modDir) {
   if (issues.length) {
     return { ok: false, mod, files, error: `${issues.length} schema issue(s) in overlay data files`, issues };
   }
+  // LANDMARK-06 at pack time: the overlay's OWN landmark names must resolve through the same
+  // four-way rule the build gate uses (assets ↔ kit towers ↔ glb nodes ↔ _MATID ↔ placement).
+  // A mod with no landmark data packs as before.
+  const { resolveLandmarks } = require('../../tools/check-landmarks.js');
+  let landmarks = null;
+  try {
+    landmarks = resolveLandmarks({ modDir });
+  } catch (e) {
+    return { ok: false, mod, files, error: `landmark resolution crashed: ${e.message}`, failures: [{ check: 'crash', message: e.message }] };
+  }
+  if (landmarks && !landmarks.ok) {
+    return { ok: false, mod, files, error: 'landmark name resolution failed', failures: landmarks.failures };
+  }
   return {
     ok: true,
     mod,
     files,
+    landmarkRows: landmarks ? landmarks.landmarks.length : 0,
     validated: files.filter((f) => ['map.json', 'kit.json'].includes(path.basename(f.path))).map((f) => f.path),
   };
 }

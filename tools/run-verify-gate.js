@@ -117,7 +117,7 @@ async function runServeContract(dir) {
   const failedRows = results.filter((r) => r.verdict !== 'PASS');
   const verdict = !only ? (failedRows.length ? 'FAIL' : 'PASS') : 'PARTIAL';
   const out = {
-    gate: 'phase-11',
+    gate: 'two-world',
     verdict,
     rows: results,
     durationMs: Date.now() - started,

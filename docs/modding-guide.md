@@ -112,6 +112,39 @@ The forma MCP server (`forma-3d-mcp`) is registered **globally** in the user-lev
 config — `opencode mcp add forma -- npx -y -p forma-3d@0.4.2 forma-3d-mcp`; the repo does not
 depend on that registration.
 
+### Landmark signs: one primitive per node, one material per row
+
+Two engine facts shape every landmark script, and both cost a boot when violated:
+
+1. **One primitive per kit node.** The instancer culls each asset by
+   `geometries[0].boundingBox` and clones one instanced draw per geometry. forma exports one
+   primitive per MATERIAL, so a node with two materials produces a clone that reads a missing
+   box and the loader fails (`TypeError: … reading 'boundingBox'`, then "LINK FAILED"). One
+   material per exported part is the rule.
+2. **Rows are parts, not height bands.** Author one named part per kit row (`S_main`, `S_ice`,
+   `S_warm`, `S_red`, `S_name`, `S_legend`), each `| mat("kit_row", color=…)` with its own
+   near-distinct colour. `forma-build` assigns each part its row from `tools/landmarks/data.js`
+   `faces` and writes `_MATID.x`; the height bands are only a fallback.
+
+The LRT stations are generated, not hand-authored: `node tools/build-lrt-stations.js` writes
+`tools/landmarks/twr_lrt_<station>.forma` from `tools/landmarks/lrt-station.forma.tmpl` and the
+stroke font in `tools/landmarks/glyphs.js`. Edit the template or the font, never the generated
+`.forma`. Gates:
+
+| Gate | Proves |
+|---|---|
+| `npm run check:lrt` | bands (built GLB rows), names (sign is watertight, ≥1.4 m, centred), glyph legibility (no overpainted block) |
+| `npm run check:landmarks` | GLB node = `kit.json lods[].node` = `map.json landmarks.assets` = `kit.json towers[].name`, plus ground contact |
+| `npm run check:landmark-pack` | pack-time name resolution, including negative cases |
+| `npm run check:minimap-landmarks` | minimap + landuse regenerate from the same seed and show every landmark |
+| `node tools/check-map-bounds.js builds/ampang/maps/ampang/map.json` | placements stay inside bounds |
+
+Screenshot evidence comes from the game's own camera:
+`node tools/capture-landmarks.js --build builds/ampang --expect twr_lrt_cempaka --close 120:14:1:0 --bearing 0 --aim 196:15:-150`.
+`--close` needs `--aim` (the chase camera orbits a point, not the landmark), and `--bearing 0`
+looks north at the sign's face. Judge the PNGs in `builds/verify-artifacts/landmarks/` — a
+"PASS" only proves the landmark was in frame, not that its lettering read.
+
 ## Map system essentials
 
 - Landmarks are **kit tower entries**, not standalone GLBs: `map.json landmarks.assets` must name towers in `kit.json`; geometry must exist in `kit.glb` (add to the kit, don't ship separate files).

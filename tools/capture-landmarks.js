@@ -534,6 +534,13 @@ async function main() {
         const across = lb ? Math.max(lb.size[0], lb.size[2]) : Math.max(spanX, h);
         const cdEff = Number.isFinite(cd) && cd > 0 ? cd : Math.max(h * 1.05, across * 1.2, 45);
         const target2 = { x: p.x, y: groundY, z: p.z };
+        // `--aim x:y:z` aims the close shot at a point of the landmark (a gantry sign, a lit
+        // entrance) instead of its footprint centre, while the stand-off distance is unchanged.
+        const aim = arg('--aim', null);
+        if (aim) {
+          const [ax, ay, az] = String(aim).split(':').map(Number);
+          if ([ax, ay, az].every(Number.isFinite)) { target2.x = ax; target2.y = ay; target2.z = az; }
+        }
         let near = { camera: null, reason: 'close not attempted' };
         try {
           near = await focusLandmark(page, target2, {

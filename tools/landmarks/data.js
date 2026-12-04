@@ -7,27 +7,35 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 // PALETTE: the kit palette indices this table cites, snapshotted from the overlay
-// kit.json at authoring time. (index 0 = Black Painted Plaster [structure],
-// 1 = window, 16 = Blue_Neon.001 [dim neon], 24 = hull curtain wall [the kit's lit
-// rooms], 46 = Blue_Neon, 47 = Pink_Neon.)
+// kit.json at authoring time. (index 0 = Black Painted Plaster [structure], 1 = window,
+// 3 = room [the kit's warm room light, kind 1], 15 = Meshpart14Mtl [cyan neon, kind 2],
+// 16 = Blue_Neon.001 [dim neon], 20 = Meshpart22Mtl [magenta neon, kind 2],
+// 24 = hull curtain wall [warm light, kind 4], 46 = Blue_Neon, 47 = Pink_Neon,
+// 50 = (sign) [kind 0 matte: its colour comes from the albedo].)
 const PALETTE = {
   0: 'Black Painted Plaster',
   1: 'window',
+  3: 'room',
+  15: 'Meshpart14Mtl',
   16: 'Blue_Neon.001',
   24: 'hull curtain wall',
   46: 'Blue_Neon',
   47: 'Pink_Neon',
+  20: 'Meshpart22Mtl',
+  50: 'sign',
+  52: 'sign2',
+  35: 'bag',
+  51: 'Material.009',
+  22: 'Meshpart26Mtl',
 };
 
-// The LRT street set's band plan is shared by all three stations: the authoring template
-// (tools/landmarks/lrt-station.forma.tmpl) gives each part its kit material with forma's
-// `mat()`, and these slices carry it into the build. Both are written by
-// tools/build-lrt-stations.js BANDS, and tools/check-lrt-bands.js proves the two agree.
+// STATION_BANDS is the fallback only: the station template names every part's kit row with
+// forma's `mat()` (the table's `faces` map), so the slices here would only place a part that
+// carried no material at all.
 const STATION_BANDS = [
-  [0, 4.2, 0], // plinth
-  [4.2, 9.5, 24], // pillars, hall + mullions (the kit's lit rooms)
-  [9.5, 14.4, 46], // platform, side ears, edge strips, awning
-  [14.4, 18.0, 47], // fascia, gantry, name blade, letters, station code
+  [0, 4.2, 0], // plinth + stairs (plaster fallback)
+  [4.2, 9.5, 24], // the lit band (mullions / halo fallback)
+  [9.5, 26.0, 50], // the matte band (bed, board, letters fallback)
 ];
 
 // The two Petronas towers, reproduced verbatim from the captured overlay kit.json so
@@ -78,34 +86,57 @@ const KLCC_TOWERS = [
 // A three-station street set with one shared authoring script per name.
 function station({ label, x, z, rotY = 0, clearance = 46, tris = 0 }) {
   const slug = label.toLowerCase().replace(/\s+/g, '_');
-  const name = `sign_lrt_${slug}`;
+  const name = `twr_lrt_${slug}`;
   return {
-    // Authored box: x -27..27, z -16.3..16.3, 0..17.2 m (awning roof 14.6 m; the name blade
-    // stands on its pylons to 17.1 m). The station straddles its avenue: the blade is a
-    // street sign read across the road, not a tower.
+    // Authored box: x -27.55..27.55, depth -18.6..18.6, 0..21.8 m (forma's box convention is
+    // `box(x, depth, height)` with `at=(x, depth, height)`). A dark ribbed hall lifted over its
+    // street on four lit pillars, ice-blue neon mullions down a dark glass front, a sirih-tile
+    // red fascia under the slab, and a lit sign gantry whose white letters read the station name.
     //
-    // Bands are set by each primitive's TOP y (the kit's band test), so each slice holds the
-    // tops of exactly the parts meant for it; the authoring template carries the same plan as
-    // forma `mat()` calls. Measured tops:
-    //   plinth 4.2                                     -> 0  plaster
-    //   pillars 11.5, hall 9.02, mullions 8.91         -> 24 the kit's lit rooms
-    //   platform 12.7, side ears 10.05, strips 10.45,
-    //   awning 14.6                                    -> 46 blue neon
-    //   fascia 15.3, gantry 17.1, blade 17.1,
-    //   letters 16.2, station code 16.0                -> 47 pink neon
+    // The MATERIAL plan is authored per row, not banded: the template creates one named root per
+    // kit row and the exporter writes each root separately (forma's GLB carries one primitive
+    // per material over the whole mesh, so a merged export loses every row - see
+    // tools/landmarks/forma.js). Measured rows of the built GLB (tools/check-lrt-bands.js):
+    //   S_main -> 50 (sign)           the matte dark shell: plinth, hall, slab, gables, gantry;
+    //                                 its albedo is [0,0,0], so it is the darkest structure
+    //   S_ice  -> 15 Meshpart14Mtl    cyan neon lines: mullions, door lines, halo, crowns
+    //   S_warm -> 3  room             the kit's warm room light: thresholds, service windows, pillars
+    //   S_red  -> 52 sign2            the sirih fascia + the rule under the name (red, kind 0)
+    //   S_name -> 22 Meshpart26Mtl    white EMISSIVE sign row: the name and station code
+    // Every lit element is a thin line: a pale face >= ~10 m wide burns into a white slab through
+    // the city's bloom pass, so the corpus is matte and only lines carry light.
     name,
     kind: 'sign',
     source: name,
     script: `tools/landmarks/${name}.forma`,
     lod1Script: null,
     part: 'lrt_station',
-    width: 54,
-    depth: 32.6,
-    height: 17.1,
-    hull: [[-27, 0, -16.3, 27, 17.4, 16.3]],
+    width: 55.1,
+    depth: 37.2,
+    height: 21.8,
+    hull: [[-27.55, 0, -18.6, 27.55, 21.8, 18.6]],
     lods: [{ node: name, tris }],
     placement: { x, z, yOff: 0, scale: 1, rotY },
     palette: STATION_BANDS,
+    // `rows` names the per-row ROOTS the station script exports (each `.forma` root is exported
+    // separately because forma's GLB carries one primitive per material over the whole mesh -
+    // see tools/landmarks/forma.js); `faces` then maps each root's neutral `kit_row` material to
+    // its real palette row. The same order is the template's: main, ice, warm, red, name.
+    rows: ['S_main', 'S_ice', 'S_warm', 'S_red', 'S_name', 'S_legend'],
+    faces: {
+      S_main: 50,
+      S_ice: 15,
+      S_warm: 3,
+      S_red: 52,
+      // The name is a bright sign: kit row 51 (`Material.009`, kind 5) is the cyan-sign light the
+      // captured shop banners use (`text1/3/2`). Kind 3 (the default `Meshpart26Mtl`) STILL runs
+      // the building window shader, which chops the bars into window cells - the name reads as a
+      // streaky smear. Kind 5 is a clean glow.
+      S_name: 51,
+      // The service legend is its own lit row: the captured cyan `Blue_Neon` (kind 5), so the
+      // gate's one-root-one-row rule holds and the legend reads a step cooler than the name.
+      S_legend: 46,
+    },
     clearance,
   };
 }
@@ -224,7 +255,7 @@ const LANDMARKS = [
     z: -150,
     rotY: 0,
     clearance: 46,
-    tris: 2636,
+    tris: 3132,
   }),
   station({
     label: 'CAHAYA',
@@ -232,7 +263,7 @@ const LANDMARKS = [
     z: -150,
     rotY: 0,
     clearance: 46,
-    tris: 2524,
+    tris: 2972,
   }),
   station({
     label: 'PANDAN INDAH',
@@ -240,7 +271,7 @@ const LANDMARKS = [
     z: -150,
     rotY: 0,
     clearance: 52,
-    tris: 3518,
+    tris: 3480,
   }),
   {
     // Batu Caves: the limestone massif that closes the north end of the corridor. Authored
@@ -280,6 +311,12 @@ const LANDMARKS = [
 
 function byName(name) {
   return LANDMARKS.find((l) => l.name === name) || KLCC_TOWERS.find((t) => t.name === name) || null;
+}
+
+// Every landmark the table is responsible for, in table order (the twins first: they are
+// the captured pair the forma entries are placed against). This is the `--all` roster.
+function allNames() {
+  return [...KLCC_TOWERS.map((t) => t.name), ...LANDMARKS.map((l) => l.name)];
 }
 
 // kit.json-shaped entry (towers[] row) for a landmark. `tris` come from `lods`.
@@ -354,6 +391,7 @@ module.exports = {
   OVERLAY_KIT,
   PROBE,
   byName,
+  allNames,
   kitEntry,
   entryNames,
   placements,

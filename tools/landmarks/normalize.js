@@ -1,8 +1,7 @@
-// forma GLB → kit node normalizer. Reads one or more forma exports (each a single
-// `forma_mesh` node with one material per mat() band), keeps their primitives, drops
-// every material, renames the nodes to `<name>` / `<name>_lod1`, and writes `_MATID`
-// from the palette-band partition (band = [minY, maxY, kitPaletteIndex], matched on
-// the primitive's POSITION max.y in MODEL space). Output is one scene, one mesh per
+// forma GLB → kit node normalizer. Reads one or more forma exports, keeps their
+// primitives, drops every material, renames the nodes to `<name>` / `<name>_lod1`, and
+// writes `_MATID` from the palette-band partition (band = [minY, maxY, kitPaletteIndex],
+// matched on each TRIANGLE's centroid y in MODEL space). Output is one scene, one mesh per
 // LOD, one buffer, byte-deterministic (dedup only — meshopt/quantize stay in merge).
 // Uses @gltf-transform only; NEVER imports forma.
 //
@@ -50,6 +49,19 @@ function bandFor(bands, yMax) {
   return 0;
 }
 
+// Each forma primitive carries exactly ONE material (forma writes one primitive per `mat()`
+// call's name AND colour), so every triangle of that primitive takes the kit row its material
+// names - resolved through `rowOf`. forma's kit palette rows run COLOUR + (the material brings
+// its own colour and the base-colour factor is ignored), so two mat() calls with one name but
+// different colours are two materials of the same row. Returns -1 when the primitive has no
+// material (an un-matted part), which falls back to the y-band of the authored centroid.
+function faceMatid(prim, rowOf) {
+  const material = prim.getMaterial();
+  if (!material) return -1;
+  const id = rowOf(material.getName());
+  return id === undefined ? -1 : id;
+}
+
 function triCount(doc, primitive) {
   const idx = primitive.getIndices();
   if (idx) return Math.floor(idx.getCount() / 3);
@@ -57,7 +69,15 @@ function triCount(doc, primitive) {
 }
 
 // Normalize `sources` ([{file, nodeName}]) into one kit-ready GLB.
-async function normalize({ sources, bands, out }) {
+// `matNames`: optional { name: kitPaletteIndex } map - when given, every SOURCE NODE takes the
+// kit row its `nodeName` names (a per-row root: `S_name` -> 22) instead of the y-band of its
+// centroid. This is the only way to place two materials at the same height.
+// `sources[i].materialMark`: optional material name whose primitive is the source's own geometry
+// (a per-row root export; primitives of the other material names are skipped).
+async function normalize({ sources, bands, out, matNames }) {
+  // Row table lookup: first by the source NODE name, then by the forma material name.
+  const rowOfNode = (nodeName) => (matNames ? matNames[nodeName] : undefined);
+  const rowOf = (name) => (matNames ? matNames[name] : undefined);
   const doc = new Document();
   const scene = doc.createScene('kit');
   const buffer = doc.createBuffer('landmarks');
@@ -67,54 +87,136 @@ async function normalize({ sources, bands, out }) {
   // cloned per node and keyed by `mesh.name`), so normalizer tags must be distinct. Nodes
   // from separate source files are joined under the bundle's expected node name.
   const touched = [];
+  const haveMesh = new Map();
+  const haveNode = new Map();
+  let haveFirst = null;
+  // ONE primitive per LOD node. The bundle's kit loader keys geometry by `mesh.name` and
+  // Three's GLTFLoader clones a multi-primitive mesh per node as `<name>_1..<name>_N`, so a
+  // node with band-split primitives is keyed as several nodes and kit.json's `<node>` lookup
+  // returns undefined - which kills the whole city build on `geometries[0]`. Bands are carried
+  // per-vertex in `_MATID` inside a single primitive. `merged` lives OUTSIDE the source loop so
+  // every source sharing a nodeName (a station's row roots) appends into the same tables and
+  // the node ships as exactly one primitive.
+  // One accumulator per node name: every source of that node appends into it.
+  const mergedByNode = new Map();
+  const mergedFor = (n) => { if (!mergedByNode.has(n)) mergedByNode.set(n, { POSITION: [], NORMAL: [], TEXCOORD_0: [], _MATID: [], index: [] }); return mergedByNode.get(n); };
+  let vertexBase = 0; // per-node running vertex base (reset below)
+  const baseByNode = new Map();
+  let firstByMark = false;
+  let trisWritten = 0;
+  const comps = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
   for (const src of sources) {
+    const rowFace = src.row ? rowOfNode(src.row) : undefined;
     const inDoc = await io().read(src.file);
     const inMesh = inDoc.getRoot().listMeshes()[0];
     if (!inMesh) throw new Error(`${src.file}: no mesh`);
     const primitives = inMesh.listPrimitives();
     if (!primitives.length) throw new Error(`${src.file}: no primitives`);
 
-    const mesh = doc.createMesh(src.nodeName);
+    // Sources sharing a nodeName are ONE kit node with one primitive (a station's row roots,
+    // each exported with its own material, arrive here as five sources under the landmark name).
+    const mesh = rowFace !== undefined && haveFirst ? haveFirst : (haveMesh.get(src.nodeName) || doc.createMesh(src.nodeName));
+    haveMesh.set(src.nodeName, mesh);
+    if (!haveFirst) haveFirst = mesh;
+    // A shared-name source appends into the FIRST source's merged attribute table, so the node
+    // ships as ONE primitive (the bundle clones `geometries[0]` per LOD - see below). A solo
+    // source keeps its own table; an earlier source may already have written its primitive.
+    // A row source CONCATENATES into the first source's primitive: every row root of one name
+    // (a station's S_main/S_ice/...) must reach the engine as ONE primitive with per-vertex
+    // `_MATID` (Dd clones `geometries[0]`), and `_MATID` is per VERTEX so the corners of every
+    // appended triangle keep their own row. A source without a row keeps the exact old shape.
+    const merged = mergedFor(src.nodeName);
+    let vertexBase = baseByNode.get(src.nodeName) || 0;
+    const materialMark = src.materialMark || null;
+    const shared = rowFace !== undefined;
+    let srcTriLimit = null;
     let tris = 0;
     let min = [Infinity, Infinity, Infinity];
     let max = [-Infinity, -Infinity, -Infinity];
-    // ONE primitive per LOD node. The bundle's kit loader keys geometry by `mesh.name` and
-    // Three's GLTFLoader clones a multi-primitive mesh per node as `<name>_1..<name>_N`, so
-    // a node with band-split primitives is keyed as several nodes and kit.json's `<node>`
-    // lookup returns undefined — which kills the whole city build on `geometries[0]`.
-    // Bands are therefore carried per-vertex in `_MATID` inside a single primitive.
-    const merged = { POSITION: [], NORMAL: [], TEXCOORD_0: [], _MATID: [], index: [] };
-    let vertexBase = 0;
-    const comps = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
+    // Every source primitive is un-indexed, so POSITION verts are triangle corners in order (v = 3t .. 3t+2). `_MATID` is per VERTEX of the OUTPUT, so all three corners of a triangle must carry the same band - hence classify per triangle, write per corner.
     for (const p of primitives) {
+      // A row source is a MATERIAL export: every row shares the neutral `kit_row` NAME, so the
+      // export must carry exactly one primitive - a second one means the row colours stopped
+      // being distinct and the stream would fold two rows together. Sources without the marker
+      // (every other landmark) keep the exact previous behaviour.
+      if (src.materialOfRow) {
+        if (primitives.length !== 1) throw new Error(`${src.file}: row export carries ${primitives.length} materials (expected 1)`);
+        firstByMark = true;
+        // The row's own triangles END where its anchor root begins: the export is one stream, so
+        // only triangles BEFORE the anchor's first vertex belong to the row.
+        const ppos = p.getAttribute('POSITION');
+        const pidx = p.getIndices() ? p.getIndices().getArray() : null;
+        const pn = ppos.getCount();
+        let vStart = pn;
+        for (let v = 0; v < pn; v++) {
+          if (ppos.getElement(v, [])[1] > 59) { vStart = v; break; }
+        }
+        let anchorTri = pidx ? Math.floor(pidx.length / 3) : Math.floor(pn / 3);
+        if (pidx) {
+          for (let t = 0; t < anchorTri; t++) { if (pidx[t * 3] >= vStart) { anchorTri = t; break; } }
+        } else {
+          anchorTri = Math.floor(vStart / 3);
+        }
+        srcTriLimit = anchorTri;
+      } else if (materialMark) {
+        if (!p.getMaterial()) continue;
+        if (p.getMaterial().getName() !== materialMark) continue;
+        firstByMark = true;
+      }
       const n = p.getAttribute('POSITION').getCount();
       const idxArr = p.getIndices() ? p.getIndices().getArray() : null;
-      const triCountP = idxArr ? Math.floor(idxArr.length / 3) : Math.floor(n / 3);
-      // Classify each triangle by the band of its centroid y (forma merges all mat() bands
-      // into shared primitives, so the partition has to happen per triangle).
+      // A row's material export ends with the row's OWN anchor root (a 1 cm box of its own
+      // colour), so the row is every triangle before the anchor. `src.anchor` is that anchor's
+      // triangle count; the export's stream is a superset that ends in it.
+      const anchorTris = Number(src.anchor) || 0;
+      const triAll = idxArr ? Math.floor(idxArr.length / 3) : Math.floor(n / 3);
+      if (process.env.LM_DEBUG) process.stderr.write(`SRC ${src.row} anchor=${anchorTris} limit=${srcTriLimit} all=${triAll}\n`);
+      const triCountP = srcTriLimit !== null ? Math.min(triAll, srcTriLimit) : (anchorTris > 0 && triAll >= anchorTris ? triAll - anchorTris : triAll);
+      // Classify each primitive: the source NODE's row when the row table names it (a per-row
+      // root export), else the forma material name, else the y-band of each triangle's centroid
+      // (the table band plan places anything un-matted, e.g. a part inside an add() chain).
+      const face = src.face !== undefined ? Number(src.face) : (rowFace !== undefined ? rowFace : faceMatid(p, rowOf));
       const matids = new Float32Array(n);
       for (let v = 0; v < n; v++) matids[v] = -1;
       for (let t = 0; t < triCountP; t++) {
         const ia = idxArr ? idxArr[t * 3] : t * 3;
         const ib = idxArr ? idxArr[t * 3 + 1] : t * 3 + 1;
         const ic = idxArr ? idxArr[t * 3 + 2] : t * 3 + 2;
-        const pa = p.getAttribute('POSITION').getElement(ia, []);
-        const pb = p.getAttribute('POSITION').getElement(ib, []);
-        const pc = p.getAttribute('POSITION').getElement(ic, []);
-        const matid = bandFor(bands, (pa[1] + pb[1] + pc[1]) / 3);
+        let matid = face;
+        if (matid < 0) {
+          const pa = p.getAttribute('POSITION').getElement(ia, []);
+          const pb = p.getAttribute('POSITION').getElement(ib, []);
+          const pc = p.getAttribute('POSITION').getElement(ic, []);
+          matid = bandFor(bands, (pa[1] + pb[1] + pc[1]) / 3);
+        }
         matids[ia] = matid; matids[ib] = matid; matids[ic] = matid;
-        merged.index.push(vertexBase + ia, vertexBase + ib, vertexBase + ic);
+        // Shared-name sources (a station's row roots) concatenate into one primitive with one
+        // index stream offset by `vertexBase`; a single source keeps the exact input indices.
+        if (shared) merged.index.push(vertexBase + ia, vertexBase + ib, vertexBase + ic);
+        else merged.index.push(ia, ib, ic);
       }
-      // Vertices no (indexed) triangle uses still need a defined band.
+      // A vertex no (indexed) triangle uses still needs a defined band.
       for (let v = 0; v < n; v++) if (matids[v] < 0) matids[v] = bandFor(bands, p.getAttribute('POSITION').getElement(v, [])[1]);
-      for (const sem of ['POSITION', 'NORMAL', 'TEXCOORD_0']) {
-        const a = p.getAttribute(sem);
-        if (!a) continue;
-        const srcArr = a.getArray();
-        for (let k = 0; k < srcArr.length; k++) merged[sem].push(srcArr[k]);
+      // The output is un-indexed (one vertex set per triangle corner), so `_MATID` is
+      // rewritten from the per-triangle classification, not copied from the input order.
+      const posSrc = p.getAttribute('POSITION').getArray();
+      const nrmSrc = p.getAttribute('NORMAL') ? p.getAttribute('NORMAL').getArray() : null;
+      const uvSrc = p.getAttribute('TEXCOORD_0') ? p.getAttribute('TEXCOORD_0').getArray() : null;
+      for (let t = 0; t < triCountP; t++) {
+        for (let k = 0; k < 3; k++) {
+          const v = idxArr ? idxArr[t * 3 + k] : t * 3 + k;
+          merged.POSITION.push(posSrc[v * 3], posSrc[v * 3 + 1], posSrc[v * 3 + 2]);
+          if (nrmSrc) merged.NORMAL.push(nrmSrc[v * 3], nrmSrc[v * 3 + 1], nrmSrc[v * 3 + 2]);
+          if (uvSrc) merged.TEXCOORD_0.push(uvSrc[v * 2], uvSrc[v * 2 + 1]);
+          merged._MATID.push(matids[v]);
+        }
       }
-      for (let v = 0; v < n; v++) merged._MATID.push(matids[v]);
+      // Sequential re-index over the de-duplicated corner stream.
+      const corners = trisWritten * 3;
+      for (let k = 0; k < triCountP * 3; k++) merged.index.push(corners + k);
       vertexBase += n;
+      baseByNode.set(src.nodeName, vertexBase);
+      trisWritten += triCountP;
       const dist = new Map();
       for (let t = 0; t < triCountP; t++) {
         const ia = idxArr ? idxArr[t * 3] : t * 3;
@@ -129,30 +231,45 @@ async function normalize({ sources, bands, out }) {
         max[i] = Math.max(max[i], y.max[i]);
       }
     }
+    if (materialMark && !firstByMark) throw new Error(`${src.file}: no primitive carries material \"${materialMark}\" (a row root export must)`);
+    // ONE primitive per node, built from the node's accumulated tables. A node's primitive is
+    // (re)written on every source that contributes to it, so the LAST source leaves the
+    // complete merged geometry (the primitive is rebuilt from `merged`, never appended to).
+    if (mesh.listPrimitives().length) mesh.listPrimitives().forEach((q) => q.dispose());
     const prim = doc.createPrimitive();
     const tag = src.nodeName;
-    merged.POSITION = new Float32Array(merged.POSITION);
     for (const sem of ['NORMAL', 'TEXCOORD_0']) {
-      const a = primitives[0].getAttribute(sem);
-      if (!a) continue;
-      const Ctor = a.getArray().constructor;
-      prim.setAttribute(sem, doc.createAccessor(`${tag}_${sem}`).setType(a.getType())
-        .setArray(new Ctor(merged[sem])).setBuffer(buffer));
+      if (!merged[sem].length) continue;
+      prim.setAttribute(sem, doc.createAccessor(`${tag}_${sem}`).setType(sem === 'NORMAL' ? 'VEC3' : 'VEC2')
+        .setArray(new Float32Array(merged[sem])).setBuffer(buffer));
     }
     prim.setAttribute('POSITION', doc.createAccessor(`${tag}_POSITION`).setType('VEC3')
-      .setArray(merged.POSITION).setBuffer(buffer));
-    prim.setAttribute('_MATID', doc.createAccessor(`${tag}_MATID`).setType('SCALAR')
-      .setArray(new Float32Array(merged._MATID)).setBuffer(buffer));
+      .setArray(new Float32Array(merged.POSITION)).setBuffer(buffer));
+    // `_MATID` ships as VEC4 on a row-authorized landmark: the bundle's kit loader copies
+    // `attributes._matid` verbatim and the shader reads `matid.x`, and a Float32 per-vertex
+    // buffer carries arbitrary palette row indices (the captured kit uses normalized USHORT
+    // attributes; clamping `_MATID` to the same would lose 0..53 exactly). `.y..w` = 0.
+    const bufWide = Boolean(matNames);
+    const midArr = bufWide ? (() => { const a = new Float32Array(merged._MATID.length * 4); for (let i = 0; i < merged._MATID.length; i++) a[i * 4] = merged._MATID[i]; return a; })() : new Float32Array(merged._MATID);
+    prim.setAttribute('_MATID', doc.createAccessor(`${tag}_MATID`).setType(bufWide ? 'VEC4' : 'SCALAR')
+      .setArray(midArr).setBuffer(buffer));
     prim.setIndices(doc.createAccessor(`${tag}_IDX`).setType('SCALAR')
       .setArray(new Uint32Array(merged.index)).setBuffer(buffer));
     prim.setMaterial(null); // the kit has ONE shared material; merge assigns it
     mesh.addPrimitive(prim);
     report.matid.primitives += 1;
-    void comps;
-    const node = doc.createNode(src.nodeName).setMesh(mesh);
-    scene.addChild(node);
-    touched.push(node);
-    report.nodes.push({ name: src.nodeName, tris, primitives: mesh.listPrimitives().length, min, max });
+    if (!haveNode.has(src.nodeName)) {
+      const node = doc.createNode(src.nodeName).setMesh(mesh);
+      scene.addChild(node);
+      haveNode.set(src.nodeName, node);
+    }    touched.push(mesh);
+    // One record per node: a later source of the same name REPLACES the earlier record, because
+    // the node's primitive was rebuilt from the full accumulated tables.
+    const nodeTris = Math.floor(merged.index.length / 3);
+    const rec = { name: src.nodeName, tris: nodeTris, primitives: 1, min, max };
+    const at = report.nodes.findIndex((x) => x.name === src.nodeName);
+    if (at >= 0) report.nodes[at] = rec;
+    else report.nodes.push(rec);
   }
 
   // Forma exports world positions for every block, so the geometry can sit on whichever node
@@ -229,6 +346,6 @@ async function main() {
   console.log(JSON.stringify({ ok: true, verdict: 'PASS', out, ...r.report }));
 }
 
-module.exports = { normalize, parseBands, bandFor };
+module.exports = { normalize, parseBands, bandFor, faceMatid };
 
 if (require.main === module) main().catch((e) => { console.error('HARNESS ERROR:', e); process.exit(2); });

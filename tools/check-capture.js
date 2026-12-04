@@ -64,16 +64,22 @@ function check(dir, manifestPath) {
   const missing = [...manifest.keys()].filter((p) => !onDisk.has(p));
   const extra = [...onDisk].filter((p) => !manifest.has(p));
 
+  const pass = !mutated.length && !missing.length && !extra.length && matched === manifest.size;
   console.log(`=== CAPTURE CHECK: ${dir} vs ${manifestPath}`);
   console.log(`checked ${manifest.size} / matched ${matched}`);
   if (mutated.length) console.log(`MUTATED (${mutated.length}):\n  ` + mutated.join('\n  '));
   if (missing.length) console.log(`MISSING (${missing.length}):\n  ` + missing.join('\n  '));
   if (extra.length) console.log(`EXTRA (${extra.length}):\n  ` + extra.join('\n  '));
-  if (!mutated.length && !missing.length && !extra.length && matched === manifest.size) {
+  if (pass) {
     console.log('RESULT: unmutated');
+    // Machine-readable verdict on the LAST line (node tools/inspect-verdict.js --run "…").
+    if (process.argv.includes('--json')) console.log(JSON.stringify({ ok: true, verdict: 'PASS', check: 'capture', checked: manifest.size, matched }));
     return 0;
   }
   console.log('RESULT: DIVERGED');
+  if (process.argv.includes('--json')) {
+    console.log(JSON.stringify({ ok: false, verdict: 'FAIL', check: 'capture', checked: manifest.size, matched, mutated: mutated.length, missing: missing.length, extra: extra.length }));
+  }
   return 1;
 }
 

@@ -27,6 +27,41 @@ const USAGE = 'usage: forma-build <script> --out <dir> --name <twr_x|sign_y> [--
 // `_lod1`/`_lod2` suffixes.
 const NAME_FORM = /^(bld|twr|sign)_[a-z0-9]+(_[a-z0-9]+)*$/;
 const MODES = new Set(['lods', 'single']);
+// The neutral row name the station template applies per row part (`S_name` -> `kit_row`, etc.):
+// the row root's own geometry is the primitive under this name, whatever kit row the table maps
+// it to. See tools/landmarks/forma.js for why a merged export cannot carry per-row materials.
+const ROOT_MARK = {
+  S_main: 'kit_row',
+  S_ice: 'kit_row',
+  S_warm: 'kit_row',
+  S_red: 'kit_row',
+  S_name: 'kit_row',
+  S_legend: 'kit_row',
+};
+
+// A row export is really a MATERIAL export: forma's GLB carries one primitive per material, each
+// holding every face matted with it. Every row root's `mat("kit_row", color=...)` therefore has to
+// carry a DISTINCT colour (the colours are equal, one per row). The template emits one anchor root
+// per row group (`kit_row_anchor_<n>`, a 1 cm box below the ground) AFTER that group's rows, so an
+// export's triangle stream ends with its own anchor; the normalizer drops everything from the
+// anchor to the end of the stream (`exportAbove` = triangles before the anchor).
+const ANCHOR_PREFIX = 'kit_row_anchor_';
+function anchorName(n) {
+  return `${ANCHOR_PREFIX}${n}`;
+}
+// The anchor's triangle count, per row. The template emits one anchor root per row AFTER that
+// row's root (`kit_row_anchor_<row>`), matted with a colour no other row uses; the row's material
+// export therefore ends with that anchor, and the normalizer keeps exactly `exportAbove` triangles
+// of the stream - a bound that cannot be confused with another row sharing the stock colour.
+function rowAnchors(rowNames, parts) {
+  const out = new Map();
+  for (const r of rowNames) {
+    if (!parts[r]) continue;
+    const a = parts[anchorName(r)];
+    if (a) out.set(r, Number(a.tris) || 0);
+  }
+  return out;
+}
 
 function fail(stage, error, extra) {
   return { ok: false, verb: 'forma-build', stage, error, ...(extra || {}) };
@@ -102,27 +137,70 @@ async function formaBuild(flags, pos) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'forma-build-'));
   try {
     const outGlb0 = path.join(tmp, `${name}.raw.glb`);
-    const lod0 = exportStrict({ script, outGlb: outGlb0 });
+    // A station authoring names ONE ROOT PER KIT ROW (`rows` in the table); forma's GLB carries
+    // one primitive per material over the whole mesh, so each row root is exported separately and
+    // normalize sees the material it was authored with. Everything else exports the last part.
+    const rowNames = mode === 'single' && Array.isArray(entry.rows) && entry.rows.length ? entry.rows : null;
+    const rowGlbs = rowNames ? Object.fromEntries(rowNames.map((r) => [r, path.join(tmp, `${name}.${r}.raw.glb`)])) : null;
+    const lod0 = exportStrict({ script, outGlb: rowGlbs ? null : outGlb0, outByPart: rowGlbs });
     if (lod0.stderr) log(lod0.stderr.trim().split('\n').slice(-5).join('\n'));
     if (!lod0.ok) {
       return fail('eval', `strict forma eval failed (exit ${lod0.exit}${lod0.reason ? `: ${lod0.reason}` : ''})`,
         { observation: lod0.observation || null, exit: lod0.exit });
     }
-    const sources = [{ file: lod0.outGlb, nodeName: name }];
+    const partsNowObs = (lod0.observation && lod0.observation.parts) || {};
+    const anchors = (lod0.observation && lod0.observation.parts) ? rowAnchors(rowNames || [], partsNowObs) : new Map();
+    if (rowNames) {
+      const missing = rowNames.filter((r) => !partsNowObs[r]);
+      if (missing.length) return fail('eval', `row parts missing from the scene: ${missing.join(', ')} (roots: ${Object.keys(partsNowObs).join(', ')})`);
+      for (const r of rowNames) {
+        if (!entry.faces || entry.faces[r] === undefined) {
+          return fail('args', `row part ${r} has no kit row in faces (${Object.keys(entry.faces || {}).join(', ')})`);
+        }
+        if (!partsNowObs[r].tris || partsNowObs[r].tris === 0) return fail('eval', `row part ${r} has no triangles`);
+        if (!anchors.has(r)) return fail('eval', `row part ${r} has no anchor root (${anchorName(r)} missing from the scene)`);
+      }
+    }
+    // Every row root lands under the SAME node name: the kit keys geometry by node name and
+    // expects ONE node per kit entry, so the rows merge into `<name>`'s single primitive with
+    // each row's `_MATID` intact (normalize merges same-named sources). `exportAbove` bounds the
+    // export to its anchor, so a per-material export cannot leak another row's triangles.
+    const sources = rowNames
+      ? rowNames.map((r) => ({ file: rowGlbs[r], nodeName: name, row: r, face: entry.faces[r], anchor: anchors.get(r), materialMark: ROOT_MARK[r] || null, materialOfRow: r }))
+      : [{ file: lod0.outGlb, nodeName: name }];
     if (mode === 'lods') {
-      const lod1 = exportStrict({ script: flags.lod1, outGlb: path.join(tmp, `${name}_lod1.raw.glb`) });
+      // A row-per-part landmark has exactly one root per row; its LOD1 varies the same rows.
+      // LOD1 ships the same row roots (same anchors), exactly like lod0.
+      const lod1RowGlbs = rowGlbs
+        ? Object.fromEntries(rowNames.map((r) => [r, path.join(tmp, `${name}_lod1.${r}.raw.glb`)]))
+        : null;
+      const lod1Paths = lod1RowGlbs ? Object.fromEntries(Object.entries(lod1RowGlbs).map(([r, p]) => [r, p])) : null;
+      const lod1 = exportStrict({ script: flags.lod1, outGlb: lod1Paths ? null : path.join(tmp, `${name}_lod1.raw.glb`), outByPart: lod1Paths });
       if (lod1.stderr) log(lod1.stderr.trim().split('\n').slice(-5).join('\n'));
       if (!lod1.ok) {
         return fail('eval', `strict forma eval failed for --lod1 (exit ${lod1.exit}${lod1.reason ? `: ${lod1.reason}` : ''})`,
           { observation: lod1.observation || null, exit: lod1.exit });
       }
-      sources.push({ file: lod1.outGlb, nodeName: `${name}_lod1` });
+      if (lod1Paths) {
+        // LOD1 ships the same rows (re-exported, so its own anchor counts apply).
+        const lod1Parts = (lod1.observation && lod1.observation.parts) || {};
+        const lod1Anchors = rowAnchors(rowNames, lod1Parts);
+        if (rowNames.some((r) => !lod1Anchors.has(r))) return fail('eval', 'lod1 row root has no anchor root');
+        for (const r of rowNames) {
+          sources.push({ file: lod1Paths[r], nodeName: `${name}_lod1`, row: r, face: entry.faces[r], anchor: lod1Anchors.get(r), materialMark: ROOT_MARK[r] || null });
+        }
+      } else {
+        sources.push({ file: lod1.outGlb, nodeName: `${name}_lod1` });
+      }
     }
 
     const normalizedGlb = path.join(tmp, `${name}.normalized.glb`);
     let norm;
     try {
-      norm = await normalize({ sources, bands, out: normalizedGlb });
+      // A station's material plan is authored: forma's per-face material wins where it names
+      // a kit row, and the table bands place whatever is un-matted.
+      const matNames = entry.faces ? entry.faces : null;
+      norm = await normalize({ sources, bands, out: normalizedGlb, matNames });
     } catch (e) {
       return fail('normalize', String(e && e.message ? e.message : e));
     }

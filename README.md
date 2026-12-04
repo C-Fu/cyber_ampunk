@@ -29,6 +29,9 @@ node toolkit/index.js serve builds/ampang --port 8765   # open http://localhost:
 | `npm run verify:gate` | The whole two-world boot/select/drive/serve matrix (10 rows, exits non-zero on any regression) |
 | `npm run check:capture` | `captures/live/` is byte-identical to the recorded baseline |
 | `npm run check:forma` | forma-3d is pinned and usable headless (CLI + MCP handshake) |
+| `npm run check:lrt` | LRT station rows, names and sign glyphs (bands, watertight/centred signs, legible lettering) |
+| `npm run check:landmarks` | Every landmark resolves through GLB → `kit.json` → `map.json` and touches the ground |
+| `npm run check:minimap-landmarks` | Minimap + landuse regenerate from the same seed and show every landmark |
 | `node toolkit/index.js lintglb <glb>` | A GLB obeys the kit's naming/LOD/material/extension contract |
 | `node toolkit/index.js pack <mod>` | Mod data validates (map/kit schemas + landmark name resolution) |
 
@@ -99,3 +102,12 @@ silently). `npm run check:forma-contract` and `npm run check:merge-contract` pro
 The glTF conformance check is optional: install `gltf-validator` (`npm i -D --save-exact
 gltf-validator`) to enforce it; without it `forma-build` reports `validator: {"status": "skipped
 (not installed)"}` and stays green.
+
+**Landmark kit contract.** The engine instancer reads `assets[J].geometries[0]` and clones one
+instanced draw per geometry, so **each kit node must ship exactly ONE primitive** — forma exports
+one primitive per material, so author **one named part per kit row** (`S_main`, `S_ice`, `S_warm`,
+`S_red`, `S_name`, `S_legend`), each `| mat("kit_row", color=…)` with its own near-distinct colour.
+The LRT station scripts are generated (`node tools/build-lrt-stations.js` from
+`tools/landmarks/lrt-station.forma.tmpl` + `tools/landmarks/glyphs.js`) — edit the template or the
+font, never the generated `.forma`. Landmark screenshots come from the game's own camera:
+`node tools/capture-landmarks.js --build builds/ampang --expect twr_lrt_cempaka --close 120:14:1:0 --bearing 0 --aim 196:15:-150`.

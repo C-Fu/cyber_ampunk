@@ -151,3 +151,72 @@ map.json. A new landmark (e.g. KLCC Twin Towers) must be authored into the kit
 - Draw distance caps: `Se.cityDrawDistance` (towers ×1.85, lamps ×0.8, signs min 360).
 - A new map must keep these stride/instancing conventions or the game's
   performance budget breaks (see PROJECT.md constraint).
+
+## 9. Authoring landmarks as kit towers (forma → kit → map)
+
+This is the pipeline the Ampang mod uses for its nine landmarks
+(`twr_klcc_1`, `twr_klcc_2`, `twr_kl_tower`, `twr_saloma_link`,
+`twr_ampang_point`, `twr_lrt_cempaka`, `twr_lrt_cahaya`,
+`twr_lrt_pandan_indah`, `twr_batu_caves`).
+
+**The engine contract (`Dd`, :66480-66486).** For every asset the instancer reads
+`assets[J].geometries[0]` and caches its bounding box for culling, then clones ONE
+instanced draw per geometry. A kit node that ships more than one primitive therefore
+makes `geometries[0].boundingBox` the only box the culler ever sees, and any clone that
+reads a later primitive throws `TypeError: … reading 'boundingBox'` → the loader
+degrades to "LINK FAILED". **Rule: each kit node ships exactly ONE primitive.**
+
+**forma's export shape.** forma emits one primitive per MATERIAL, so a shape with two
+materials violates the contract. The station template therefore keeps ONE neutral
+material name (`kit_row`) per row part and lets the row's *colour* distinguish rows:
+`S_main` `(0.03,0.03,0.035)`, `S_ice` `(0.36,0.97,1.0)`, `S_warm` `(1.6,1.2,0.75)`,
+`S_red` `(1.0,0.10,0.06)`, `S_name` `(1,1,1)`, `S_legend` a second white — near-identical
+whites (`WHITE2`/`WHITE3`) still count as distinct materials for the exporter.
+
+**Per-row export and `_MATID`.** A landmark is authored as one named part per kit row
+(`S_main`, `S_ice`, `S_warm`, `S_red`, `S_name`, `S_legend`). `toolkit/lib/forma-build.js`
+reads each part's own vertex stream and assigns the kit row from the table's `faces`
+(`S_name` → row 51, `S_legend` → row 46, …), writing `_MATID` as a `VEC4` (only `.x` is
+read by the shader; `.y..w` stay 0). Row triangle counts are therefore exact per part
+rather than inferred from height bands — the bands in `tools/landmarks/data.js`
+(`STATION_BANDS`) remain only as the fallback for a part that reaches the kit unmatted.
+Because row counts depend on exact part streams, every row root must be
+`| mat("kit_row", color=…)`; an unmatted root exports a 12-triangle placeholder.
+
+**Row anchoring.** Each row also emits a degenerate anchor root
+`kit_row_anchor_<row> = box(0.01,0.01,0.01, at=(0,60,-5))`. `tools/landmarks/normalize.js`
+cuts the merged vertex stream at the anchor's first vertex, so a row's `_MATID` covers
+exactly that row's triangles even when the exporter merges same-named sources.
+
+**Kit rows on named signs.** Row 3 (`Meshpart26Mtl`) runs the building window shader,
+which smears letterforms into noise; a name must use row 51 (a signage row) and the
+service legend row 46 (`Blue_Neon`, kind 5, emissive). Emission, not area, is what makes
+a letter read: the rows above render thin bars as lit lines while broad pale faces bloom
+into solid blocks, which is why a sign is drawn as a stroke font
+(`tools/landmarks/glyphs.js`) and not as extruded `text3d`.
+
+**Glyph construction.** The font is a rigid table of blocks, counters and strokes in a
+4×6 cell. `tools/build-lrt-stations.js` turns a block into one `box`, a horizontal or
+vertical stroke into one `box` (run + stroke thickness), and a **diagonal** into a short
+stair of boxes along its axis — a diagonal emitted as its axis-aligned bbox would be a
+square blob that swallows the strokes beside it (this is what once turned an M and an N
+into solid blocks). `tools/check-glyph-legibility.js` fails the build if any block is
+overpainted by a later block that does not redraw it.
+
+**Registration (D-10, D-12).** Every landmark is `twr_`-prefixed and appears in all four
+places with the SAME name: the GLB node, `kit.json towers[].lods[].node`,
+`map.json landmarks.assets`, and `kit.json towers[].name`. Map placements are stride 6
+`[assetIdx, x, yOff, z, scale, rotY]` (z at index 3, scale at 4, rotY at 5 — see
+`tools/schemas/map-schema.js`), and each landmark's footprint must touch the ground.
+
+**Verification.** `npm run check:landmarks` proves the name chain and ground contact;
+`npm run check:landmark-pack` proves pack-time name resolution (including negative
+cases); `tools/capture-landmarks.js --close W:H:D:x --bearing 0 --aim x:y:z` frames a
+landmark from the game's real chase camera (an `--aim` point is required for `--close`);
+`npm run check:minimap-landmarks` and `tools/check-map-bounds.js` prove the minimap,
+landuse and bounds follow the same generator seed.
+
+**Tooling boundary (D-13).** `forma-3d` is GPL-3.0-or-later. It is a dev dependency only,
+spawned as a child process (`tools/landmarks/forma.js`), never imported into repo code or
+shipped in the build. `gltf-validator` is optional; when absent the gate reports
+`skipped (not installed)` (D-14).

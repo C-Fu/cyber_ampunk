@@ -46,7 +46,7 @@
   4. A direct URL (`/?map=ampang&nointro` or `/?map=metro&nointro`) skips the title shell and boots straight into that world.
   5. The existing boot, walk and drive scenarios still pass on both metro and Ampang after the boot refactor.
 **Plans:** `11-01-PLAN.md` (serve contract), `11-02-PLAN.md` (title zero-3D gate), `11-03-PLAN.md` (select + direct-URL gates), `11-04-PLAN.md` (two-world gate runner, pristine metro, MCP + docs)
-**Status:** Complete — verified, `11-VERIFICATION.md` (passed); gate `npm run verify:gate` 10/10 from clean builds.
+**Status:** Complete 2026-12-03 — verified, `11-VERIFICATION.md` (passed); gate `npm run verify:gate` 10/10 from clean builds.
 
 ### Phase 12: forma Adoption & Landmark Kit
 **Goal:** forma is the repo's authoring tool (devDependency + MCP server + `forma-build` verb routed through the kit merge contract), and five KL landmarks — KL Tower, Saloma Link, Ampang Point, named LRT stations, Batu Caves — are authored, registered and placed within Ampang bounds with minimap/landuse regenerated from the same generator seed.
@@ -57,8 +57,9 @@
   2. Driving the Ampang world shows KL Tower near KLCC (tapered shaft + pod + lattice spire + emissive crown), the Saloma Link curved LED canopy with a diamond-panel grid, Ampang Point as a multi-storey mall on the Jalan Ampang corridor, LRT stations carrying real AG-order station names, and Batu Caves (gold Murugan statue + rainbow stairs) on the northern edge.
   3. Every new landmark is ground-connected, registered in `kit.json` and `map.json`, and passes `lintglb` + pack-time name-resolution checks (GLB node = `kit.json lods[].node` = `map.json landmarks.assets` = `kit.json towers[].name`).
   4. Minimap and landuse are regenerated from the same generator seed/road graph and are consistent with the new geometry, with bounds and placement still valid.
-**Plans:** TBD
-**Research flag:** YES — forma→kit rename/`_MATID`/LOD emission is the highest-risk integration item (MEDIUM confidence; needs an in-repo round-trip spike to lead the phase).
+**Plans:** `12-01-PLAN.md` (forma install + MCP + contract fixture), `12-02-PLAN.md` (`forma-build` verb), `12-03-PLAN.md` (merge contract: rename, `_MATID`, LOD, meshopt), `12-04-PLAN.md` (the nine `twr_` landmarks + kit/map registration), `12-05-PLAN.md` (LRT signage, gates, minimap/landuse, verification + docs)
+**Research flag:** YES — forma→kit rename/`_MATID`/LOD emission is the highest-risk integration item (MEDIUM confidence; needs an in-repo round-trip spike to lead the phase). Resolved in `12-01`/`12-03`: the engine reads `assets[J].geometries[0]`, so each kit node ships exactly ONE primitive, and forma's one-primitive-per-material export is the vehicle for per-row materials.
+**Status:** Complete 2026-12-04 — verified, `12-VERIFICATION.md` (passed); gate `node tools/run-verify-gate.js` 10/10 and `npm run check:capture` unmutated.
 
 ### Phase 13: Density Polish, Motion & Budget Verification
 **Goal:** The Ampang district reads as a dense cyberpunk KL streetscape — layered neon/signage, building variation, detailed LRT stations with moving trains, and street props/ambience — measured to stay within the captured build's draw-call/frame-pacing budget and proven by landmark and motion screenshots.

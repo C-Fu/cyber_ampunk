@@ -23,12 +23,12 @@
 
 ### Landmark
 
-- [ ] **LANDMARK-01**: KL Tower stands near KLCC as a kit tower entry (tapered shaft, pod, lattice spire, emissive crown) within map bounds.
-- [ ] **LANDMARK-02**: Saloma Link crosses as a curved LED canopy landmark with a visible diamond-panel grid.
-- [ ] **LANDMARK-03**: Ampang Point appears as a multi-storey community mall on the Jalan Ampang corridor.
-- [ ] **LANDMARK-04**: LRT stations on the elevated corridor carry real station identity consistent with the AG order (Ampang, Cahaya, Cempaka, Pandan Indah, …).
-- [ ] **LANDMARK-05**: Batu Caves sits on the northern edge with a gold Murugan statue and the rainbow-stair setpiece.
-- [ ] **LANDMARK-06**: Every new landmark is ground-connected, registered in `kit.json` and `map.json`, and passes `lintglb` + pack-time name-resolution checks.
+- [x] **LANDMARK-01**: KL Tower stands near KLCC as a kit tower entry (tapered shaft, pod, lattice spire, emissive crown) within map bounds.
+- [x] **LANDMARK-02**: Saloma Link crosses as a curved LED canopy landmark with a visible diamond-panel grid.
+- [x] **LANDMARK-03**: Ampang Point appears as a multi-storey community mall on the Jalan Ampang corridor.
+- [x] **LANDMARK-04**: LRT stations on the elevated corridor carry real station identity consistent with the AG order (Ampang, Cahaya, Cempaka, Pandan Indah, …).
+- [x] **LANDMARK-05**: Batu Caves sits on the northern edge with a gold Murugan statue and the rainbow-stair setpiece.
+- [x] **LANDMARK-06**: Every new landmark is ground-connected, registered in `kit.json` and `map.json`, and passes `lintglb` + pack-time name-resolution checks.
 
 ### Density
 
@@ -45,14 +45,14 @@
 - [ ] **VER-03**: Screenshots prove each of the five landmarks exists in-world.
 - [ ] **VER-04**: Two-frame screenshots prove trains and the Saloma LED cycle animate.
 - [x] **VER-05**: Existing boot/walk/drive scenarios still pass on both metro and Ampang after the boot refactor.
-- [ ] **VER-06**: Minimap and landuse are regenerated from the same generator seed/road graph and verified consistent with new geometry.
+- [x] **VER-06**: Minimap and landuse are regenerated from the same generator seed/road graph and verified consistent with new geometry.
 
 ### Tooling
 
-- [ ] **TOOL-01**: `forma-3d` is installed as a dev dependency and registered as an MCP server for OpenCode.
-- [ ] **TOOL-02**: Toolkit exposes a `forma-build` verb that evaluates a forma script in strict mode and validates the produced GLB.
-- [ ] **TOOL-03**: `merge-into-kit.js` accepts forma output — rename, `_MATID`, LOD emission, meshopt/quantization — before merging.
-- [ ] **TOOL-04**: Optional glTF conformance gate (`gltf-validator`) runs alongside `lintglb`.
+- [x] **TOOL-01**: `forma-3d` is installed as a dev dependency and registered as an MCP server for OpenCode.
+- [x] **TOOL-02**: Toolkit exposes a `forma-build` verb that evaluates a forma script in strict mode and validates the produced GLB.
+- [x] **TOOL-03**: `merge-into-kit.js` accepts forma output — rename, `_MATID`, LOD emission, meshopt/quantization — before merging.
+- [x] **TOOL-04**: Optional glTF conformance gate (`gltf-validator`) runs alongside `lintglb`.
 
 ## v2.x / Future Requirements
 
@@ -96,12 +96,12 @@ Which phases cover which requirements. Updated during roadmap creation.
 | BRAND-01 | Phase 10 | Complete |
 | BRAND-02 | Phase 10 | Complete |
 | BRAND-03 | Phase 10 | Complete |
-| LANDMARK-01 | Phase 12 | Pending |
-| LANDMARK-02 | Phase 12 | Pending |
-| LANDMARK-03 | Phase 12 | Pending |
-| LANDMARK-04 | Phase 12 | Pending |
-| LANDMARK-05 | Phase 12 | Pending |
-| LANDMARK-06 | Phase 12 | Pending |
+| LANDMARK-01 | Phase 12 | Complete |
+| LANDMARK-02 | Phase 12 | Complete |
+| LANDMARK-03 | Phase 12 | Complete |
+| LANDMARK-04 | Phase 12 | Complete |
+| LANDMARK-05 | Phase 12 | Complete |
+| LANDMARK-06 | Phase 12 | Complete |
 | DENSITY-01 | Phase 13 | Pending |
 | DENSITY-02 | Phase 13 | Pending |
 | DENSITY-03 | Phase 13 | Pending |
@@ -112,11 +112,11 @@ Which phases cover which requirements. Updated during roadmap creation.
 | VER-03 | Phase 13 | Pending |
 | VER-04 | Phase 13 | Pending |
 | VER-05 | Phase 11 | Complete — gate: `npm run verify:gate` |
-| VER-06 | Phase 12 | Pending |
-| TOOL-01 | Phase 12 | Pending |
-| TOOL-02 | Phase 12 | Pending |
-| TOOL-03 | Phase 12 | Pending |
-| TOOL-04 | Phase 12 | Pending |
+| VER-06 | Phase 12 | Complete |
+| TOOL-01 | Phase 12 | Complete |
+| TOOL-02 | Phase 12 | Complete |
+| TOOL-03 | Phase 12 | Complete |
+| TOOL-04 | Phase 12 | Complete |
 
 **Coverage:**
 - v2.0 requirements: 30 total

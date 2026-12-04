@@ -73,18 +73,22 @@ function check(file) {
   const d = distanceToRoads(m.roads || [], sx, sz);
   if (d > 50) issues.push({ path: 'spawn', message: `spawn ${Math.round(d)} units from nearest road (>50)` });
 
+  const issuesJson = { ok: issues.length === 0, verdict: issues.length ? 'FAIL' : 'PASS', check: 'map-bounds', file, issues: issues.slice(0, 10) };
   console.log(`bounds check: ${file}`);
   if (issues.length) {
     for (const i of issues.slice(0, 10)) console.log(`  ${i.path}: ${i.message}`);
     console.log(`RESULT: ${issues.length} issue(s)`);
+    // Machine-readable verdict on the LAST line (node tools/inspect-verdict.js --run "…").
+    if (process.argv.includes('--json')) console.log(JSON.stringify(issuesJson));
     return 1;
   }
   console.log('RESULT: bounds consistent');
+  if (process.argv.includes('--json')) console.log(JSON.stringify(issuesJson));
   return 0;
 }
 
 (async () => {
-  const file = process.argv[2];
+  const file = process.argv.slice(2).find((a) => !a.startsWith('--'));
   if (!file) { console.error('usage: node tools/check-map-bounds.js <map.json>'); process.exit(2); }
   process.exit(check(file));
 })().catch((e) => { console.error('HARNESS ERROR:', e); process.exit(2); });

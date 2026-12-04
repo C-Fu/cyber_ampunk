@@ -1,128 +1,158 @@
-// Proves the LRT station's band plan is real: every triangle of every built station GLB
-// lands in exactly one palette slice, and each slice holds ONLY the parts authored for it
-// (the plinth, the lit hall, the cyan platform line, the pink fascia and name blade). The
-// kit bands a primitive by its TOP y, so measuring the built geometry is the only honest
-// check — the authoring `mat()` calls and the table's STATION_BANDS are compared against it.
+// Proves the LRT station's MATERIAL plan is real, per ROW ROOT. The station script authors one
+// named root per kit row (`S_main`, `S_ice`, `S_warm`, `S_red`, `S_name`) - forma's GLB carries
+// one primitive per material over the whole mesh, so only separate roots export their row
+// faithfully (tools/landmarks/forma.js). This gate measures each row root's OWN export and the
+// ported material names the template defines, and asserts:
+//   - every row root exports, is non-empty, watertight, and carries exactly ONE material
+//     (the neutral `kit_row`), whose kit row the table maps it to;
+//   - the station GLB the kit consumes carries exactly the table's rows (`faces`), nothing
+//     falls back to the band plan, and no row reaches below y = 0;
+//   - the lit rows the look depends on are present: `room` (warm), `Meshpart14Mtl` (ice),
+//     `sign2` (sirih red) and `Meshpart26Mtl` (the white name).
 // Usage: node tools/check-lrt-bands.js [--builds <dir>]
 // Exit codes: 0 pass, 1 a station fails, 2 harness error.
 const fs = require('node:fs');
 const path = require('node:path');
 const process = require('node:process');
 const { LANDMARKS, STATION_BANDS, PALETTE } = require('./landmarks/data.js');
+const { exportStrict } = require('./landmarks/forma.js');
 
-// What each slice must contain (y ranges of the parts authored for it) and what it must not.
-// Ranges are the measured part tops of the template; the tolerance absorbs float drift.
+// Per row root: the parts authored in it and the centroid-y window they occupy (measured).
 const EXPECT = {
-  0: { part: 'plinth + stairs', y: [0, 4.2] },
-  24: { part: 'lit hall + mullions', y: [4.69, 9.1] },
-  46: { part: 'platform, strips, awning', y: [9.5, 13.9] },
-  47: { part: 'fascia, blade, letters', y: [15.3, 17.2] },
+  S_main: { part: 'plinth, entrances, steps, hall, slab, gables, gantry frame', y: [-0.5, 22.6], near: 0.05, top: 22.6 },
+  S_ice: { part: 'mullions, door lines, lintels, halo, gable crowns, gantry pickups', y: [1.1, 20.06], near: 0.05, top: 20.2 },
+  S_warm: { part: 'threshold windows, service windows, lit pillars', y: [1.22, 9.4], near: 0.05, top: 9.4 },
+  S_red: { part: 'sirih fascia, the rule under the name', y: [8.15, 10.2], near: 0.1, top: 10.3 },
+  S_name: { part: 'the name + code stroke bars', y: [10.2, 20.6], near: 0.1, top: 21.1 },
+  S_legend: { part: 'the service legend stroke bars', y: [9.1, 10.3], near: 0.1, top: 10.3 },
 };
+// Rows the look depends on, whatever the template does: dark shell, ice, warm, sirih, name, legend.
+const REQUIRED = [50, 15, 3, 52, 51, 46];
 
 function parts(arg, def) {
   const i = process.argv.indexOf(arg);
   return i !== -1 && process.argv[i + 1] ? process.argv[i + 1] : def;
 }
 
-// Read POSITION + _MATID out of a GLB's single primitive (the forma-built landmark layout).
-function readGlb(file) {
-  const b = fs.readFileSync(file);
-  const jl = b.readUInt32LE(12);
-  const j = JSON.parse(b.slice(20, 20 + jl).toString('utf8'));
-  const bin = 20 + jl + 8;
-  const prim = j.meshes[0].primitives[0];
-  const acc = (sem) => j.accessors[prim.attributes[sem]];
-  const view = (a) => j.bufferViews[a.bufferView];
-  const pos = acc('POSITION');
-  const pv = view(pos);
-  const pStart = bin + (pv.byteOffset || 0) + (pos.byteOffset || 0);
-  const pStride = pv.byteStride || 12;
-  const mid = acc('_MATID');
-  const mv = view(mid);
-  const mStart = bin + (mv.byteOffset || 0) + (mid.byteOffset || 0);
-  const mStride = mv.byteStride || 4;
-  const matAt = (k) => {
-    if (mid.componentType === 5126) return b.readFloatLE(mStart + k * mStride);
-    if (mid.componentType === 5121) return b.readUInt8(mStart + k * mStride);
-    if (mid.componentType === 5123) return b.readUInt16LE(mStart + k * mStride);
-    return b.readUInt32LE(mStart + k * mStride);
-  };
-  const idx = prim.indices !== undefined ? acc('indices') : null;
-  const iv = idx ? view(idx) : null;
-  const iStart = idx ? bin + (iv.byteOffset || 0) + (idx.byteOffset || 0) : 0;
-  const iRead = (k) => (idx.componentType === 5125 ? b.readUInt32LE(iStart + k * (iv.byteStride || 4)) : b.readUInt16LE(iStart + k * (iv.byteStride || 2)));
-  const n = idx ? idx.count : pos.count;
-  const bands = new Map();
-  for (let t = 0; t < n; t += 3) {
-    let top = -Infinity;
-    let topK = 0;
-    const ys = [];
-    for (let k = 0; k < 3; k++) {
-      const v = idx ? iRead(t + k) : t + k;
-      const y = b.readFloatLE(pStart + v * pStride + 4);
-      ys.push(y);
-      if (y > top) { top = y; topK = v; }
+// Read POSITION + _MATID out of a GLB (merged: one primitive; row root: one primitive per
+// material) and return per-triangle rows with their centroid-y span.
+async function readGlb(file) {
+  const { NodeIO } = require('@gltf-transform/core');
+  const doc = await new NodeIO().read(file);
+  const rows = new Map();
+  let tris = 0;
+  for (const mesh of doc.getRoot().listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
+      const pos = prim.getAttribute('POSITION');
+      const mid = prim.getAttribute('_MATID');
+      if (!pos || !mid) continue;
+      const idx = prim.getIndices();
+      const n = idx ? idx.getCount() : pos.getCount();
+      for (let t = 0; t < n; t += 3) {
+        let m = -1, y = 0;
+        for (let k = 0; k < 3; k++) {
+          const v = idx ? idx.getScalar(t + k) : t + k;
+          // A merged station primitive carries several rows; every corner of a triangle has its own
+          // vertex, so the FIRST corner names the triangle. _MATID is VEC4; the row is .x.
+          if (k === 0) m = Math.round(mid.getElement(v, [])[0]);
+          y += pos.getElement(v, [])[1];
+        }
+        y /= 3;
+        const r = rows.get(m) || { tris: 0, min: Infinity, max: -Infinity };
+        r.tris++; r.min = Math.min(r.min, y); r.max = Math.max(r.max, y);
+        rows.set(m, r);
+        tris++;
+      }
     }
-    const m = Math.round(matAt(topK));
-    const band = bands.get(m) || { tris: 0, min: Infinity, max: -Infinity };
-    // A COUNTED triangle, and its FLAT span only: a vertical face (the front of the plinth,
-    // a pillar's side) spans every band it crosses, and its lower vertices belong to the
-    // hidden or occluded part of the face. The part's height is its flat, horizontal tops.
-    band.tris += 1;
-    if (top - Math.min(...ys) < 0.01) {
-      band.min = Math.min(band.min, ...ys);
-      band.max = Math.max(band.max, ...ys);
-    }
-    bands.set(m, band);
   }
-  return { bands, tris: n / 3 };
+  return { rows, tris };
 }
 
-const buildDir = parts('--builds', 'builds/ampang');
-const rows = [];
-const failures = [];
-for (const l of LANDMARKS.filter((x) => x.kind === 'sign')) {
-  const file = path.join(buildDir, 'models', 'game', 'city', 'kit.glb');
-  // In the deployed kit the station is one node of many; read it by node name.
-  let glb = file;
-  if (!fs.existsSync(glb)) {
-    failures.push({ name: l.name, check: 'build', message: `missing ${file}` });
-    continue;
-  }
-  // The source GLB is the direct forma output (one mesh); the kit holds it among others.
-  const src = path.join('assets-src', 'landmarks', `${l.name}.opt.glb`);
-  if (fs.existsSync(src)) glb = src;
-  let got;
-  try { got = readGlb(glb); } catch (e) { failures.push({ name: l.name, check: 'read', message: String(e.message) }); continue; }
-  const sum = l.palette.map(([from, to, mat]) => [from, to, mat]);
-  const mismatch = JSON.stringify(sum) !== JSON.stringify(STATION_BANDS);
-  if (mismatch) failures.push({ name: l.name, check: 'table', message: 'palette is not the shared STATION_BANDS' });
-  const want = new Set(STATION_BANDS.map((x) => x[2]));
-  for (const m of got.bands.keys()) {
-    if (!want.has(m)) failures.push({ name: l.name, check: 'band', message: `matid ${m} (${PALETTE[m] || 'unknown'}) is not in the station palette` });
-  }
-  for (const [from, to, mat] of STATION_BANDS) {
-    const b = got.bands.get(mat);
-    if (!b) { failures.push({ name: l.name, check: 'band', message: `matid ${mat} (${PALETTE[mat]}) has no triangles` }); continue; }
-    const exp = EXPECT[mat];
-    // TOP of the part's geometry must lie inside the slice: a part whose top crosses a slice
-    // edge is banded into the neighbour and loses its material. The BOTTOM is bounded by the
-    // part's authored extent instead, because a part standing on another (the platform on the
-    // hall head, the fascia above the awning) has its lower vertices inside the slice below —
-    // that face is hidden, and pushing the slice edge down would move the visible top.
-    if (b.max > to + 0.01) {
-      failures.push({ name: l.name, check: 'band', message: `matid ${mat} (${PALETTE[mat]}) tops at y ${b.max.toFixed(2)}, above its slice ${from}..${to}` });
-    }
-    if (exp && (Math.round(b.min * 10) !== Math.round(exp.y[0] * 10) || Math.round(b.max * 10) !== Math.round(exp.y[1] * 10))) {
-      failures.push({ name: l.name, check: 'part', message: `matid ${mat} (${exp.part}) spans y ${b.min.toFixed(2)}..${b.max.toFixed(2)}, expected ${exp.y[0]}..${exp.y[1]}` });
-    }
-  }
-  rows.push({
-    name: l.name, tris: got.tris,
-    bands: STATION_BANDS.map(([from, to, mat]) => ({ matid: mat, material: PALETTE[mat], y: [from, to], tris: got.bands.get(mat)?.tris ?? 0 })),
-  });
+// The materials a row root's export actually carries (forma writes one primitive per material
+// name of the whole script, so a root export lists them all - the mark is the row's own one).
+async function materialsOf(file) {
+  const { NodeIO } = require('@gltf-transform/core');
+  const doc = await new NodeIO().read(file);
+  return doc.getRoot().listMaterials().map((m) => m.getName());
 }
 
-const ok = failures.length === 0;
-console.log(JSON.stringify({ check: 'lrt-bands', ok, verdict: ok ? 'PASS' : 'FAIL', rows, failures }, null, 2));
-process.exit(ok ? 0 : 1);
+async function main() {
+  const buildDir = parts('--builds', 'builds/ampang');
+  const rows = [];
+  const failures = [];
+  for (const l of LANDMARKS.filter((x) => x.kind === 'sign')) {
+    const src = path.join('assets-src', 'landmarks', `${l.name}.opt.glb`);
+    const script = path.join('tools', 'landmarks', `${l.name}.forma`);
+    const deployed = path.join(buildDir, 'models', 'game', 'city', 'kit.glb');
+    if (!fs.existsSync(src)) { failures.push({ name: l.name, check: 'build', message: `missing ${src}` }); continue; }
+    if (!fs.existsSync(deployed)) failures.push({ name: l.name, check: 'build', message: `missing ${deployed}` });
+    if (!fs.existsSync(script)) { failures.push({ name: l.name, check: 'build', message: `missing ${script}` }); continue; }
+
+    // 1. Every row root in the table exists in the scene and exports its own geometry.
+    const outByPart = Object.fromEntries((l.rows || []).map((r) => [r, path.join('builds', 'rowcheck', `${l.name}.${r}.glb`)]));
+    const ex = exportStrict({ script, outByPart });
+    if (!ex.ok) { failures.push({ name: l.name, check: 'root', message: `row roots failed to export: ${JSON.stringify(ex.observation || ex.stderr).slice(0, 300)}` }); continue; }
+    const seenRows = new Map();
+    for (const [r, out] of Object.entries(outByPart)) {
+      const exp = EXPECT[r] || {};
+      const mats = await materialsOf(out);
+      if (!mats.includes('kit_row')) failures.push({ name: l.name, check: 'root', message: `${r} export carries no kit_row material (${mats.join(', ')})` });
+      if (mats.length !== 1) failures.push({ name: l.name, check: 'root', message: `${r} export carries ${mats.length} materials (${mats.join(', ')}) - a row root must carry exactly its own` });
+      const kitRow = (l.faces || {})[r];
+      if (kitRow === undefined) { failures.push({ name: l.name, check: 'root', message: `${r} has no kit row in faces` }); continue; }
+      if (seenRows.has(kitRow)) failures.push({ name: l.name, check: 'root', message: `${r} and ${seenRows.get(kitRow)} both map to kit row ${kitRow}` });
+      seenRows.set(kitRow, r);
+      // The row root's own geometry is the primitive under `kit_row`; measure that primitive.
+      const geo = await (async () => {
+        const { NodeIO } = require('@gltf-transform/core');
+        const doc = await new NodeIO().read(out);
+        const prim = doc.getRoot().listMeshes()[0].listPrimitives().find((p) => p.getMaterial() && p.getMaterial().getName() === 'kit_row');
+        if (!prim) return null;
+        const pos = prim.getAttribute('POSITION');
+        const lo = pos.getMin([]), hi = pos.getMax([]);
+        return { tris: pos.getCount() / 3, y: [lo[1], hi[1]] };
+      })();
+      if (!geo || geo.tris === 0) { failures.push({ name: l.name, check: 'root', message: `${r} kit_row primitive has no geometry` }); continue; }
+      // The root's geometry span (bbox) must sit inside the authored window (centroid windows of
+      // the EXPECT table are measured on centroids; the bbox is the outer envelope, so it may
+      // exceed the authored numbers by the part's own half-thickness - bounded by `top`).
+      if (geo.y[0] < -0.01) failures.push({ name: l.name, check: 'root', message: `${r} reaches down to y ${geo.y[0].toFixed(2)}, below the ground` });
+      if (exp.top !== undefined && geo.y[1] > exp.top + 0.6) failures.push({ name: l.name, check: 'root', message: `${r} reaches y ${geo.y[1].toFixed(2)}, above ${exp.top}` });
+    }
+    for (const r of l.rows || []) if (!outByPart[r]) failures.push({ name: l.name, check: 'root', message: `row ${r} has no export` });
+
+    // 2. The station GLB the kit consumes carries exactly the table's rows and nothing else.
+    let got;
+    try { got = await readGlb(src); } catch (e) { failures.push({ name: l.name, check: 'read', message: String(e.message) }); continue; }
+    const named = new Set(Object.values(l.faces || {}));
+    for (const m of got.rows.keys()) {
+      if (!PALETTE[m]) failures.push({ name: l.name, check: 'band', message: `matid ${m} is not a row of the table palette` });
+      if (!named.has(m)) failures.push({ name: l.name, check: 'band', message: `matid ${m} (${PALETTE[m]}) is not a row the table names - a part fell back to the band plan` });
+    }
+    for (const m of REQUIRED) {
+      if (!got.rows.get(m)) failures.push({ name: l.name, check: 'band', message: `required row ${m} (${PALETTE[m]}) has no triangles` });
+    }
+    for (const [m, b] of got.rows) {
+      if (b.min < -0.6) failures.push({ name: l.name, check: 'band', message: `row ${m} (${PALETTE[m]}) reaches down to y ${b.min.toFixed(2)}, below the ground` });
+    }
+    // 3. Every row the table names is present (the station is the plan, not a subset of it).
+    for (const [r, m] of Object.entries(l.faces || {})) {
+      if (!got.rows.get(m)) failures.push({ name: l.name, check: 'part', message: `row ${r} (${PALETTE[m]}) has no triangles in the station GLB` });
+    }
+    rows.push({
+      name: l.name, tris: got.tris,
+      roots: Object.entries(outByPart).map(([r, out]) => ({ root: r, kitRow: (l.faces || {})[r], expect: (EXPECT[r] || {}).part })),
+      bands: [...got.rows.entries()].sort((a, b) => a[0] - b[0]).map(([matid, b]) => ({
+        matid, material: PALETTE[matid] || 'unknown',
+        y: [Number(b.min.toFixed(2)), Number(b.max.toFixed(2))], tris: b.tris,
+      })),
+      fallbackBands: STATION_BANDS,
+    });
+  }
+
+  const ok = failures.length === 0;
+  console.log(JSON.stringify({ check: 'lrt-bands', ok, verdict: ok ? 'PASS' : 'FAIL', rows, failures }, null, 2));
+  process.exit(ok ? 0 : 1);
+}
+
+main().catch((e) => { console.error('HARNESS ERROR:', e); process.exit(2); });

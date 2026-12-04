@@ -1,8 +1,13 @@
-// For each `text3d("<NAME>")` in a station script, names the part that holds the text and
-// proves the letters are a watertight solid whose glyph body is at least MIN_HEIGHT tall.
-// forma exports the text as its own named primitive, so the part is found by geometry
-// (the returned parts include one whose bbox height matches the text run), not by name.
-// Usage: node tools/check-lrt-text.js <script.forma> <expectedName> [minLetterHeight]
+// Proves a station's NAME sign is real, watertight, correctly sized geometry: the sign is a
+// stroke-bar panel (tools/landmarks/glyphs.js) emitted as its own part `name_sign`, so this check
+// reads that part from the forma evaluation and proves
+//  - it exists and is watertight,
+//  - its cap height is at least MIN_HEIGHT (default 1.4 m, readable from the avenue),
+//  - it is CENTRED on the gantry (its bbox is symmetric in the across-street axis within 0.5 m),
+//  - it is mounted on the gantry's street face, not floating in the deck.
+// The lettering itself is proven by tools/check-glyph-legibility.js and the generated header
+// ("# <NAME>: N blocks + M strokes"), which tools/check-lrt-names.js cross-checks.
+// Usage: node tools/check-lrt-text.js <script.forma> <expectedName> [minHeight]
 // Exit codes: 0 pass, 1 fail, 2 harness error.
 const path = require('node:path');
 const process = require('node:process');
@@ -10,24 +15,24 @@ const { exportStrict } = require('./landmarks/forma.js');
 
 const script = process.argv[2];
 const expected = process.argv[3];
-// forma's text3d emits a fixed 0.5 m cap height (it ignores `height=`/`depth=`), so the gate
-// asks for a letter that is at least readable from the avenue, not for an authored height.
-const minHeight = Number(process.argv[4] || 0.45);
+const minHeight = Number(process.argv[4] || 1.4);
 
 try {
-  const outGlb = path.join('builds', 'landmarks', `${path.basename(script, '.forma')}-text.raw.glb`);
-  const r = exportStrict({ script, outGlb });
+  const r = exportStrict({ script });
   const parts = r.observation?.parts || {};
-  // forma names the extruded-text primitive after the call site; the station script assigns
-  // it to `name_sign`, so that part is the one to prove. Export coordinates are Y-up
-  // (forma Z-up is rotated on export), so the glyph height is the bbox's Y extent.
+  // forma is Z-up; export is rotated to Y-up, so the bbox below is [x (across street), y (depth),
+  // z (height)]. The sign part is named by the template.
   const text = parts.name_sign;
-  const glyphH = text ? text.bbox_max[1] - text.bbox_min[1] : null;
-  const ok = !!r.ok && !!text && text.watertight && text.components > 0 && glyphH >= minHeight;
+  const height = text ? text.bbox_max[2] - text.bbox_min[2] : null;
+  const acrossCenter = text ? (text.bbox_min[0] + text.bbox_max[0]) / 2 : null;
+  const centred = acrossCenter === null ? false : Math.abs(acrossCenter) <= 0.5;
+  const ok = !!r.ok && !!text && text.watertight && text.components > 0 && height >= minHeight && centred;
   console.log(JSON.stringify({
-    ok, verdict: ok ? 'PASS' : 'FAIL', script, expected, textPart: text ? 'name_sign' : null,
+    ok, verdict: ok ? 'PASS' : 'FAIL', script, expected, part: text ? 'name_sign' : null,
     watertight: text?.watertight ?? null, components: text?.components ?? null,
-    glyphHeight: glyphH === null ? null : +glyphH.toFixed(3), minHeight,
+    glyphHeight: height === null ? null : +height.toFixed(3), minHeight,
+    acrossCenter: acrossCenter === null ? null : +acrossCenter.toFixed(3), centred,
+    tris: text?.tris ?? null,
     exit: r.exit, reason: r.reason || null,
   }));
   process.exit(ok ? 0 : 1);

@@ -1,0 +1,151 @@
+{
+  "why": "pre-landmark snapshot: bounds and the landuse class under each footprint",
+  "trees": {
+    "ampang": {
+      "bounds": {
+        "minX": -1200,
+        "maxX": 1200,
+        "minZ": -1000,
+        "maxZ": 1000
+      },
+      "landmarks": {
+        "twr_klcc_1": {
+          "landuse": [
+            1,
+            255,
+            60
+          ]
+        },
+        "twr_klcc_2": {
+          "landuse": [
+            1,
+            255,
+            60
+          ]
+        },
+        "twr_kl_tower": {
+          "landuse": [
+            1,
+            255,
+            20
+          ]
+        },
+        "twr_saloma_link": {
+          "landuse": [
+            158,
+            255,
+            128
+          ]
+        },
+        "twr_ampang_point": {
+          "landuse": [
+            70,
+            255,
+            220
+          ]
+        },
+        "sign_lrt_cempaka": {
+          "landuse": [
+            158,
+            255,
+            128
+          ]
+        },
+        "sign_lrt_cahaya": {
+          "landuse": [
+            158,
+            255,
+            128
+          ]
+        },
+        "sign_lrt_pandan_indah": {
+          "landuse": [
+            158,
+            255,
+            128
+          ]
+        },
+        "twr_batu_caves": {
+          "landuse": [
+            1,
+            255,
+            20
+          ]
+        }
+      }
+    },
+    "metro": {
+      "bounds": {
+        "minX": -1200,
+        "maxX": 1200,
+        "minZ": -1000,
+        "maxZ": 1000
+      },
+      "landmarks": {
+        "twr_klcc_1": {
+          "landuse": [
+            1,
+            255,
+            60
+          ]
+        },
+        "twr_klcc_2": {
+          "landuse": [
+            1,
+            255,
+            60
+          ]
+        },
+        "twr_kl_tower": {
+          "landuse": [
+            1,
+            255,
+            20
+          ]
+        },
+        "twr_saloma_link": {
+          "landuse": [
+            158,
+            255,
+            128
+          ]
+        },
+        "twr_ampang_point": {
+          "landuse": [
+            70,
+            255,
+            220
+          ]
+        },
+        "sign_lrt_cempaka": {
+          "landuse": [
+            158,
+            255,
+            128
+          ]
+        },
+        "sign_lrt_cahaya": {
+          "landuse": [
+            158,
+            255,
+            128
+          ]
+        },
+        "sign_lrt_pandan_indah": {
+          "landuse": [
+            158,
+            255,
+            128
+          ]
+        },
+        "twr_batu_caves": {
+          "landuse": [
+            1,
+            255,
+            20
+          ]
+        }
+      }
+    }
+  }
+}

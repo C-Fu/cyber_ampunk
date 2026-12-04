@@ -59,7 +59,8 @@ const mapSchema = z.object({
   buildings: flatFloats(5),
   towers: flatFloats(5),
   props: flatFloats(5),
-  // stride 6: [assetIdx, x, yOff, z, rotY, scale]
+  // stride 6: [assetIdx, x, yOff, z, scale, rotY] - the engine's `Dd` stride-6 layout (D-11):
+  // z is at index 3, scale at 4, rotY (radians) at 5, and y = groundY + yOff (index 2).
   signs: flatFloats(6),
   landmarks: z.object({
     assets: z.array(z.string()),

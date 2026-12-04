@@ -142,25 +142,12 @@ async function render(map, outDir) {
     }
   }
 
-  // Landmarks (twins + forma-built KL landmarks) — colour + size from the table kind.
-  const LMK = require('./landmarks/data.js');
-  const KIND_STYLE = {
-    twin: [255, 205, 50],
-    tower: [120, 220, 255],
-    // LRT stations are a street set: one colour for all three, so they read as a line.
-    sign: [255, 90, 200],
-    // plaza landmarks are cool cyan; the orbital bridge reads magenta so it is distinct
-    // from the tower it crosses; the karst massif is warm limestone.
-    plaza: [120, 220, 255],
-    bridge: [255, 120, 200],
-    mountain: [255, 170, 90],
-  };
+  // Landmarks (twins + forma-built KL landmarks) - colour + size from the table kind.
   const assets = map.landmarks.assets || [];
   for (let i = 0; i < (map.landmarks.placements || []).length; i += 6) {
     const [x, y] = toPx(map.landmarks.placements[i + 1], map.landmarks.placements[i + 3], mw, mh);
-    const row = LMK.byName(assets[map.landmarks.placements[i]]);
-    const kind = (row && row.kind) || (String(assets[map.landmarks.placements[i]]).includes('klcc') ? 'twin' : 'tower');
-    dot(mini, mw, mh, x, y, kind === 'twin' ? 3 : 2, KIND_STYLE[kind] || [120, 220, 255]);
+    const style = landmarkDotStyle(map, assets[map.landmarks.placements[i]]);
+    dot(mini, mw, mh, x, y, style.radius, style.color);
   }
 
   // Spawn marker
@@ -283,4 +270,37 @@ async function main() {
   await render(map, outDir);
 }
 
-main().catch((e) => { console.error('HARNESS ERROR:', e); process.exit(2); });
+// The projection the minimap is drawn with. Exported so a checker compares the committed
+// PNG against THE GENERATOR'S OWN projection instead of a re-implementation that can drift.
+function projectPlacement(map, x, z) {
+  const b = map.bounds;
+  const [w, h] = map.image;
+  return [
+    Math.round((x - b.minX) / (b.maxX - b.minX) * (w - 1)),
+    Math.round((z - b.minZ) / (b.maxZ - b.minZ) * (h - 1)),
+  ];
+}
+
+// Landmark dot colour by table kind (the same table that picks the geometry).
+const KIND_STYLE = {
+  twin: [255, 205, 50],
+  tower: [120, 220, 255],
+  // LRT stations are a street set: one colour for all three, so they read as a line.
+  sign: [255, 90, 200],
+  // plaza landmarks are cool cyan; the orbital bridge reads magenta so it is distinct
+  // from the tower it crosses; the karst massif is warm limestone.
+  plaza: [120, 220, 255],
+  bridge: [255, 120, 200],
+  mountain: [255, 170, 90],
+};
+
+function landmarkDotStyle(map, assetName) {
+  const LMK = require('./landmarks/data.js');
+  const row = LMK.byName(assetName);
+  const kind = (row && row.kind) || (String(assetName).includes('klcc') ? 'twin' : 'tower');
+  return { kind, color: KIND_STYLE[kind] || [120, 220, 255], radius: kind === 'twin' ? 3 : 2 };
+}
+
+if (require.main === module) main().catch((e) => { console.error('HARNESS ERROR:', e); process.exit(2); });
+
+module.exports = { render, projectPlacement, KIND_STYLE, landmarkDotStyle };

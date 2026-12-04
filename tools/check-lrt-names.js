@@ -11,23 +11,27 @@ const { spawnSync } = require('node:child_process');
 const { LANDMARKS } = require('./landmarks/data.js');
 
 const STATIONS = [
-  { name: 'sign_lrt_cempaka', label: 'CEMPAKA' },
-  { name: 'sign_lrt_cahaya', label: 'CAHAYA' },
-  { name: 'sign_lrt_pandan_indah', label: 'PANDAN INDAH' },
+  { name: 'twr_lrt_cempaka', label: 'CEMPAKA' },
+  { name: 'twr_lrt_cahaya', label: 'CAHAYA' },
+  { name: 'twr_lrt_pandan_indah', label: 'PANDAN INDAH' },
 ];
 
 const failures = [];
 const rows = [];
-const tableOrder = LANDMARKS.filter((l) => l.name.startsWith('sign_lrt_')).map((l) => l.name);
+const tableOrder = LANDMARKS.filter((l) => l.name.startsWith('twr_lrt_')).map((l) => l.name);
 if (tableOrder.join(',') !== STATIONS.map((s) => s.name).join(',')) {
   failures.push({ check: 'agOrder', message: `table order ${tableOrder.join(' > ')} is not CEMPAKA > CAHAYA > PANDAN INDAH` });
 }
 for (const st of STATIONS) {
   const script = path.join('tools', 'landmarks', `${st.name}.forma`);
   const src = fs.readFileSync(script, 'utf8');
-  const calls = [...src.matchAll(/text3d\(\s*"([^"]*)"/g)].map((m) => m[1]);
+  // The name is a STROKE-BAR sign (tools/landmarks/glyphs.js) headed by its label comment
+  // ("# CEMPAKA: 24 blocks + 16 strokes, 32 m wide x 4.8 m high, ..."), plus the short code and the
+  // service legend. Every one of those strings is generated from the same glyph table, so the
+  // header is the proof the sign spells the station's own name.
+  const calls = [...src.matchAll(/^# ([A-Z0-9][A-Z0-9 ]*): \d+ blocks \+ \d+ strokes/mg)].map((m) => m[1].trim());
   if (!calls.includes(st.label)) {
-    failures.push({ name: st.name, check: 'text3d', message: `expected text3d("${st.label}"), found ${JSON.stringify(calls)}` });
+    failures.push({ name: st.name, check: 'sign', message: `expected the sign to spell "${st.label}", found ${JSON.stringify(calls)}` });
     continue;
   }
   const r = spawnSync(process.execPath, ['tools/check-lrt-text.js', script, st.label, '0.45'], { encoding: 'utf8' });
