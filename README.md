@@ -89,3 +89,13 @@ tools/landmarks/<name>.forma        Forma-Pipe source (no BOM — a BOM breaks e
 
 `tools/landmarks/data.js` is the **single source** for landmark names, hulls, palette bands
 and placements; `kit.json`, `map.json`, the minimap and the checkers all read from it.
+
+`forma-build` is a toolkit verb (`npm run forma:build -- <script> …`): one JSON object on
+stdout, exit 0/1, stages `args → eval → normalize → lintglb → validator`, and nothing is written
+into `--out` unless every stage passes. `merge-into-kit` accepts those GLBs **by entry name**
+only — an unnormalized `forma_mesh` export is refused with exit 1 (the game would drop it
+silently). `npm run check:forma-contract` and `npm run check:merge-contract` prove both.
+
+The glTF conformance check is optional: install `gltf-validator` (`npm i -D --save-exact
+gltf-validator`) to enforce it; without it `forma-build` reports `validator: {"status": "skipped
+(not installed)"}` and stays green.

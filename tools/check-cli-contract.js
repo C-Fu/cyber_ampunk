@@ -46,5 +46,14 @@ if (!pb.ok || pb.obj.ok !== false || pb.obj.verb !== 'nope' || bad.exit !== 1) {
   failures++;
 }
 
-console.log(failures === 0 ? 'CLI CONTRACT PASS' : `CLI CONTRACT FAIL (${failures})`);
-process.exit(failures === 0 ? 0 : 1);
+// forma-build (TOOL-02): the usage error is still ONE JSON object with its own verb.
+const fb = run(['forma-build']);
+const pfb = assertOneJson(fb.stdout);
+if (!pfb.ok || pfb.obj.ok !== false || pfb.obj.verb !== 'forma-build' || fb.exit !== 1) {
+  console.log('FAIL: forma-build (no args) — must be ok:false + verb:forma-build + exit 1', fb.exit);
+  failures++;
+}
+
+const ok = failures === 0;
+console.log(JSON.stringify({ ok, verdict: ok ? 'PASS' : 'FAIL', failures }));
+process.exit(ok ? 0 : 1);

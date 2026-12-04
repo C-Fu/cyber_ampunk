@@ -12,7 +12,10 @@ const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'
 // Flags that take a value. Parsed ONCE here so a flag's value can never leak into
 // the positional list (WR-01: `deploy mods/ampang --map metro` must never read
 // 'metro' as the build dir). Every other `--flag` is a boolean.
-const FLAGS_WITH_VALUE = new Set(['--port', '--host', '--map', '--scenario', '--map-name', '--from', '--settle', '--only', '--mod', '--build-dir']);
+const FLAGS_WITH_VALUE = new Set(['--port', '--host', '--map', '--scenario', '--map-name', '--from', '--settle', '--only', '--mod', '--build-dir',
+  // forma-build (TOOL-02): every verb flag that consumes a following token is listed
+  // here, so `--out builds/x` can never be read as the <script> positional (T-12-01).
+  '--out', '--name', '--lod1', '--mode', '--matid', '--validator-bin', '--entries']);
 function splitArgs(argv) {
   const flags = {};
   const pos = [];
@@ -54,6 +57,11 @@ const { serveContract } = require('./lib/serve-contract.js');
 const { verify } = require('./lib/verify.js');
 const { doctor } = require('./lib/doctor.js');
 const { lintGlb, selftest: lintSelftest } = require('./lib/lintglb.js');
+const { formaBuild, USAGE: FORMA_BUILD_USAGE } = require('./lib/forma-build.js');
+
+// forma-build: async (regex-gen + lintglb + optional validator), one JSON on stdout.
+verbs['forma-build'] = (args) => formaBuild(args.flags, args.pos);
+verbs['forma-build'].usage = FORMA_BUILD_USAGE;
 
 verbs.doctor = () => doctor();
 verbs.lintglb = (args) => {

@@ -22,7 +22,7 @@ the pristine capture is never modified (guarded by a SHA-256 baseline).
 
 | Schema | Validates |
 |---|---|
-| `schemas/map.schema.json` | `maps/*/map.json` — placements are flat float arrays: stride 5 = [assetIdx, x, z, scale, rotY] (buildings/towers/props); stride 6 = [assetIdx, x, yOff, z, scale, rotY] (signs/landmarks); lamps 4, wires/screens/fillers 7. Stride enforcement lives in the zod source (`tools/schemas/`). |
+| `schemas/map.schema.json` | `maps/*/map.json` — placements are flat float arrays: stride 5 = [assetIdx, x, z, rotY, scale] (buildings/towers/props); stride 6 = [assetIdx, x, yOff, z, rotY, scale] (signs/landmarks); lamps 4, wires/screens/fillers 7. Stride enforcement lives in the zod source (`tools/schemas/`). |
 | `schemas/kit.schema.json` | city kit: palette (61 materials), buildings/towers with hull + lods, props, signs (blade/flat) |
 | `schemas/missions.schema.json` | story missions (17) — rules: pace/slack/drift/time/zone/damage/crashes/minSpeed/topSpeed/noNitro/smash/chain |
 | `schemas/races.schema.json` | checkpoint races (23) |
@@ -74,13 +74,39 @@ Landmark geometry is authored in **Forma-Pipe** (`tools/landmarks/<name>.forma`)
 |---|---|
 | prove the tool | `npm run check:forma` (pin + headless CLI + MCP `initialize`/`tools/list` handshake) |
 | validate one part | `node tools/check-forma-part.js tools/landmarks/<name>.forma <part> <minTris> <maxTris>` |
-| compile + lint | `node toolkit/index.js forma-build tools/landmarks/<name>.forma --out assets-src/landmarks --name <twr_x\|sign_y> --mode lods --lod1 tools/landmarks/<name>-lod1.forma` |
+| compile + lint | `npm run forma:build -- tools/landmarks/<name>.forma --out assets-src/landmarks --name <twr_x\|sign_y> --mode lods --lod1 tools/landmarks/<name>-lod1.forma` |
 | merge into kit | `node tools/merge-into-kit.js --mod mods/ampang --src assets-src/landmarks/<name>.opt.glb` |
+| prove the loop | `npm run check:forma-contract` and `npm run check:merge-contract` |
+
+`forma-build` is a first-class toolkit verb. It prints **exactly one JSON object** on stdout
+(`{ok, verb:'forma-build', name, glb, tris, matid, lintglb, validator, hull, lods}`) and exits
+0 on success / 1 on any failure; runtime chatter goes to stderr. Flags:
+`--out <dir>`, `--name <twr_x>`, `--lod1 <script>`, `--mode lods|single`, `--matid "<minY,maxY,matid;…>"`
+(defaults to the table palette), `--validator-bin <path>`, `--entries <json>`. Every value flag is
+declared in `FLAGS_WITH_VALUE`, so `--out builds/x` can never be read as the `<script>` positional.
+The stages run in order — strict forma eval → normalize → lintglb → optional validator — and
+nothing is written into `--out` until all of them pass (the write is tmp + rename). Failures
+report `stage: args|eval|normalize|lintglb|validator`.
 
 Rules the pipeline enforces: names must be `<twr_|sign_|bld_>…` and must already exist in
-`tools/landmarks/data.js`; strict eval must leave every part watertight with `min y = 0`
-(ground contact); `_MATID` per primitive from the palette-band partition; one shared material;
-`EXT_meshopt_compression` + `KHR_mesh_quantization`; lod0 ≤ 27 680 tris and lod1 ≤ lod0.
+`tools/landmarks/data.js` (or in the file passed to `--entries`); strict eval must leave every
+part watertight with `min y = 0` (ground contact); `_MATID` per primitive from the palette-band
+partition; one shared material; `EXT_meshopt_compression` + `KHR_mesh_quantization`;
+lod0 ≤ 27 680 tris and lod1 ≤ lod0.
+
+**Merge accepts forma output by NAME, never by pattern.** `merge-into-kit.js` resolves the entry
+set from `tools/landmarks/data.js` (twins + landmarks) or `--entries`, and refuses any mesh whose
+name is outside it — including an unnormalized forma export, whose nodes are all named
+`forma_mesh`, with exit 1 naming the offender. It preserves the normalizer's `_MATID` (fills
+zeros only when absent), assigns the single shared kit material, and re-opens the written GLB to
+assert that every `lods[].node` exists with an index, UV and `_MATID`.
+
+**Optional conformance gate (TOOL-04).** `gltf-validator` is not a dependency. When it is
+installed (`npm i -D --save-exact gltf-validator`) or `--validator-bin` points at it,
+`forma-build` runs it in-process with no external fetches; errors fail the verb. When it is
+absent the result reads `validator: {status: "skipped (not installed)"}` and the verb stays
+green. A validator that is installed but crashes is `status:"error"` and **does** fail the verb
+— an optional tool that is broken must not pass silently.
 
 The forma MCP server (`forma-3d-mcp`) is registered **globally** in the user-level OpenCode
 config — `opencode mcp add forma -- npx -y -p forma-3d@0.4.2 forma-3d-mcp`; the repo does not
