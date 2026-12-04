@@ -70,23 +70,67 @@ const LANDMARKS = [
     part: 'kl_tower',
     width: 46,
     depth: 46,
-    height: 402,
-    hull: [[-23, 0, -23, 23, 402.4, 23]],
-    // tris are back-filled by the build (merge reads lods[].tris for kit.json)
+    height: 278,
+    hull: [[-23, 0, -23, 23, 278.4, 23]],
+    // tris are the last `forma-build` observation (merge reads lods[].tris for kit.json);
+    // `check-landmarks` reports drift against the GLB if an edit changes geometry.
     lods: [
-      { node: 'twr_kl_tower', tris: 3734 },
-      { node: 'twr_kl_tower_lod1', tris: 1554 },
+      { node: 'twr_kl_tower', tris: 1702 },
+      { node: 'twr_kl_tower_lod1', tris: 560 },
     ],
-    placement: { x: -95, z: -380, yOff: 0, scale: 1, rotY: 0 },
-    // shaft (plaster) 0..166, pods (window) 166..197, spire (blue neon) 197..394,
-    // crown + beacon (blue neon .001) 394..402.4
+    // Model is 278.4 m tall; the table scales it ×1.525 so the mast lands at 276 m and the
+    // beacon at 421 m — KL Tower's real proportions against the 150 m twin towers.
+    placement: { x: 230, z: -880, yOff: 0, scale: 1.525, rotY: 0 },
+    // shaft (plaster) 0..166, pod (window) 166..178, lattice bays + mast (blue neon) 178..274,
+    // crown ring + beacon (blue neon .001) 268..278.4
     palette: [
       [0, 166, 0],
-      [166, 197, 1],
-      [197, 394, 46],
-      [394, 403, 16],
+      [166, 178, 1],
+      [178, 267.9, 46],
+      [267.9, 279, 16],
     ],
     clearance: 90,
+  },
+  {
+    // Saloma Link: the deck crosses the canal corridor at z ≈ -230, rotated 90° so the model's
+    // long X axis runs along world Z. Two approaches rest on the ground, the crown is the arch.
+    // Hull rows are the forma part bboxes in MODEL units (x, y, z) — deck slab, then the full
+    // canopy band (parapets, ribs, lattice, LEDs).
+    name: 'twr_saloma_link',
+    // `plaza`: the bridge shares the KL Tower plaza (the orbital crosses the tower's footprint
+    // at a tenth of its height), so a footprint overlap with the plaza is deliberate.
+    kind: 'plaza',
+    source: 'twr_saloma_link',
+    script: 'tools/landmarks/saloma.forma',
+    lod1Script: 'tools/landmarks/saloma-lod1.forma',
+    part: 'saloma',
+    width: 84,
+    depth: 9.65,
+    height: 12.65,
+    hull: [
+      [-42, 0, -4.5, 42, 6.4, 4.5],
+      [-42, 6.4, -7.16, 42, 12.65, 7.16],
+    ],
+    lods: [
+      { node: 'twr_saloma_link', tris: 4970 },
+      { node: 'twr_saloma_link_lod1', tris: 286 },
+    ],
+    placement: { x: -150, z: -230, yOff: 0, scale: 1, rotY: 90 },
+    // deck (plaster) 0..6.4, parapets/ribs/posts (plaster) 6.4..10.1, lattice slats (blue neon)
+    // 10.1..12.0, crown strip (pink) 12.2..12.85 — thresholds sit in the clear gaps between the
+    // bands. The pink crown is what makes the bridge legible from street level, where the plaster
+    // deck and parapets read as a dark silhouette against the generated city.
+    palette: [
+      [0, 6.4, 0],
+      [6.4, 10.1, 0],
+      [10.1, 12.1, 46],
+      [12.1, 13, 47],
+    ],
+    // The deck spans x -192..-108 at z -230 (84 m long, 15 m wide), so the plaza that keeps the
+    // generated city off it must be wider than the deck, not a point: `clearance: 55` cut the
+    // footprint down to 55 m around the centre and left generated towers standing on the deck
+    // (a 55 m radius cannot dissolve an 84 m bridge).
+    clearance: 130,
   },
 ];
 

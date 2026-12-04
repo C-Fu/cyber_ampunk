@@ -1,0 +1,23 @@
+# Saloma Link LOD1 — the same silhouette with the diamond lattice collapsed to three straight
+# rafter bands per side (no ±45° slats). Watertight, on the ground (min y = 0), and STRICTLY
+# fewer triangles than lod0.
+deck = box(84, 9, 1.6, z0=6.4)
+deck = deck | mat("structure", color=(0.28,0.30,0.34), metallic=0.4, roughness=0.5)
+
+# Parapets: one long band per side instead of two boxes per side.
+sides = box(84, 9.6, 1.4, z0=8.0) | mat("structure", color=(0.28,0.30,0.34), metallic=0.4, roughness=0.5)
+
+# Three transverse arch ribs (same transverse extent, no top bars).
+ribs = box(0.7, 9.6, 1.0, at=[(-32,0,8.0), (0,0,8.0), (32,0,8.0)])
+ribs = ribs | add(box(76, 0.6, 0.6, at=(0,0,11.9)))
+ribs = ribs | mat("structure", color=(0.28,0.30,0.34), metallic=0.4, roughness=0.5)
+
+# Lattice collapsed to one long beam per side.
+ribs = ribs | add(box(66, 0.35, 0.35, at=(0,4.2,9.6)))
+ribs = ribs | add(box(66, 0.35, 0.35, at=(0,-4.2,9.6)))
+
+leds = box(84, 0.45, 0.45, at=(0,-4.6,7.1)) | add(box(84, 0.45, 0.45, at=(0,4.6,7.1)))
+leds = leds | add(box(76, 0.4, 0.4, at=(0,0,12.45)))
+leds = leds | mat("neon_pink", color=(1.0,0.12,0.62), metallic=1, roughness=0.15)
+
+saloma = deck | add(sides) | add(ribs) | add(leds)

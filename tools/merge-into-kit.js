@@ -115,6 +115,10 @@ async function main() {
   }
   const root0 = kit.getRoot();
 
+  // Names that actually arrived with this merge (the overlay kit image still carries the
+  // entries of earlier plans, and they are re-fitted only when they come with a source).
+  const ARRIVED = new Set(kit.getRoot().listNodes().map((x) => x.getName()));
+
   // The kit is ONE scene ("CityKit"). mergeDocuments appends the source's scene(s);
   // drop every scene but the first and re-parent orphans into it.
   for (const s of root0.listScenes().slice(1)) s.dispose();
@@ -122,7 +126,7 @@ async function main() {
   // Fit pass over the MERGED nodes (a single global bbox per entry is the honest
   // measure). A source already authored in kit model units (the Phase-5 twin GLBs)
   // keeps its own TRS untouched.
-  for (const name of names.filter((n) => !/_lod\d+$/.test(n) && !KIT_UNITS.has(n))) {
+  for (const name of names.filter((n) => !/_lod\d+$/.test(n) && !KIT_UNITS.has(n) && ARRIVED.has(n))) {
     const entry = byName.get(name);
     const base = root0.listNodes().find((x) => x.getName() === name);
     if (!entry || !base || !base.getMesh()) { console.error(`ERROR: fitted entry "${name}" missing after merge`); process.exit(1); }
@@ -162,7 +166,7 @@ async function main() {
     FITTED_NAMES.add(ft.name);
     fittedInfo.push({ name: ft.name, modelWidth: ft.modelWidth, scale: ft.scale });
   }
-  const mergeGroup = new Set(names.filter((n) => !/_lod\d+$/.test(n) && !KIT_UNITS.has(n)));
+  const mergeGroup = new Set(fittedTransforms.map((f) => f.name));
   for (const node of kit.getRoot().listNodes()) {
     if (!node.getMesh() || !mergeGroup.has(node.getName())) continue;
     const t = Array.from(node.getTranslation());
@@ -254,7 +258,7 @@ async function main() {
   // `index.clone()` — an unindexed position-only primitive (e.g. a raw cube keyed in
   // with `_MATID`) would kill the whole city build with "boundingBox of undefined".
   // Every merged primitive must therefore carry an index, UV and _MATID.
-  for (const entryName of names.filter((n) => !/_lod\d+$/.test(n))) {
+  for (const entryName of names.filter((n) => !/_lod\d+$/.test(n) && ARRIVED.has(n))) {
     for (const lod of (byName.get(entryName) || { lods: [] }).lods) {
       const n = kit.getRoot().listNodes().find((x) => x.getName() === lod.node);
       if (!n || !n.getMesh()) { console.error(`ERROR: entry node "${lod.node}" missing after merge`); process.exit(1); }
@@ -291,7 +295,7 @@ async function main() {
   let nodeCount = 0;
   let matidPrims = 0;
   for (const e of entries) {
-    if (!names.includes(e.name)) continue; // entry not part of this merge pass
+    if (!names.includes(e.name) || !ARRIVED.has(e.name)) continue; // entry not part of this merge pass
     for (const lod of e.lods) {
       const n = nodesByName.get(lod.node);
       if (!n || !n.getMesh()) { console.error(`ERROR: lod node "${lod.node}" missing from kit.glb`); process.exit(1); }

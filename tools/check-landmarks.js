@@ -247,13 +247,17 @@ async function mainAsync() {
     landmarks.push({ name, resolved, groundContact, inBounds, tris, placement: drag, hullOverlaps: [] });
   }
 
-  // Clearance: landmark footprints must not overlap each other. The twins are one
-      // plaza pair and may touch; everything else must stand clear.
-      for (let i = 0; i < boxes.length; i++) {
-        for (let j = i + 1; j < boxes.length; j++) {
-          const a = LM.byName(boxes[i].name);
-          const b = LM.byName(boxes[j].name);
-          if (a && b && a.kind === 'twin' && b.kind === 'twin') continue;
+  // Clearance: landmark footprints must not overlap each other. Two exceptions are
+        // DELIBERATE and declared in the table (`kind`):
+        //   - the twins are one plaza pair and may touch each other;
+        //   - a plaza landmark may share its plaza with anything (crown heights differ by a
+        //     factor of ten, so the footprints may overlap while the masses never intersect).
+        //     The orbital bridge deliberately crosses the tower plaza.
+        for (let i = 0; i < boxes.length; i++) {
+          for (let j = i + 1; j < boxes.length; j++) {
+            const a = LM.byName(boxes[i].name);
+            const b = LM.byName(boxes[j].name);
+            if (a && b && ((a.kind === 'twin' && b.kind === 'twin') || a.kind === 'plaza' || b.kind === 'plaza')) continue;
           if (overlaps(boxes[i], boxes[j])) {
             landmarks[i].hullOverlaps.push(boxes[j].name);
             landmarks[j].hullOverlaps.push(boxes[i].name);

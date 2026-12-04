@@ -148,6 +148,10 @@ async function render(map, outDir) {
     twin: [255, 205, 50],
     tower: [120, 220, 255],
     sign: [255, 120, 200],
+    // plaza landmarks are cool cyan; the orbital bridge reads magenta so it is distinct
+    // from the tower it crosses.
+    plaza: [120, 220, 255],
+    bridge: [255, 120, 200],
   };
   const assets = map.landmarks.assets || [];
   for (let i = 0; i < (map.landmarks.placements || []).length; i += 6) {

@@ -1,34 +1,39 @@
-# KL Tower (Menara KL) — cyberpunk re-skin. Forma-Pipe, Z-up metres, 1 unit = 1 m.
-# Proportions kept from the real tower (421 m): tapered concrete shaft, the bulbous
-# head with its two ring pods, the lattice spire and a glowing crown ring.
-# Palette bands (see tools/landmarks/data.js): shaft=0 plaster, pod=1 window,
-# spire=46 blue neon, crown=16 blue neon.
-shaft = revolve([(23,0),(22,4),(19,10),(14,40),(11,80),(9.6,110),(9.2,130),(8.2,150),(5.6,166),(0,170)], segs=36)
+# KL Tower (Menara KL) — cyberpunk re-skin, Forma-Pipe, Z-up metres, 1 unit = 1 m.
+# Real proportions kept: the mast top is at z = 276 of a 421 m tower (= 0.655), the pod at
+# 276 × 166/276 — the table scales the model so the mast lands at 276 m and the beacon at 421 m
+# (scale 1.525). Four named parts, each watertight and on the z0 base:
+#   shaft — flared base, tapering mast, slight flare into the head   (band 0 plaster)
+#   pod   — observation deck + the first lattice bay above it        (band 1 window)
+#   spire — a real open lattice: three bays of legs + ring beams     (bands 46 neon / 0 core)
+#   crown — the glowing ring + beacon at the top                     (band 16 neon)
+# Palette bands (tools/landmarks/data.js): shaft=0, pod=1, lattice=46, crown=16.
+# Typed, then a SINGLE root-level nested union.
+shaft = revolve([(23,0),(22,4),(19,10),(14,40),(11,80),(9.6,110),(9.2,130),(8.6,148),(6.2,160),(5.4,166)], segs=36)
 shaft = shaft | mat("structure", color=(0.30,0.32,0.36), metallic=0.35, roughness=0.55)
 
-pod = revolve([(0,0),(15,0),(19,3),(19,9),(15,12),(0,12)], segs=36) | align_z0(166)
-pod = pod | mat("window", color=(0.05,0.06,0.08), metallic=0.2, roughness=0.8)
+deckring = revolve([(0,166),(15,166),(19,169),(19,175),(15,178),(0,178)], segs=36)
+deckring = deckring | mat("window", color=(0.05,0.06,0.08), metallic=0.2, roughness=0.8)
+tier = box(1.1,1.1,14, at=(5.4,0,0)) | radial(8, r=0) | align_z0(178)
+ring = box(11.8,0.6,0.6, z0=0) | radial(2, r=0) | align_z0(192)
+bay = tier | add(ring)
+bay = bay | mat("neon_blue", color=(0.10,0.55,0.95), metallic=0.9, roughness=0.3)
+pod = deckring | add(bay)
 
-pod2 = revolve([(0,0),(10,0),(12.5,4),(11.5,14),(7,19),(0,19)], segs=36) | align_z0(178)
-pod2 = pod2 | mat("window", color=(0.05,0.06,0.08), metallic=0.2, roughness=0.8)
-
-# Lattice: four legs + cross braces, built with radial/array (no comprehensions).
-leg = box(1.5,1.5,22, at=(6.2,0,0)) | radial(4, r=0)
-legs = leg | array(3, step=(0,0,20))
-brace = box(12.4,0.6,0.6) | align_z0(0)
-braces = brace | array(3, step=(0,0,20)) | move(0,0,6)
-lattice = legs | add(braces)
-lattice = lattice | align_z0(197)
-lattice = lattice | mat("neon_blue", color=(0.10,0.55,0.95), metallic=0.9, roughness=0.3)
-
-mast = cyl(1.3, 195, segs=12) | align_z0(197)
+tier2 = box(0.9,0.9,16, at=(3.2,0,0)) | radial(6, r=0) | align_z0(192)
+ring2 = box(7.2,0.5,0.5, z0=0) | radial(2, r=0) | align_z0(208)
+tier3 = box(0.7,0.7,14, at=(1.9,0,0)) | radial(4, r=0) | align_z0(208)
+ring3 = box(4.4,0.4,0.4, z0=0) | radial(2, r=0) | align_z0(222)
+spire_core = tier2 | add(ring2)
+spire_core = spire_core | add(tier3)
+spire_core = spire_core | add(ring3)
+spire_core = spire_core | mat("neon_blue", color=(0.10,0.55,0.95), metallic=0.9, roughness=0.3)
+mast = cyl(0.9, 54, segs=10) | align_z0(222)
 mast = mast | mat("structure", color=(0.30,0.32,0.36), metallic=0.35, roughness=0.55)
-spire = mast | add(lattice)
+spire = spire_core | add(mast)
 
-# Crown: glowing ring + finial, the cyberpunk signature.
-crown = torus(5.4, 1.1) | align_z0(394)
-crownmat = crown | mat("neon_cyan", color=(0.17,1,1), metallic=1, roughness=0.15)
-beacon = sphere(2.2) | align_z0(398)
-beaconmat = beacon | mat("neon_cyan", color=(0.17,1,1), metallic=1, roughness=0.15)
-
-kl_tower = shaft | add(pod) | add(pod2) | add(spire) | add(crownmat) | add(beaconmat)
+# dwarf the other landmarks but never towers over the twins. The mast ends in a slender
+# needle that carries the emissive crown ring.
+crown = box(10.4,0.5,0.5, z0=0) | radial(2, r=0) | align_z0(268)
+crown = crown | add(cyl(0.55, 6.4, segs=8) | align_z0(272))
+crown = crown | mat("neon_cyan", color=(0.17,1,1), metallic=1, roughness=0.15)
+kl_tower = shaft | add(pod | add(spire | add(crown)))

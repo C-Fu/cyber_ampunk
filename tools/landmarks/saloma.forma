@@ -1,0 +1,40 @@
+# Saloma Link (Pintasan Saloma) — cyberpunk re-skin, Forma-Pipe, Z-up metres.
+# The deck crosses a canal along X (placed at z ≈ -230 in world space, rotY 90 so the model X
+# axis runs along world Z) and both approaches touch the ground (min y = 0). The canopy's
+# diamond lattice is GEOMETRY: one batched primitive per weaving family — +45° on the north
+# plane, +45° south, −45° north, −45° south — so the diamonds read in silhouette under the
+# kit's single shared material, and the LED look comes from the palette bands.
+# Palette bands (tools/landmarks/data.js): deck/parapets/ribs/handrails=0 plaster,
+# diamond slats=46 blue neon, LED fascia + crown strip=47 pink neon.
+# NOTE forma `at=` is the CENTRE of an axis-aligned primitive; `box(sx,sy,sz,z0=Z)` anchors the
+# bottom. A rotated box is centred on `at` in every axis. forma `| add()` along a chain may
+# flatten its inputs (each part is then still reported watertight), so every non-empty part is
+# its own batched primitive and only the FINAL union is a chain.
+deck = box(84, 9, 1.6, z0=6.4)
+deck = deck | mat("structure", color=(0.28,0.30,0.34), metallic=0.4, roughness=0.5)
+# Parapets along both deck edges (bases sit on the deck top at z 8.0).
+sides = box(84, 0.5, 1.4, z0=8.0, at=(0,-4.25,0)) | add(box(84, 0.5, 1.4, z0=8.0, at=(0,4.25,0)))
+sides = sides | mat("structure", color=(0.28,0.30,0.34), metallic=0.4, roughness=0.5)
+# Transverse arch ribs (5) + the longitudinal crown beam.
+ribs = box(0.7, 9.6, 1.0, at=[(-32,0,8.0), (-16,0,8.0), (0,0,8.0), (16,0,8.0), (32,0,8.0)])
+ribs = ribs | add(box(76, 0.6, 0.6, at=(0,0,11.9)))
+ribs = ribs | mat("structure", color=(0.28,0.30,0.34), metallic=0.4, roughness=0.5)
+# Handrail posts on both parapets (15 per side).
+posts = box(0.22,0.22,1.4, at=[(-28,-4.25,9.4), (-24,-4.25,9.4), (-20,-4.25,9.4), (-16,-4.25,9.4), (-12,-4.25,9.4), (-8,-4.25,9.4), (-4,-4.25,9.4), (0,-4.25,9.4), (4,-4.25,9.4), (8,-4.25,9.4), (12,-4.25,9.4), (16,-4.25,9.4), (20,-4.25,9.4), (24,-4.25,9.4), (28,-4.25,9.4)])
+posts = posts | add(box(0.22,0.22,1.4, at=[(-28,4.25,9.4), (-24,4.25,9.4), (-20,4.25,9.4), (-16,4.25,9.4), (-12,4.25,9.4), (-8,4.25,9.4), (-4,4.25,9.4), (0,4.25,9.4), (4,4.25,9.4), (8,4.25,9.4), (12,4.25,9.4), (16,4.25,9.4), (20,4.25,9.4), (24,4.25,9.4), (28,4.25,9.4)]))
+posts = posts | mat("structure", color=(0.28,0.30,0.34), metallic=0.4, roughness=0.5)
+# Diamond lattice: 15 slats per family, 8 m long, from the parapet top to the crown beam.
+up_a = box(0.24,0.24,8.0, rot=(45,0,0), at=[(-28,4.25,9.4), (-24,4.25,9.4), (-20,4.25,9.4), (-16,4.25,9.4), (-12,4.25,9.4), (-8,4.25,9.4), (-4,4.25,9.4), (0,4.25,9.4), (4,4.25,9.4), (8,4.25,9.4), (12,4.25,9.4), (16,4.25,9.4), (20,4.25,9.4), (24,4.25,9.4), (28,4.25,9.4)]) | mat("neon_blue", color=(0.10,0.55,0.95), metallic=0.9, roughness=0.3)
+up_b = box(0.24,0.24,8.0, rot=(45,0,0), at=[(-28,-4.25,9.4), (-24,-4.25,9.4), (-20,-4.25,9.4), (-16,-4.25,9.4), (-12,-4.25,9.4), (-8,-4.25,9.4), (-4,-4.25,9.4), (0,-4.25,9.4), (4,-4.25,9.4), (8,-4.25,9.4), (12,-4.25,9.4), (16,-4.25,9.4), (20,-4.25,9.4), (24,-4.25,9.4), (28,-4.25,9.4)]) | mat("neon_blue", color=(0.10,0.55,0.95), metallic=0.9, roughness=0.3)
+dn_a = box(0.24,0.24,8.0, rot=(-45,0,0), at=[(-28,4.25,9.4), (-24,4.25,9.4), (-20,4.25,9.4), (-16,4.25,9.4), (-12,4.25,9.4), (-8,4.25,9.4), (-4,4.25,9.4), (0,4.25,9.4), (4,4.25,9.4), (8,4.25,9.4), (12,4.25,9.4), (16,4.25,9.4), (20,4.25,9.4), (24,4.25,9.4), (28,4.25,9.4)]) | mat("neon_blue", color=(0.10,0.55,0.95), metallic=0.9, roughness=0.3)
+dn_b = box(0.24,0.24,8.0, rot=(-45,0,0), at=[(-28,-4.25,9.4), (-24,-4.25,9.4), (-20,-4.25,9.4), (-16,-4.25,9.4), (-12,-4.25,9.4), (-8,-4.25,9.4), (-4,-4.25,9.4), (0,-4.25,9.4), (4,-4.25,9.4), (8,-4.25,9.4), (12,-4.25,9.4), (16,-4.25,9.4), (20,-4.25,9.4), (24,-4.25,9.4), (28,-4.25,9.4)]) | mat("neon_blue", color=(0.10,0.55,0.95), metallic=0.9, roughness=0.3)
+# LED fascia strips along both deck edges + the crown beam's light strip.
+leds = box(84, 0.45, 0.45, at=(0,-4.6,7.1)) | add(box(84, 0.45, 0.45, at=(0,4.6,7.1)))
+leds = leds | add(box(76, 0.4, 0.4, at=(0,0,12.45)))
+leds = leds | mat("neon_pink", color=(1.0,0.12,0.62), metallic=1, roughness=0.15)
+# Roof light strips on both lattice faces: the bridge is ~10 m above the road, so a street-level
+# camera sees only the canopy roof. These thin bars (slightly proud of the slats) are the surface
+# that actually reads as "a lit bridge" from below and from the side.
+roof = box(80, 0.7, 0.12, at=(0,-4.45,11.7)) | add(box(80, 0.7, 0.12, at=(0,4.45,11.7)))
+roof = roof | mat("neon_cyan", color=(0.2,0.95,1.0), metallic=0.9, roughness=0.2)
+saloma = deck | add(sides | add(ribs | add(posts | add(up_a | add(up_b | add(dn_a | add(dn_b | add(leds | add(roof)))))))))

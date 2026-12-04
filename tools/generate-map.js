@@ -314,7 +314,41 @@ function buildPlacements(map, roadGraph) {
   const clearings = LM.KLCC_TOWERS.length
     ? [{ x: LM.KLCC_TOWERS[0].placement.x, z: LM.KLCC_TOWERS[0].placement.z, r: 180 }]
     : [];
-  for (const l of LM.LANDMARKS) clearings.push({ x: l.placement.x, z: l.placement.z, r: l.clearance || 90 });
+  for (const l of LM.LANDMARKS) {
+    // A rotated landmark's world footprint is the table hull swapped (rotY 90), so its
+    // clearing samples the deck axis, not the model axis.
+    const p = l.placement;
+    const alongZ = Math.abs(Math.sin((p.rotY * Math.PI) / 180)) > 0.5;
+    const half = (l.hull || []).reduce((m, b) => Math.max(m, alongZ ? b[5] - b[2] : b[3] - b[0]), 0) * p.scale / 2;
+    const samples = alongZ ? 7 : 1;
+    // The pad extends to the hull edge (half) plus the table clearance, so no generated filler
+    // can stand on the deck itself (a radius that only reaches `clearance` still leaves the deck
+    // tips inside the seam of two sampling circles).
+    const pad = half + Math.max(l.clearance || 90, 24);
+    for (let k = 0; k < samples; k++) {
+      const off = samples === 1 ? 0 : (k / (samples - 1) - 0.5) * 2 * half;
+      clearings.push({ x: p.x, z: p.z + off, r: pad });
+    }
+    // The deck is 15 m wide across its axis: a second row offset sideways keeps the whole
+    // footprint (not only its centre line) clear of generated fillers.
+    const across = alongZ ? (l.hull || []).reduce((m, b) => Math.max(m, b[3] - b[0]), 0) * p.scale / 2 : 0;
+    for (const side of across > 6 ? [-across, across] : [0]) {
+      for (let k = 0; k < samples; k++) {
+        const off = samples === 1 ? 0 : (k / (samples - 1) - 0.5) * 2 * half;
+        clearings.push({ x: p.x + side, z: p.z + off, r: Math.max(l.clearance || 90, 24) });
+      }
+    }
+    // Sightline: a low landmark is genuinely invisible if generated city sits between every
+    // reachable road and the landmark's own footprint. The KL Tower orbital intentionally
+    // crosses the tower plaza (kind 'plaza', it flies over), so it is exempt; any other
+    // landmark gets a wider clearing in every direction to open a viewing corridor.
+    if (l.kind !== 'plaza') {
+      for (let k = 0; k < 8; k++) {
+        const a = (k / 8) * Math.PI * 2;
+        clearings.push({ x: p.x + Math.cos(a) * (half + 70), z: p.z + Math.sin(a) * (half + 70), r: 70 });
+      }
+    }
+  }
   const inClearing = (x, z) => clearings.some((c) => Math.hypot(x - c.x, z - c.z) < c.r);
   for (const road of map.roads) {
     const spacing = road.width >= 16 ? 26 : 32;

@@ -4157,25 +4157,60 @@
    "source": "twr_kl_tower",
    "width": 46,
    "depth": 46,
-   "height": 402,
+   "height": 278,
    "hull": [
     [
      -23,
      0,
      -23,
      23,
-     402.4,
+     278.4,
      23
     ]
    ],
    "lods": [
     {
      "node": "twr_kl_tower",
-     "tris": 3734
+     "tris": 1702
     },
     {
      "node": "twr_kl_tower_lod1",
-     "tris": 1554
+     "tris": 560
+    }
+   ]
+  },
+  {
+   "name": "twr_saloma_link",
+   "source": "twr_saloma_link",
+   "width": 84,
+   "depth": 9.65,
+   "height": 12.65,
+   "hull": [
+    [
+     -42,
+     0,
+     -4.5,
+     42,
+     6.4,
+     4.5
+    ],
+    [
+     -42,
+     6.4,
+     -7.16,
+     42,
+     12.65,
+     7.16
+    ]
+   ],
+   "lods": [
+    {
+     "node": "twr_saloma_link",
+     "tris": 4970
+    },
+    {
+     "node": "twr_saloma_link_lod1",
+     "tris": 286
     }
    ]
   }

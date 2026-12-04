@@ -142,9 +142,16 @@ async function formaBuild(flags, pos) {
     const outDir = path.join(REPO, flags.out);
     fs.mkdirSync(outDir, { recursive: true });
     const outGlb = path.join(outDir, `${name}.glb`);
+    // The persisted source the merge consumes is `<name>.opt.glb` (the same name the configured
+    // table path resolves through sourceFiles()); the verb writes it byte-for-byte, not a
+    // transform, because the normalizer has already produced the final mesh.
+    const optGlb = path.join(outDir, `${name}.opt.glb`);
     const staging = `${outGlb}.tmp-${process.pid}`;
+    const stagingOpt = `${optGlb}.tmp-${process.pid}`;
     fs.copyFileSync(candidate, staging);
+    fs.copyFileSync(candidate, stagingOpt);
     fs.renameSync(staging, outGlb);
+    fs.renameSync(stagingOpt, optGlb);
 
     const tris = norm.report.nodes.map((n) => n.tris);
     const bbox = heightOf(outGlb);

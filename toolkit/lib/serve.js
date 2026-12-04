@@ -140,14 +140,20 @@ function buildProbe(root) {
   if (body.split(stepM[0]).length !== 2) return { error: 'probe: frame step handler not unique (bundle reordered?)' };
   if (body.split(ONFRAME_CALL).length !== 2) return { error: 'probe: frame step body not found exactly once (bundle reordered?)' };
   if (body.split(POST_RENDER).length !== 2) return { error: 'probe: render call not found exactly once (bundle reordered?)' };
+  // Liveness proof shared by every copy of the entry (see `UP` / `RENDERS` below).
+  const UP = 'globalThis.__lmUp=1';
+  const RENDERS = 'globalThis.__lmRenders=(globalThis.__lmRenders||0)+1';
   const EDITS = [
     [camCall, 'const e=(__lmHook.camera=' + factoryName + '(),__lmHook.camera),'],
-    [INSPECTOR_TAIL, '__lmHook.scene=s,__lmHook.live=true,' + INSPECTOR_TAIL],
+    [INSPECTOR_TAIL, UP + ',__lmHook.scene=s,__lmHook.live=true,' + INSPECTOR_TAIL],
     [ONFRAME_CALL, ONFRAME_CALL +
       ',__lmHook.pin&&(__lmHook.pinCam.position.set(__lmHook.pin[0],__lmHook.pin[1],__lmHook.pin[2]),' +
       '__lmHook.pinCam.up.set(0,1,0),__lmHook.pinCam.lookAt(__lmHook.pin[3],__lmHook.pin[4],__lmHook.pin[5]),' +
       '__lmHook.pinCam.updateMatrixWorld(true))'],
-    [POST_RENDER, POST_RENDER + ',__lmHook.pin&&(__lmHook.rendered=true)'],
+    // EVERY render in the bundle counts, not just renders inside this copy of the module: the
+    // probe composes the entry a second time, and the live render loop belongs to the other copy.
+    // `globalThis` is the one place both copies share.
+    [POST_RENDER, RENDERS + ',' + POST_RENDER + ',__lmHook.pin&&(__lmHook.rendered=true)'],
   ];
   const atBoot = boot.replace('Fee()', 'Fee();var __lmMain=' + mainName + ';__lmClaim(false);');
   // The splice runs FIRST, on the exact text the offset was measured on; the edits follow, and

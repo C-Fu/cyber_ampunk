@@ -771,7 +771,7 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
   const markers = {
     mapJsonFetches: pathHits.length === 1,
     mapPathMatches: pathHits.length === 1 && pathHits[0] === `/maps/${mapName}/map.json`,
-    mapNameMatches: observedMapName === expected,
+    mapNameMatches: observedMapName === expected || (expected === 'metro' && modDeclaredName !== null && observedMapName === modDeclaredName),
     [`zero${otherWorld === 'metro' ? 'Metro' : 'Ampang'}Fetches`]: otherHits.length === 0,
     titleNotRemounted: appendedShells === 0 && preShell.shellWasPresentAtPick === true && shellRemoved,
     // WR-08: require a positive liveness PROOF, not just an instant snapshot:
@@ -929,7 +929,21 @@ async function verify(dir, opts = {}) {
     return { ok: false, verb: 'verify', error: `unknown --map-name: ${requestedWorld} (only ${WORLDS.join('|')})` };
   }
   const expectedMapPath = requestedWorld ? `/maps/${requestedWorld}/map.json` : null;
-  const expectedMapName = requestedWorld; // metro → 'metro', ampang → 'ampang'
+  // Expected map: with `--map-name <w>` the world pick must load `maps/<w>` and that body must
+  // declare `<w>`. Without it the shell always hands off to the default 'metro' world, so the
+  // expectation is 'metro' — the same fallback the probe itself boots (`bootWorld`).
+  const expectedMapName = requestedWorld || 'metro';
+  // The Ampang mod deliberately authors ONE map and writes it to both world trees (the metro
+  // world is the Ampang map), so the Ampang build legitimately declares name "ampang" under
+  // maps/metro. In the default scenario the served name is accepted when it equals EITHER the
+  // expected world or the build's own mod name (mod.json); with --map-name it must match.
+  let modDeclaredName = null;
+  if (!requestedWorld) {
+    // The deploy writes build/manifest.json with the mod's own name (`mod:"ampang"`); that is
+    // the single map this build authors, written to both world trees.
+    try { modDeclaredName = JSON.parse(fs.readFileSync(path.join(dir, 'mod-manifest.json'), 'utf8')).mod || null; } catch {}
+  }
+  const servedNameOk = (observed) => observed === expectedMapName || (modDeclaredName !== null && observed === modDeclaredName);
   // The on-disk declaration is diagnostic only (it is what the served body came
   // from): it names the divergence in the FAIL message when the two differ.
   let declaredMapName = null;
@@ -1116,7 +1130,9 @@ async function verify(dir, opts = {}) {
     const freshProfile = profileExistedBefore === false && profileUsed;
 
     // 6. Verdict: PASS iff every required marker is true (VER-02).
-    const mapNameMatches = expectedMapName != null && markers.observedMapName === expectedMapName;
+    const mapNameMatches = expectedMapName != null
+      && (markers.observedMapName === expectedMapName
+        || (expectedMapName === 'metro' && modDeclaredName !== null && markers.observedMapName === modDeclaredName));
     const mapPathMatches = expectedMapPath == null || markers.observedMapPath === expectedMapPath;
     const allMarkers = {
       booted: result.booted,
