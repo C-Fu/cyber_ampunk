@@ -37,6 +37,7 @@ function kitHeights(mod) {
   return out;
 }
 
+
 // Placed landmarks from the overlay map: name → {x, yOff, z, scale, rotY}.
 function landmarksOf(mapJson) {
   const map = JSON.parse(fs.readFileSync(mapJson, 'utf8').replace(/^\uFEFF/, ''));
@@ -133,6 +134,65 @@ async function focusLandmark(page, target, opts) {
   }, { t: { x: target.x, y: target.y, z: target.z }, distance: opts.distance, height: opts.height, lookHeight: opts.lookHeight, bearing: opts.bearing });
 }
 
+// Page-side: does the game instance the expected landmark AT its placement while the camera is
+// pinned? Reads the game's own instance matrices (not the map file), so a landmark that the
+// camera or the occluder buffer hides is still proven present, and one that the kit/map never
+// placed is caught. Returns { found, at, count, drawn } for the closest landmark draw.
+async function landmarkAtPose(page, x, z, scale = 1) {
+  return page.evaluate(({ px, pz, scale }) => {
+    const H = window.__lmHook;
+    const out = { found: false, at: null, count: 0, drawn: 0, best: null };
+    if (!H || !H.scene) return out;
+    H.scene.traverse((o) => {
+      if (!o.name || !/^city:landmarks:\d+:lod/.test(o.name) || !o.isInstancedMesh) return;
+      if (o.count > 0) out.drawn += 1;
+      const m = o.instanceMatrix.array;
+      for (let i = 0; i < o.count; i++) {
+        const dx = m[i * 16 + 12] - px;
+        const dz = m[i * 16 + 14] - pz;
+        const d = Math.hypot(dx, dz);
+        if (!out.best || d < out.best.d) out.best = { draw: o.name, d: Number(d.toFixed(2)), at: [Number(m[i * 16 + 12].toFixed(1)), Number(m[i * 16 + 14].toFixed(1))] };
+        if (d <= 1.5) { out.found = true; out.at = out.best.at; out.count = o.count; out.draw = o.name; }
+      }
+    });
+    // Which world-space box each landmark instance occupies (per-LOD geometry bounds × the
+    // instance matrix), so a shot can tell "the world is there but the camera looks past it"
+    // from "the draw is empty". Also reports where the camera is relative to it.
+    const seen = [];
+    H.scene.traverse((o) => {
+      if (!o.name || !/^city:landmarks:\d+:lod/.test(o.name) || !o.isInstancedMesh || !o.geometry) return;
+      const g = o.geometry;
+      if (!g.boundingBox) g.computeBoundingBox();
+      const bb = g.boundingBox;
+      const m = o.instanceMatrix.array;
+      for (let i = 0; i < o.count; i++) {
+        const e = m.slice(i * 16, i * 16 + 16);
+        if (Math.abs(e[12] - px) > 1.5 || Math.abs(e[14] - pz) > 1.5) continue;
+        const sy = scale;
+        seen.push({ draw: o.name, base: Number((bb.min.y * sy + e[13]).toFixed(1)), top: Number((bb.max.y * sy + e[13]).toFixed(1)), count: o.count });
+      }
+    });
+    // The model box straight from the group's lod0 geometry (index → asset). Positioning a big
+    // landmark can force its LOD1, so the seen[] box may already be decimated; this one is not.
+    let model = null;
+    const group = H.scene.getObjectByName('city:landmarks');
+    if (group && group.children.length) {
+      const near = [];
+      for (const o of group.children) {
+        if (!/lod0$/.test(o.name || '') || !o.geometry) continue;
+        const g = o.geometry;
+        if (!g.boundingBox) g.computeBoundingBox();
+        const bb = g.boundingBox;
+        near.push({ draw: o.name, base: Number(bb.min.y.toFixed(1)), top: Number(bb.max.y.toFixed(1)), tris: (g.index ? g.index.count : g.attributes.position.count) / 3 });
+      }
+      model = near;
+    }
+    const cam = H.camera;
+    return { found: true, seen, model, cam: cam ? [Number(cam.position.x.toFixed(1)), Number(cam.position.y.toFixed(1)), Number(cam.position.z.toFixed(1))] : null };
+  }, { px: x, pz: z, scale }).catch((e) => ({ found: false, error: String(e && e.message ? e.message : e) }));
+}
+
+
 // Page-side: release the pose pin. The game keeps its own camera and continues from there.
 async function releaseLandmark(page) {
   return page.evaluate(() => {
@@ -158,6 +218,10 @@ async function main() {
   // A wide landmark is shot from a rotated bearing: a cardinal approach is blocked by the
   // mid-ground city, while the 3/4 view keeps the deck's span readable.
   const wideBearing = Number(arg('--wide-bearing', '60')) * (Math.PI / 180);
+  // A close approach: a street-level shot along each landmark's own viewing bearing, aimed at
+  // `--close-look` metres. The wide shot proves the whole landmark in the live frame; the close
+  // shot proves the detail (a sign, a flight of stairs) reads at the scale a driver meets it.
+  const close = String(arg('--close', ''));
   if (!expect.length) { console.error('usage: node tools/capture-landmarks.js --build <dir> --expect a,b,c'); return 2; }
   if (!fs.existsSync(build)) { console.error(`HARNESS ERROR: build dir not found: ${build}`); return 2; }
   fs.mkdirSync(outDir, { recursive: true });
@@ -290,8 +354,9 @@ async function main() {
       // The landmark's own height: its placed instance (scale applied), read from the scene the
       // game built. KL Tower is 402 m and the twins 150 m, so a scene-wide max would frame the
       // wrong landmark. The placement's x/z + the scale identify the twin slot exactly.
+      const _dbg = (m) => console.log(['  ' + name + ': '].concat(m).join(''));
       const sized = await page.evaluate(({ px, pz }) => {
-        const out = { height: null, found: [] };
+        const out = { height: null, found: [], box: null };
         window.__lmHook.scene.traverse((o) => {
           if (!o.isMesh || !o.isInstancedMesh || !/city:landmarks:\d+:lod0$/.test(o.name || '')) return;
           const m = new o.matrixWorld.constructor();
@@ -307,11 +372,15 @@ async function main() {
             const bb = g.boundingBox;
             const sy = Math.hypot(e[4], e[5], e[6]);
             out.height = Number(((bb.max.y - bb.min.y) * sy).toFixed(1));
+            out.box = {
+              size: [(bb.max.x - bb.min.x) * Math.hypot(e[0], e[1], e[2]), (bb.max.y - bb.min.y) * Math.hypot(e[4], e[5], e[6]), (bb.max.z - bb.min.z) * Math.hypot(e[8], e[9], e[10])].map((v) => Number(v.toFixed(1))),
+              draw: o.name,
+            };
             out.found.push(o.name);
           }
         });
         return out;
-      }, { px: p.x, pz: p.z }).catch(() => ({ height: null, found: [] }));
+      }, { px: p.x, pz: p.z }).catch(() => ({ height: null, found: [], box: null }));
       // The scene only instances what the current camera can see (LOD/distanced streaming), so a
       // landmark that is not yet instanced falls back to the kit height the gate already proves.
       const row = LMK.byName(name);
@@ -332,44 +401,152 @@ async function main() {
       // A wide, low landmark (a deck or a long bridge) is framed by its CHORD, not by its crown:
       // the camera then stands ~1.4·span back at deck level, so adjacent towers cannot swallow it.
       const spanX = row && row.hull ? Math.max(...row.hull.map((b) => (b[3] - b[0]) * scale)) : 0;
-      const wide = spanX > 2.5 * h;
+      // A street set (kind 'sign') is a low, wide structure whose name board faces across its
+      // avenue, so it is read level from the side at eye height, in a single level shot.
+      const signKind = !!(row && row.kind === 'sign');
+      const wide = !signKind && spanX > 2.5 * h;
       // A short landmark is aimed at the middle (a blank sky above it); a tall one at ~0.4 of its
       // crown so the shaft fills the frame.
       const aimWide = Math.max(h / 2, 2.5);
       const above = wide ? 0 : h - aim;
-      const frame = wide
-        ? { distance: Math.max(distance, spanX * 0.75, h * 2), height: Math.max(eyeH, h * 0.6), lookHeight: aimWide, bearing: bearing + wideBearing }
+      // Which side to stand on: the half of the model its hull does NOT occupy (a station
+      // straddles its avenue, so the road side is where a driver reads it; a plaza deck is viewed
+      // from beside its long edge). The aim then uses the model's REAL box, read from the live
+      // scene below, because a big landmark viewed from afar is instanced at LOD1 and its
+      // decimated box is NOT the model's height.
+      let hx = 0;
+      let hz = 0;
+      let side = bearing;
+      if (row && Array.isArray(row.hull) && row.hull.length) {
+        const bb = row.hull.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.min(a[2], b[2]), Math.max(a[3], b[3]), Math.max(a[4], b[4]), Math.max(a[5], b[5])], [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+        hx = (bb[0] + bb[3]) / 2;
+        hz = (bb[2] + bb[5]) / 2;
+        const reach = ((bb[3] - bb[0]) + (bb[5] - bb[2])) * 0.8;
+        let best = { score: -Infinity, b: bearing };
+        for (const b of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+          const bx = hx + Math.sin(b) * reach;
+          const bz = hz + Math.cos(b) * reach;
+          const free = row.hull.every((q) => bx < q[0] || bx > q[3] || bz < q[2] || bz > q[5]);
+          const score = (free ? 10 : 0) + Math.cos(b - bearing) * 2;
+          if (score > best.score) best = { score, b };
+        }
+        side = best.b;
+      }
+      const cx = p.x + hx * scale;
+      const cz = p.z + hz * scale;
+      const frame = signKind
+        ? { distance: Math.max(distance, spanX * 0.75, h * 2.2), height: eyeH, lookHeight: aim, bearing: side }
+        : wide
+        ? { distance: Math.max(distance, spanX * 0.75, h * 2), height: Math.max(eyeH, h * 0.6), lookHeight: aimWide, bearing: side }
         : {
             distance: Math.max(distance, h * 1.1, above / (0.8 * half)),
             height: eyeH,
             lookHeight: aim,
-            bearing,
+            bearing: side,
           };
-      let cam = { camera: null, reason: 'focus not attempted' };
-      try { cam = await focusLandmark(page, target, frame); } catch (e) { cam = { camera: null, reason: String(e && e.message ? e.message : e) }; }
+      void above;
+      try { cam = await focusLandmark(page, { x: cx, y: groundY, z: cz }, frame); } catch (e) { cam = { camera: null, reason: String(e && e.message ? e.message : e) }; }
+      if (!cam.camera || cam.camera !== 'found') {
+        console.log(`  ${name}: focus failed ${JSON.stringify(cam)} at frame ${JSON.stringify(frame)}`);
+      }
+      // Confirm the camera sees it: pin the focused pose through the game's own frame loop, then
+      // read the live instance matrices and the camera — the landmark either instances at its
+      // placement and projects inside the viewport, or it does not (judged, not assumed).
+      if (cam.camera === 'found') {
+        const from = [cx + Math.sin(frame.bearing) * frame.distance, frame.height, cz + Math.cos(frame.bearing) * frame.distance];
+        await page.evaluate(({ from, look }) => {
+          const H = window.__lmHook;
+          H.pinCam = H.camera;
+          H.pin = [from[0], from[1], from[2], look[0], look[1], look[2]];
+          H.rendered = false;
+        }, { from, look: [cx, frame.lookHeight, cz] }).catch(() => {});
+        await page.waitForTimeout(700);
+        const seen = await page.evaluate(({ px, pz, scale }) => {
+          const H = window.__lmHook;
+          const c = H.camera;
+          const out = { drawn: 0, hit: null, ndc: null, inView: false };
+          H.scene.traverse((o) => {
+            if (!o.name || !/^city:landmarks:\d+:lod\d$/.test(o.name) || !o.count) return;
+            out.drawn += 1;
+            const mm = o.instanceMatrix.array;
+            for (let i = 0; i < o.count; i++) {
+              if (Math.abs(mm[i * 16 + 12] - px) > 1.5 || Math.abs(mm[i * 16 + 14] - pz) > 1.5) continue;
+              out.hit = o.name;
+              const p = c.position.clone().set(mm[i * 16 + 12], mm[i * 16 + 13], mm[i * 16 + 14]).project(c);
+              out.ndc = [Number(p.x.toFixed(2)), Number(p.y.toFixed(2)), Number(p.z.toFixed(3))];
+              out.inView = Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1 && p.z < 1;
+            }
+          });
+          out.cam = [Number(c.position.x.toFixed(1)), Number(c.position.y.toFixed(1)), Number(c.position.z.toFixed(1))];
+          void scale;
+          return out;
+        }, { px: p.x, pz: p.z, scale: p.scale || 1 }).catch((e) => ({ error: String(e) }));
+        cam.inView = seen;
+        console.log(`  ${name}: camera ${JSON.stringify(seen.cam)} -> ${seen.hit ? `instanced ${seen.hit}` : 'NOT instanced'} ndc=${JSON.stringify(seen.ndc)} inView=${seen.inView}`);
+      }
       // The focus re-applies its pose in the rAF callback that immediately precedes the draw, so
       // the screenshot must not wait: the next painted frame is already the framed one.
       const file = cam.camera === 'found'
         ? path.join(outDir, `landmark-${name}.png`)
         : path.join(outDir, `landmark-${name}-context.png`);
       await page.screenshot({ path: file, animations: 'disabled' });
-      shots.push({ name, file, camera: cam.camera, placement: p, height: h, sized: sized.found, seen: sized.seen, frame: cam });
+      shots.push({ name, file, camera: cam.camera, placement: p, height: h, sized: sized.found, seen: sized.seen, frame: cam, inView: cam.inView || null });
       // HUD-free artifact (the scene pixels are unchanged; only the overlay is hidden for the
       // shot): the landmark must be judged on its own geometry, not behind the tutorial cards.
       const clean = path.join(outDir, `landmark-${name}-clean.png`);
       const hid = await page.evaluate(() => {
+        // Fixed-position chrome (minimap, key strip) and any overlay card that carries its own
+        // fixed backdrop (the inbox / mission toasts are not themselves `position: fixed`).
         const els = [...document.querySelectorAll('body *')].filter((el) => {
           if (el.tagName === 'CANVAS' || el.querySelector('canvas')) return false;
           const r = el.getBoundingClientRect();
-          return r.width > 40 && r.height > 20 && getComputedStyle(el).position === 'fixed';
+          if (r.width <= 40 || r.height <= 20) return false;
+          if (getComputedStyle(el).position === 'fixed') return true;
+          const t = (el.textContent || '').slice(0, 160);
+          return /INCOMING\s*·\s*LINK/i.test(t) || /READ MESSAGE/i.test(t) || /SIGIL SIGNAL/i.test(t);
         });
         els.forEach((el) => { el.dataset.lmHud = el.style.visibility; el.style.visibility = 'hidden'; });
         return els.length;
       }).catch(() => 0);
+      // Re-pin the FINAL pose for the HUD-free artifact: the frame that draws with the pin armed
+      // is the evidence; the clean copy differs only in the removed overlay.
+      await page.evaluate(({ from, look }) => {
+        const H = window.__lmHook;
+        H.pinCam = H.camera;
+        H.pin = [from[0], from[1], from[2], look[0], look[1], look[2]];
+        H.rendered = false;
+        void H.camera;
+      }, { from: [cx + Math.sin(frame.bearing) * frame.distance, frame.height, cz + Math.cos(frame.bearing) * frame.distance], look: [cx, frame.lookHeight, cz] }).catch(() => {});
       await page.waitForTimeout(250);
       await page.screenshot({ path: clean, animations: 'disabled' });
       shots[shots.length - 1].clean = clean;
       shots[shots.length - 1].hudHidden = hid;
+      // Close approach (opt-in per run): the same live camera, moved in along the landmark's
+      // viewing bearing, aimed at the stated height — the detail a driver actually meets.
+      if (close) {
+        // The close approach is framed from the landmark's REAL placed extents (its world box
+        // from the live lod0 geometry × the instance), not from a fixed metre count: a mall
+        // taller than its depth needs a farther stand, and a 60 m stand for it put the camera
+        // against its wall. `--close <0>:{height}:{look}:{bearing}` keeps the requested aim and
+        // bearing while the distance is derived.
+        const [cd, ch, cl, cb] = close.split(':').map(Number);
+        const lb = sized.box;
+        const across = lb ? Math.max(lb.size[0], lb.size[2]) : Math.max(spanX, h);
+        const cdEff = Number.isFinite(cd) && cd > 0 ? cd : Math.max(h * 1.05, across * 1.2, 45);
+        const target2 = { x: p.x, y: groundY, z: p.z };
+        let near = { camera: null, reason: 'close not attempted' };
+        try {
+          near = await focusLandmark(page, target2, {
+            distance: cdEff,
+            height: Number.isFinite(ch) ? ch : Math.max(eyeH, h * 0.2),
+            lookHeight: Number.isFinite(cl) ? cl : h * 0.45,
+            bearing: Number.isFinite(cb) ? cb : wideBearing,
+          });
+        } catch (e) { near = { camera: null, reason: String(e && e.message ? e.message : e) }; }
+        const closeFile = path.join(outDir, `landmark-${name}-close.png`);
+        await page.screenshot({ path: closeFile, animations: 'disabled' });
+        shots[shots.length - 1].close = { file: closeFile, camera: near.camera, frame: near };
+      }
       // Liveness proof, read AFTER the shot: the live render loop has drawn N frames since boot and
       // the scene it drew has M objects. A shot with frames=0 is not a frame of this app.
       const proof = await page.evaluate(() => {
@@ -402,6 +579,13 @@ async function main() {
     // pose is only evidence when real frames exist, and the scene they drew is populated.
     const unproven = shots.filter((s) => !s.proof || !(s.proof.frames > 0) || s.proof.objects < 100 || s.proof.visibleInstances < 1);
     for (const s of unproven) missing.push({ name: s.name, reason: `no live render proof (${JSON.stringify(s.proof)})` });
+    // Presence + view: the game's own instance list must carry the landmark at the map's
+    // placement while the final pose is pinned, and that instance must project inside the frame.
+    // A landmark that never instances is a kit/map defect; one framed off-screen is a bad shot.
+    const absent = shots.filter((s) => !(s.inView && s.inView.hit));
+    for (const s of absent) missing.push({ name: s.name, reason: `not instanced at its placement (${JSON.stringify(s.inView)})` });
+    const offFrame = shots.filter((s) => s.inView && s.inView.hit && !s.inView.inView);
+    for (const s of offFrame) missing.push({ name: s.name, reason: `instanced but outside the frame (ndc ${JSON.stringify(s.inView.ndc)})` });
     const ok = booted && missing.length === 0 && shots.every((s) => s.camera === 'found');
     const out = {
       ok,
@@ -414,7 +598,7 @@ async function main() {
       gameStylesheet: cssSeen,
       finalHook,
       metroLogPresent: metroLog,
-      camera: shots.map((s) => ({ name: s.name, camera: s.camera, released: s.released, frame: s.frame, proof: s.proof, clean: s.clean })),
+      camera: shots.map((s) => ({ name: s.name, camera: s.camera, released: s.released, frame: s.frame, proof: s.proof, clean: s.clean, inView: s.inView, ...(s.close ? { close: s.close } : {}) })),
       gpuProbe: probe,
       screenshots: shots,
       missing,

@@ -1,0 +1,11 @@
+# Ampang Point LOD1 - half-scale silhouette only, same authored volume as LOD0:
+# four setbacks, the crown band, the sign board and a block plant room. No glazing,
+# decks, mullions or chillers. Scaled x2 by the table, exactly like LOD0.
+podium = box(66, 52, 6.6, z0=0)
+mezz = box(62, 48, 6.6, z0=6.5)
+terra = box(58, 44, 6.6, z0=13.0)
+upper = box(54, 40, 6.6, z0=19.5)
+crown = box(55, 41, 1.4, at=(0,0,26.7))
+signboard = box(16, 0.3, 2.4, at=(0,-20.6,30.0))
+plant = box(7, 6, 2.2, z0=26.35, at=(-7,4,0))
+ampang_point = podium | add(mezz | add(terra | add(upper | add(crown | add(signboard | add(plant))))))

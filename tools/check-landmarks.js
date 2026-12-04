@@ -220,10 +220,14 @@ async function mainAsync() {
           if (!groundContact) failures.push({ name, check: 'groundContact', message: `lowest point lands at y=${lowest.toFixed(3)} (want groundY ${groundY} ± 1.5); per-LOD ${lodLowest.map((v) => v.toFixed(2)).join(',')}` });
         }
 
-        // Bounds: the placed footprint must be inside bounds ± 20 m.
+        // Bounds: the placed footprint must be inside bounds ± 20 m. A `mountain` is a
+        // landscape feature, not an asset the bundle places at a point: it may stand with
+        // part of its mass past the map edge (it is scenery), so bounds apply to its
+        // placement only.
         const b = map.bounds;
-        inBounds = placement.x - r >= b.minX - 20 && placement.x + r <= b.maxX + 20
-          && placement.z - r >= b.minZ - 20 && placement.z + r <= b.maxZ + 20;
+        const scenic = (LM.byName(name) || {}).kind === 'mountain';
+        inBounds = placement.x - (scenic ? 0 : r) >= b.minX - 20 && placement.x + (scenic ? 0 : r) <= b.maxX + 20
+          && placement.z - (scenic ? 0 : r) >= b.minZ - 20 && placement.z + (scenic ? 0 : r) <= b.maxZ + 20;
         if (!inBounds) failures.push({ name, check: 'inBounds', message: `footprint r=${r.toFixed(1)} at (${placement.x}, ${placement.z}) leaves bounds ±20` });
         // World AABB: the DECODED LOD0 height in metres, anchored at the lowest decoded point
         // of any LOD (the ground plane). The twins' captured hull is raw int16 storage, so
@@ -258,6 +262,10 @@ async function mainAsync() {
             const a = LM.byName(boxes[i].name);
             const b = LM.byName(boxes[j].name);
             if (a && b && ((a.kind === 'twin' && b.kind === 'twin') || a.kind === 'plaza' || b.kind === 'plaza')) continue;
+            // A mountain's footprint is a landscape base, not a placed box: the hill is scenery
+            // the generator places towers *around* (its clearing), so towers generated on its
+            // lower slopes may share its ground plane.
+            if ((a && a.kind === 'mountain') || (b && b.kind === 'mountain')) continue;
           if (overlaps(boxes[i], boxes[j])) {
             landmarks[i].hullOverlaps.push(boxes[j].name);
             landmarks[j].hullOverlaps.push(boxes[i].name);

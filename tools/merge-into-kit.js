@@ -340,7 +340,9 @@ async function main() {
       const n = j2.nodes.find((x) => x.name === ft.name);
       const num = (v, d) => (Array.isArray(v) ? (v.every((k) => k === v[0]) ? v[0] : NaN) : (v === undefined || v === null ? d : v));
       // Identity TRS is omitted by the writer (valid glTF): absent scale/translation == 1 / 0.
-      const ok = n && Math.abs(num(n.scale, 1) - ft.scale) < 1e-6;
+      // A fitted node is baked to float POSITIONs at scale 1 (line ~155): its SCALE is
+      // therefore absent by design, and only its TRANSLATION must be identity.
+      const ok = n && Math.abs(num(n.scale, 1) - 1) < 1e-6 && [].concat(num(n.translation, [0, 0, 0])).every((v) => Math.abs(v) < 1e-6);
       console.log(`fit-on-disk ${ft.name}: ${ok ? 'ok' : 'FAIL'} ${JSON.stringify(n)}`);
       if (!ok) process.exitCode = 1;
     }

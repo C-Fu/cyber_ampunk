@@ -124,7 +124,13 @@ async function runServeContract(dir) {
   };
   console.log(JSON.stringify(out, null, 2));
   if (only) return; // PARTIAL: diagnostics only, never a gate result
-  process.exit(failedRows.length ? 1 : 0);
+  // Node 26 on Windows: a bare `process.exit(0)` after this run aborts with 0xC0000409 (the
+  // process tears down while the closed CDP sockets are still flushing). That reported a
+  // green 10/10 gate as a failure. Set the code, and let the loop drain: if something
+  // really is holding it open, the deadline timer forces the exit with the same code.
+  process.exitCode = failedRows.length ? 1 : 0;
+  const guard = setTimeout(() => process.exit(process.exitCode), 2000);
+  guard.unref();
 })().catch((e) => {
   console.error('HARNESS ERROR:', e);
   process.exit(2);

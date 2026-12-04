@@ -209,7 +209,10 @@ function buildMap() {
   // Spawn on Persiaran KLCC South Approach facing North directly towards KLCC Twin Towers!
   // Position: x = 0, z = -320, heading north (yaw = Math.PI)
   const spawnX = 0;
-  const spawnZ = -320;
+  // On the KLCC connectors (x = 0 runs -620..-750 and -380..-250). The old -320 was the
+  // midpoint of the gap between those two connectors, and it put the car 60 m from any road
+  // (check-map-bounds: "spawn 60 units from nearest road"), i.e. off the drivable network.
+  const spawnZ = -250;
   const spawnYaw = Math.PI; // Facing North straight towards KLCC Petronas Twin Towers!
 
   const map = {
@@ -315,11 +318,24 @@ function buildPlacements(map, roadGraph) {
     ? [{ x: LM.KLCC_TOWERS[0].placement.x, z: LM.KLCC_TOWERS[0].placement.z, r: 180 }]
     : [];
   for (const l of LM.LANDMARKS) {
+    const p = l.placement;
+    // A mountain is a landscape feature: the procedural city is generated *over* its slopes,
+    // so it gets one clearing for its base (no sightline ring, no per-row pads that would
+    // bulldoze the whole northern third of the map).
+    if (l.kind === 'mountain') {
+      clearings.push({ x: p.x, z: p.z, r: Math.max(l.clearance || 90, 24) });
+      continue;
+    }
     // A rotated landmark's world footprint is the table hull swapped (rotY 90), so its
     // clearing samples the deck axis, not the model axis.
-    const p = l.placement;
     const alongZ = Math.abs(Math.sin((p.rotY * Math.PI) / 180)) > 0.5;
-    const half = (l.hull || []).reduce((m, b) => Math.max(m, alongZ ? b[5] - b[2] : b[3] - b[0]), 0) * p.scale / 2;
+    const hullBox = (l.hull || []).reduce(
+      (b, h) => [Math.min(b[0], h[0]), Math.min(b[2], h[2]), Math.max(b[1], h[3]), Math.max(b[3], h[5])],
+      [Infinity, Infinity, -Infinity, -Infinity]
+    );
+    const halfX = (hullBox[3] - hullBox[0]) * p.scale / 2;
+    const halfZ = (hullBox[1] - hullBox[2]) * p.scale / 2;
+    const half = Math.max(alongZ ? halfZ : halfX, alongZ ? halfX : halfZ);
     const samples = alongZ ? 7 : 1;
     // The pad extends to the hull edge (half) plus the table clearance, so no generated filler
     // can stand on the deck itself (a radius that only reaches `clearance` still leaves the deck
@@ -328,6 +344,15 @@ function buildPlacements(map, roadGraph) {
     for (let k = 0; k < samples; k++) {
       const off = samples === 1 ? 0 : (k / (samples - 1) - 0.5) * 2 * half;
       clearings.push({ x: p.x, z: p.z + off, r: pad });
+    }
+    // A wide landmark (a mall, a massif) is cleared across its short axis too: sample a grid
+    // over the hull so every part of the footprint — not only its centre line — is free.
+    const rowStep = Math.max(alongZ ? halfX : halfZ, 12);
+    const rowSpan = alongZ ? halfX : halfZ;
+    for (let off = -rowSpan; off <= rowSpan; off += rowStep) {
+      if (Math.abs(off) < 1e-6) continue;
+      const rowPad = Math.max(l.clearance || 90, 24) + Math.min(half, 40);
+      clearings.push({ x: p.x + (alongZ ? off : 0), z: p.z + (alongZ ? 0 : off), r: rowPad });
     }
     // The deck is 15 m wide across its axis: a second row offset sideways keeps the whole
     // footprint (not only its centre line) clear of generated fillers.
@@ -340,9 +365,10 @@ function buildPlacements(map, roadGraph) {
     }
     // Sightline: a low landmark is genuinely invisible if generated city sits between every
     // reachable road and the landmark's own footprint. The KL Tower orbital intentionally
-    // crosses the tower plaza (kind 'plaza', it flies over), so it is exempt; any other
-    // landmark gets a wider clearing in every direction to open a viewing corridor.
-    if (l.kind !== 'plaza') {
+    // crosses the tower plaza (kind 'plaza', it flies over), so it is exempt; a street set
+    // (kind 'sign', an LRT station spanning its road) is visible from that road by
+    // construction. Any other landmark gets a wider clearing in every direction.
+    if (l.kind !== 'plaza' && l.kind !== 'sign') {
       for (let k = 0; k < 8; k++) {
         const a = (k / 8) * Math.PI * 2;
         clearings.push({ x: p.x + Math.cos(a) * (half + 70), z: p.z + Math.sin(a) * (half + 70), r: 70 });

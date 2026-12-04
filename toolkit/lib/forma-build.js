@@ -91,6 +91,10 @@ async function formaBuild(flags, pos) {
   let bands;
   try {
     bands = parseBands(flags.matid || (entry && entry.palette ? entry.palette.map((b) => b.join(',')).join(';') : '0,1e9,0'));
+    // A band slice is [bottom, top, matid]; the set is sliced from y = 0 so every triangle
+    // lands in exactly one band.
+    if (!bands.length) return fail('args', 'invalid --matid bands: no bands');
+    if (Number(bands[0][0]) !== 0) return fail('args', `invalid --matid bands: must start at y = 0 (got ${bands[0][0]})`);
   } catch (e) {
     return fail('args', `invalid --matid bands: ${e.message}`);
   }

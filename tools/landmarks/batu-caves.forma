@@ -1,0 +1,127 @@
+# Batu Caves - the limestone massif that anchors the north end of the Ampang corridor.
+# Z-up, metres, centred x/z, based at z = 0, |x| < 45, |y| < 60 (forma's authoring domain).
+# Scaled x2.2 by the table: the authored 90 x 78 m ridge becomes 198 x 172 m and its
+# 108.8 m crown lands at 239 m, i.e. the karst towers over the 150 m twin towers.
+#
+# The real site, read from the Jalan Ampang approach (south): a limestone ridge with a cave
+# mouth, a rainbow-painted flight of steps climbing into it, the gold Murugan statue at the
+# foot of the climb and a temple gopuram at street level.
+#
+# Cyberpunk read: the terraced ridge is dark limestone under a jagged range of neon peaks and
+# a lit stair ribbon at the foot, so the massif reads as its own skyline from the avenue.
+# glow(): the kit's neon materials are emissive colours of full strength and are NOT toned
+# down by post - a whole slab in one of them blooms out to white. A piece that must GLOW gets
+# only a thin lip in neon; its body stays rock. The band plan is therefore written in print
+# order, so each lip's band is a thin slice of the silhouette it belongs to:
+#   rock   (plaster, 0)          the whole ridge, cave mouth, fins, ribs, pier cores
+#   print 1 (hull curtain wall)  everything under 23 m: the lit stair ribbon, Murugan, gopuram
+#   peak   (Blue_Neon.001, 16)   cyan tips of the peak bodies, 60.9..110.4 m
+#   crest  (Pink_Neon, 47)       pink tips of the crest bodies, 60.9..110.4 m
+# Towers' faces are 5 faces of a box; a part placed later covers a face of the same level.
+
+# ---- limestone ridge ----------------------------------------------------------
+# Three stacked benches (78 x 40 -> 54 x 30 -> 34 x 22) under a 16 x 10 spire, with wide
+# ledges between them, so the ridge reads as karst terraces, not a box. It narrows quite
+# sharply: the peaks that stand on it must not float in air off its edges.
+base = box(78, 40, 26, z0=0)
+buttress = box(22, 16, 24, z0=0, at=(-24,12,0)) | add(box(22, 16, 24, z0=0, at=(24,12,0)))
+ledge = box(80, 42, 6, z0=26, at=(0,0,0))
+bench = box(54, 30, 22, z0=32)
+ledge2 = box(56, 32, 5, z0=54, at=(0,0,0))
+crown = box(34, 22, 24, z0=59)
+ledge3 = box(36, 24, 4, z0=83, at=(0,0,0))
+spire = box(16, 10, 12, z0=87)
+ridge = base | add(buttress | add(ledge | add(bench | add(ledge2 | add(crown | add(ledge3 | add(spire)))))))
+ridge = ridge | mat("BatuRock", color=(0.10, 0.09, 0.09))
+
+# ---- highland range -------------------------------------------------------------
+# Peak bodies: tall karst fins rising out of the benches. Rock-coloured (lips come later).
+peaks = box(6, 8, 38, z0=36, at=(-20,-6,0)) | add(box(5, 7, 44, z0=32, at=(-10,3,0)))
+peaks = peaks | add(box(6, 8, 40, z0=36, at=(1,-3,0))) | add(box(5, 7, 42, z0=34, at=(12,2,0)))
+peaks = peaks | add(box(6, 8, 36, z0=38, at=(21,-5,0))) | add(box(4, 6, 30, z0=44, at=(-16,6,0)))
+peaks = peaks | add(box(4, 6, 32, z0=42, at=(7,6,0))) | add(box(4, 6, 34, z0=40, at=(17,6,0)))
+ridge = ridge | add(peaks | mat("BatuRock", color=(0.10, 0.09, 0.09)))
+
+# Peak lips: the lit tip of each body, a 2 m cap on the same footprint.
+peak_lips = box(6, 8, 2, z0=72, at=(-20,-6,0)) | add(box(5, 7, 2, z0=74, at=(-10,3,0)))
+peak_lips = peak_lips | add(box(6, 8, 2, z0=74, at=(1,-3,0))) | add(box(5, 7, 2, z0=74, at=(12,2,0)))
+peak_lips = peak_lips | add(box(6, 8, 2, z0=72, at=(21,-5,0))) | add(box(4, 6, 2, z0=72, at=(-16,6,0)))
+peak_lips = peak_lips | add(box(4, 6, 2, z0=72, at=(7,6,0))) | add(box(4, 6, 2, z0=72, at=(17,6,0)))
+ridge = ridge | add(peak_lips | mat("PeakCyan", color=(0.18, 1.0, 1.0)))
+
+# Pink crests: a second, shorter set of tips set back between the cyan ones.
+crests = box(4, 6, 34, z0=40, at=(-3,8,0)) | add(box(4, 6, 36, z0=38, at=(9,-6,0)))
+crests = crests | add(box(3, 5, 30, z0=44, at=(-14,9,0))) | add(box(3, 5, 32, z0=42, at=(20,8,0)))
+ridge = ridge | add(crests | mat("BatuRock", color=(0.10, 0.09, 0.09)))
+crest_lips = box(4, 6, 2, z0=72, at=(-3,8,0)) | add(box(4, 6, 2, z0=72, at=(9,-6,0)))
+crest_lips = crest_lips | add(box(3, 5, 2, z0=72, at=(-14,9,0))) | add(box(3, 5, 2, z0=72, at=(20,8,0)))
+ridge = ridge | add(crest_lips | mat("PeakPink", color=(1.0, 0.25, 1.0)))
+
+# Cave mouth: a tall recess in the south face of the base - frame jambs, an arch soffit
+# and the dark back.
+cave = box(22, 8, 14, at=(0,-18,7))
+jamb = box(1.4, 6, 12, z0=0, at=(-11.2,-19,0)) | add(box(1.4, 6, 12, z0=0, at=(11.2,-19,0)))
+soffit = box(23.8, 6, 1.4, at=(0,-19,12.7))
+back = box(20, 0.6, 14, at=(0,-21.6,7))
+mouth = cave | add(jamb | add(soffit | add(back)))
+ridge = ridge | add(mouth | mat("BatuRock", color=(0.10, 0.09, 0.09)))
+
+# ---- hill town ----------------------------------------------------------------
+# The north face carries a stepped town of lit rooms (the kit's window material): a modern
+# city really has a neighbourhood on this hill. These are NOT neon: neon on a face this size
+# blooms into one white mass, because bloom is a post pass on the whole frame and the biggest
+# emissive face owns it. So the town is the window material (lit, toned like every facade)
+# and only the stair ribbon and the Murugan/gopuram at the foot carry festival gold.
+# Each block is a 2 m slab standing ON a rock terrace, so its top face (what the band test
+# reads) is a real roof: 54..56, 62..64, 70..72 and 76..78 m.
+town = box(56, 12, 2, z0=54, at=(0,-15,0))
+town = town | add(box(40, 10, 2, z0=62, at=(0,-13,0)))
+town = town | add(box(26, 8, 2, z0=70, at=(0,-11,0)))
+town = town | add(box(14, 6, 2, z0=76, at=(0,-10,0)))
+ridge = ridge | add(town | mat("TownLit", color=(1.0, 0.62, 0.30)))
+
+
+# ---- stair ribbon (pier bodies + lips) -----------------------------------------
+# A 24-step climb from the foot of the ridge up into the cave mouth, between two gold piers.
+# A single pier is one box from the foot to the stepped top: the steps are cut into it.
+pier_w = box(1.4, 1.4, 16.6, z0=0, at=(-9.5,-22,0))
+pier_e = box(1.4, 1.4, 16.6, z0=0, at=(9.5,-22,0))
+ribbon_body = pier_w | add(pier_e)
+ribbon_body = ribbon_body | mat("StairGold", color=(1.0, 0.78, 0.32))
+
+# ---- Murugan statue ------------------------------------------------------------
+# A 22 m gold figure at the foot of the climb: plinth, robe, torso, spear and head.
+murugan = box(6, 6, 3.0, z0=0, at=(14,-20,0))
+murugan = murugan | add(box(4.4, 3.0, 10.0, z0=3.0, at=(14,-20,0)))
+murugan = murugan | add(box(5.2, 3.4, 4.4, z0=12.8, at=(14,-20,0)))
+murugan = murugan | add(cyl(0.7, 11.0, segs=12, z0=7.5, at=(14,-20,0)))
+murugan = murugan | add(box(1.6, 1.6, 1.8, z0=17.2, at=(14,-20,0)))
+murugan = murugan | add(cyl(0.35, 12.0, segs=10, z0=15.0, at=(19.5,-20,0)))
+murugan = murugan | add(box(1.0, 1.0, 1.0, z0=27.0, at=(19.5,-20,0)))
+murugan = murugan | mat("StairGold", color=(1.0, 0.78, 0.32))
+
+# ---- temple gateway -----------------------------------------------------------
+# A street-level gopuram over the approach: two pylons and seven stepped tiers.
+gate = box(21, 4, 1.4, z0=9.0, at=(0,-25,0))
+gate = gate | add(box(19, 3.6, 1.2, z0=10.3, at=(0,-25,0)))
+gate = gate | add(box(17, 3.2, 1.1, z0=11.4, at=(0,-25,0)))
+gate = gate | add(box(15, 2.8, 1.0, z0=12.4, at=(0,-25,0)))
+gate = gate | add(box(13, 2.5, 0.9, z0=13.3, at=(0,-25,0)))
+gate = gate | add(box(11, 2.2, 0.9, z0=14.1, at=(0,-25,0)))
+gate = gate | add(cyl(1.0, 2.2, segs=8, z0=14.9, at=(0,-25,0)))
+gopuram = box(2.2, 2.2, 9.0, z0=0, at=(-9,-25,0)) | add(box(2.2, 2.2, 9.0, z0=0, at=(9,-25,0)))
+gopuram = gopuram | add(gate)
+gopuram = gopuram | mat("StairGold", color=(1.0, 0.78, 0.32))
+
+# ---- rainbow stair stringers ----------------------------------------------------
+# Six painted stringers down the ribbon, one per real flight colour (red, orange, yellow,
+# green, blue, purple) - the climb reads from the road even where the steps are hidden.
+band_r = box(0.8, 1.6, 3.0, at=(-9.5,-15.5,1.6)) | add(box(0.8, 1.6, 3.0, at=(9.5,-15.5,1.6))) | mat("StairRed", color=(1.0, 0.18, 0.12))
+band_o = box(0.8, 1.6, 3.0, at=(-9.5,-18.0,4.4)) | add(box(0.8, 1.6, 3.0, at=(9.5,-18.0,4.4))) | mat("StairOrange", color=(1.0, 0.55, 0.10))
+band_y = box(0.8, 1.6, 3.0, at=(-9.5,-20.5,7.2)) | add(box(0.8, 1.6, 3.0, at=(9.5,-20.5,7.2))) | mat("StairGold", color=(1.0, 0.78, 0.32))
+band_g = box(0.8, 1.6, 3.0, at=(-9.5,-23.0,10.0)) | add(box(0.8, 1.6, 3.0, at=(9.5,-23.0,10.0))) | mat("StairGreen", color=(0.25, 1.0, 0.35))
+band_b = box(0.8, 1.6, 3.0, at=(-9.5,-25.5,12.8)) | add(box(0.8, 1.6, 3.0, at=(9.5,-25.5,12.8))) | mat("StairBlue", color=(0.20, 0.45, 1.0))
+band_p = box(0.8, 1.6, 3.0, at=(0,-22.0,10.6)) | mat("StairPurple", color=(0.65, 0.25, 1.0))
+band = band_r | add(band_o | add(band_y | add(band_g | add(band_b | add(band_p)))))
+
+twr_batu_caves = ridge | add(ribbon_body | add(murugan | add(gopuram | add(band))))

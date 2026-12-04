@@ -8,14 +8,27 @@ const path = require('node:path');
 
 // PALETTE: the kit palette indices this table cites, snapshotted from the overlay
 // kit.json at authoring time. (index 0 = Black Painted Plaster [structure],
-// 1 = window, 16 = Blue_Neon.001 [dim neon], 46 = Blue_Neon, 47 = Pink_Neon.)
+// 1 = window, 16 = Blue_Neon.001 [dim neon], 24 = hull curtain wall [the kit's lit
+// rooms], 46 = Blue_Neon, 47 = Pink_Neon.)
 const PALETTE = {
   0: 'Black Painted Plaster',
   1: 'window',
   16: 'Blue_Neon.001',
+  24: 'hull curtain wall',
   46: 'Blue_Neon',
   47: 'Pink_Neon',
 };
+
+// The LRT street set's band plan is shared by all three stations: the authoring template
+// (tools/landmarks/lrt-station.forma.tmpl) gives each part its kit material with forma's
+// `mat()`, and these slices carry it into the build. Both are written by
+// tools/build-lrt-stations.js BANDS, and tools/check-lrt-bands.js proves the two agree.
+const STATION_BANDS = [
+  [0, 4.2, 0], // plinth
+  [4.2, 9.5, 24], // pillars, hall + mullions (the kit's lit rooms)
+  [9.5, 14.4, 46], // platform, side ears, edge strips, awning
+  [14.4, 18.0, 47], // fascia, gantry, name blade, letters, station code
+];
 
 // The two Petronas towers, reproduced verbatim from the captured overlay kit.json so
 // the overlay tower list is reproducible from this table alone.
@@ -60,6 +73,43 @@ const KLCC_TOWERS = [
 //   palette: vertical bands [minY, maxY, matid] in MODEL units (metres before scale);
 //   the normalizer assigns each primitive the band containing its POSITION max.y.
 //   clearance: radius (world metres) kept free of procedural fillers.
+//   `kind: 'sign'` stands the model beside its road instead of across it: an LRT station
+//   spans its street, so it may not be given sightline/width clearings like a tower.
+// A three-station street set with one shared authoring script per name.
+function station({ label, x, z, rotY = 0, clearance = 46, tris = 0 }) {
+  const slug = label.toLowerCase().replace(/\s+/g, '_');
+  const name = `sign_lrt_${slug}`;
+  return {
+    // Authored box: x -27..27, z -16.3..16.3, 0..17.2 m (awning roof 14.6 m; the name blade
+    // stands on its pylons to 17.1 m). The station straddles its avenue: the blade is a
+    // street sign read across the road, not a tower.
+    //
+    // Bands are set by each primitive's TOP y (the kit's band test), so each slice holds the
+    // tops of exactly the parts meant for it; the authoring template carries the same plan as
+    // forma `mat()` calls. Measured tops:
+    //   plinth 4.2                                     -> 0  plaster
+    //   pillars 11.5, hall 9.02, mullions 8.91         -> 24 the kit's lit rooms
+    //   platform 12.7, side ears 10.05, strips 10.45,
+    //   awning 14.6                                    -> 46 blue neon
+    //   fascia 15.3, gantry 17.1, blade 17.1,
+    //   letters 16.2, station code 16.0                -> 47 pink neon
+    name,
+    kind: 'sign',
+    source: name,
+    script: `tools/landmarks/${name}.forma`,
+    lod1Script: null,
+    part: 'lrt_station',
+    width: 54,
+    depth: 32.6,
+    height: 17.1,
+    hull: [[-27, 0, -16.3, 27, 17.4, 16.3]],
+    lods: [{ node: name, tris }],
+    placement: { x, z, yOff: 0, scale: 1, rotY },
+    palette: STATION_BANDS,
+    clearance,
+  };
+}
+
 const LANDMARKS = [
   {
     name: 'twr_kl_tower',
@@ -131,6 +181,100 @@ const LANDMARKS = [
     // footprint down to 55 m around the centre and left generated towers standing on the deck
     // (a 55 m radius cannot dissolve an 84 m bridge).
     clearance: 130,
+  },
+  {
+    // Ampang Point: the mall that names the corridor, on the north side of the Jalan Ampang
+    // spine (z 0, half-width 9). Authored at half scale (forma's |x|,|y| domain is tight),
+    // scaled x2 here: the authored footprint x -33..39, z -32..32 becomes x 494..626,
+    // z -14..102 — clear of the spine carriageway, the z -150 avenue and the x 430 / 670
+    // cross streets. Four setback terraces to 26.4 m (52.8 m at scale), crown + sign band
+    // to 31.2 m (62.4 m), plant + chillers to 32.6 m (65.2 m).
+    name: 'twr_ampang_point',
+    kind: 'tower',
+    source: 'twr_ampang_point',
+    script: 'tools/landmarks/ampang-point.forma',
+    lod1Script: 'tools/landmarks/ampang-point-lod1.forma',
+    part: 'ampang_point',
+    width: 96,
+    depth: 64,
+    height: 73.5,
+    hull: [[-24, 0, -32, 24, 26.4, 26]],
+    lods: [
+      { node: 'twr_ampang_point', tris: 4376 },
+      { node: 'twr_ampang_point_lod1', tris: 104 },
+    ],
+    placement: { x: 560, z: 38, yOff: 0, scale: 2, rotY: 0 },
+    // authored-model bands: podium glazing 2.6..5.8 → window, terrace plaster 5.8..26.7,
+    // crown + sign band 26.7..31.8 → blue neon, plant/chiller caps above → pink neon.
+    palette: [
+      [0, 2.6, 0],
+      [2.6, 5.8, 1],
+      [5.8, 26.7, 0],
+      [26.7, 31.8, 46],
+      [31.8, 33.5, 47],
+    ],
+    clearance: 80,
+  },
+  // Three KL LRT stations on the z -150 avenue (Ampang line). Each station straddles its
+  // street: the plinth clears the 14 m carriageway, the glazed concourse sits on it and the
+  // name gantry overhangs the road, so "CEMPAKA" / "CAHAYA" / "PANDAN INDAH" read on approach.
+  station({
+    label: 'CEMPAKA',
+    x: 190,
+    z: -150,
+    rotY: 0,
+    clearance: 46,
+    tris: 2636,
+  }),
+  station({
+    label: 'CAHAYA',
+    x: 430,
+    z: -150,
+    rotY: 0,
+    clearance: 46,
+    tris: 2524,
+  }),
+  station({
+    label: 'PANDAN INDAH',
+    x: 670,
+    z: -150,
+    rotY: 0,
+    clearance: 52,
+    tris: 3518,
+  }),
+  {
+    // Batu Caves: the limestone massif that closes the north end of the corridor. Authored
+    // at 1/2.2 scale (forma's |x| < 45, |y| < 60 domain) and scaled x2.2 here: the ridge
+    // becomes 198 x 141 m of karst terraces 24..240 m tall, with the cave mouth, the
+    // rainbow flights, the gold Murugan and the gopuram on its south approach.
+    // The massif is 172 m deep across its own axis, so the placement sits at z -830 and
+    // the ridge's north edge lands at z -916, inside the map's minZ -1000.
+    name: 'twr_batu_caves',
+    kind: 'mountain',
+    source: 'twr_batu_caves',
+    script: 'tools/landmarks/batu-caves.forma',
+    lod1Script: null,
+    part: 'batu_caves',
+    width: 176,
+    depth: 92,
+    height: 218,
+    // Authored |x| < 40, |y| < 21, z 0..99 at scale 2.2.
+    hull: [[-40, 0, -21, 40, 99, 21]],
+    lods: [{ node: 'twr_batu_caves', tris: 1214 }],
+    placement: { x: -60, z: -830, yOff: 0, scale: 2.2, rotY: 0 },
+    // AUTHORED-model bands, cut in the gaps between the pieces that share the face:
+    //   0..59    rock (plaster): the terraced ridge and cave mouth (faces top at 54), then the
+    //            gold stair ribbon, Murugan, gopuram and rainbow stringers at the foot
+    //   59..60   a 1 m seam between the rock tops and the first lit block
+    //   60..110  the hill town: the lit-room blocks standing on the terraces, tops 56..78 m
+    // NOT one of the neon bands: a large emissive face owns the frame's bloom and washes out
+    // to white, so the ridge carries lit rooms and the festival light is the small pieces at
+    // its foot; see the note on the build's --matid in 12-04-SUMMARY.md.
+    palette: [
+      [0, 60, 0],
+      [60, 110, 24],
+    ],
+    clearance: 70,
   },
 ];
 
@@ -206,6 +350,7 @@ module.exports = {
   LANDMARKS,
   KLCC_TOWERS,
   PALETTE,
+  STATION_BANDS,
   OVERLAY_KIT,
   PROBE,
   byName,

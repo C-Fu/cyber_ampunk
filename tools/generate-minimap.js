@@ -147,11 +147,13 @@ async function render(map, outDir) {
   const KIND_STYLE = {
     twin: [255, 205, 50],
     tower: [120, 220, 255],
-    sign: [255, 120, 200],
+    // LRT stations are a street set: one colour for all three, so they read as a line.
+    sign: [255, 90, 200],
     // plaza landmarks are cool cyan; the orbital bridge reads magenta so it is distinct
-    // from the tower it crosses.
+    // from the tower it crosses; the karst massif is warm limestone.
     plaza: [120, 220, 255],
     bridge: [255, 120, 200],
+    mountain: [255, 170, 90],
   };
   const assets = map.landmarks.assets || [];
   for (let i = 0; i < (map.landmarks.placements || []).length; i += 6) {

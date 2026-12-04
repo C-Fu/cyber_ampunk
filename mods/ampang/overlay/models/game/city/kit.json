@@ -4213,6 +4213,125 @@
      "tris": 286
     }
    ]
+  },
+  {
+   "name": "twr_ampang_point",
+   "source": "twr_ampang_point",
+   "width": 96,
+   "depth": 64,
+   "height": 73.5,
+   "hull": [
+    [
+     -24,
+     0,
+     -32,
+     24,
+     26.4,
+     26
+    ]
+   ],
+   "lods": [
+    {
+     "node": "twr_ampang_point",
+     "tris": 4376
+    },
+    {
+     "node": "twr_ampang_point_lod1",
+     "tris": 104
+    }
+   ]
+  },
+  {
+   "name": "sign_lrt_cempaka",
+   "source": "sign_lrt_cempaka",
+   "width": 54,
+   "depth": 32.6,
+   "height": 17.1,
+   "hull": [
+    [
+     -27,
+     0,
+     -16.3,
+     27,
+     17.4,
+     16.3
+    ]
+   ],
+   "lods": [
+    {
+     "node": "sign_lrt_cempaka",
+     "tris": 2636
+    }
+   ]
+  },
+  {
+   "name": "sign_lrt_cahaya",
+   "source": "sign_lrt_cahaya",
+   "width": 54,
+   "depth": 32.6,
+   "height": 17.1,
+   "hull": [
+    [
+     -27,
+     0,
+     -16.3,
+     27,
+     17.4,
+     16.3
+    ]
+   ],
+   "lods": [
+    {
+     "node": "sign_lrt_cahaya",
+     "tris": 2524
+    }
+   ]
+  },
+  {
+   "name": "sign_lrt_pandan_indah",
+   "source": "sign_lrt_pandan_indah",
+   "width": 54,
+   "depth": 32.6,
+   "height": 17.1,
+   "hull": [
+    [
+     -27,
+     0,
+     -16.3,
+     27,
+     17.4,
+     16.3
+    ]
+   ],
+   "lods": [
+    {
+     "node": "sign_lrt_pandan_indah",
+     "tris": 3518
+    }
+   ]
+  },
+  {
+   "name": "twr_batu_caves",
+   "source": "twr_batu_caves",
+   "width": 176,
+   "depth": 92,
+   "height": 218,
+   "hull": [
+    [
+     -40,
+     0,
+     -21,
+     40,
+     99,
+     21
+    ]
+   ],
+   "lods": [
+    {
+     "node": "twr_batu_caves",
+     "tris": 1214
+    }
+   ]
   }
  ],
  "props": [

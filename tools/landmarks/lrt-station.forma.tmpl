@@ -1,0 +1,71 @@
+# Cyberpunk re-skin of a KL LRT station, authored ONCE per station (distinct __LABEL__ /
+# export name) by tools/build-lrt-stations.js. Z-up, metres, centred x/z, based at z = 0,
+# |x| < 45, |y| < 45 (forma's authoring domain).
+#
+# Concept: a lit glass hall lifted over its street — the captured city kit's own language.
+# A dark plinth carries four chrome pillars; a cantilevered awning with a pink neon fascia
+# shades a glazed concourse (the kit's lit rooms behind a curtain of mullions) with cyan
+# platform strips above it; and a name blade over the approach carries the station name.
+#
+# The kit's palette is a set of MATERIALS (not features): every primitive is banded by its
+# TOP y with the kit material nearest that height, so every part is authored with forma's
+# `mat(<kit material>, color=)` — the material runs colour+. The build's band plan slices
+# the set at the part boundaries (tools/build-lrt-stations.js BANDS, mirrored in
+# tools/landmarks/data.js STATION_BANDS); tools/check-lrt-bands.js proves the built GLB
+# lands every triangle in the slice its part was authored for.
+#   0..4.2 m    Black Painted Plaster  dark textured structure      (plinth, stairs)
+#   4.2..9.5 m  hull curtain wall      the kit's lit rooms          (hall, mullions)
+#   9.5..14.4 m Blue_Neon              cyan neon                    (platform, ears, strips, awning)
+#   14.4..18 m  Pink_Neon              magenta neon                 (fascia, gantry, blade, letters)
+
+# Street-level plinth and the stairs up to the hall from both ends (three treads each).
+plinth = box(44, 30, 4.2, z0=0) | mat("Black Painted Plaster", color=(1, 1, 1))
+stairs = box(6, 8, 1.4, z0=0, at=[(24,0,0), (-24,0,0)]) | add(box(6, 8, 1.4, z0=1.4, at=[(24,0,0), (-24,0,0)]))
+stairs = stairs | add(box(6, 8, 1.4, z0=2.8, at=(24,0,0))) | add(box(6, 8, 1.4, z0=2.8, at=(-24,0,0)))
+stairs = stairs | mat("Black Painted Plaster", color=(1, 1, 1))
+body = plinth | add(stairs)
+
+# Four pillars lift the hall over the road (their tops disappear into the hall).
+pillars = box(1.2, 1.2, 5.0, z0=4.1, at=[(-16,-9,0), (-16,9,0), (16,-9,0), (16,9,0)]) | mat("hull curtain wall", color=(0.02, 0.02, 0.03))
+body = body | add(pillars)
+
+# The hall: a glazed box (the kit's lit rooms) with a curtain of mullions on both long faces.
+hall = box(40, 26, 4.92, z0=4.1) | mat("hull curtain wall", color=(0.02, 0.02, 0.03))
+hall_fins = box(0.4, 0.3, 4.22, at=[(-18,-13.1,6.8), (-14,-13.1,6.8), (-10,-13.1,6.8), (-6,-13.1,6.8), (-2,-13.1,6.8), (2,-13.1,6.8), (6,-13.1,6.8), (10,-13.1,6.8), (14,-13.1,6.8), (18,-13.1,6.8)]) | mat("hull curtain wall", color=(0.02, 0.02, 0.03))
+hall_fins = hall_fins | add(box(0.4, 0.3, 4.22, at=[(-18,13.1,6.8), (-14,13.1,6.8), (-10,13.1,6.8), (-6,13.1,6.8), (-2,13.1,6.8), (2,13.1,6.8), (6,13.1,6.8), (10,13.1,6.8), (14,13.1,6.8), (18,13.1,6.8)])) | mat("hull curtain wall", color=(0.02, 0.02, 0.03))
+concourse = hall | add(hall_fins)
+
+# Platform: the track spine above the hall, with side ears over the hall ends.
+platform = box(36, 10, 3.2, z0=9.5) | mat("Blue_Neon", color=(1, 1, 1))
+ears = box(3, 10, 3.2, z0=9.5, at=(18.5,0,0)) | add(box(3, 10, 3.2, z0=9.5, at=(-18.5,0,0))) | mat("Blue_Neon", color=(1, 1, 1))
+platform = platform | add(ears)
+
+# Edge strips: two cyan lines over the hall's head, read from up the avenue.
+strips = box(36.2, 0.3, 0.35, at=(0,-5.1,10.1)) | add(box(36.2, 0.3, 0.35, at=(0,5.1,10.1))) | mat("Blue_Neon", color=(1, 1, 1))
+platform = platform | add(strips)
+
+# Cantilevered awning over the hall.
+awning = box(40, 32, 0.8, at=(0,0,14.2)) | mat("Blue_Neon", color=(1, 1, 1))
+platform = platform | add(awning)
+
+# A deep pink neon fascia caps the awning.
+fascia = box(40.6, 32.6, 1.4, at=(0,0,14.6)) | mat("Pink_Neon", color=(1, 1, 1))
+concourse = concourse | add(fascia)
+
+train_hall = concourse | add(platform)
+concourse = train_hall
+
+# Name gantry: two pylons on the street plinth carry a lit blade parallel to the track (its
+# normal is y), standing clear of the awning, with the station name's letters on the blade.
+# text3d anchors at the line's base: `at=` is the baseline centre, the glyph body rises 0.5 m.
+gantry_pylons = box(1.0, 1.0, 6.8, z0=8.5, at=(-12,7.6,0)) | add(box(1.0, 1.0, 6.8, z0=8.5, at=(12,7.6,0))) | mat("Pink_Neon", color=(1, 1, 1))
+blade = box(22.0, 0.5, 3.4, at=(0,7.6,15.4)) | mat("Pink_Neon", color=(1, 1, 1))
+name_sign = text3d("__LABEL__", at=(0,8.0,17.1)) | mat("Pink_Neon", color=(1, 1, 1))
+gantry = gantry_pylons | add(blade | add(name_sign))
+
+# The name also wraps the awning fascia: the station's three-letter code sits on the long
+# face and the end face, so the set is identifiable from any approach.
+fascia_ns = text3d("__ABBR__", at=(0,-15.2,15.4)) | mat("Pink_Neon", color=(1, 1, 1))
+fascia_ew = text3d("__ABBR__", at=(19.6,0,15.4)) | mat("Pink_Neon", color=(1, 1, 1))
+
+lrt_station = body | add(concourse | add(gantry | add(fascia_ns | add(fascia_ew))))
