@@ -120,17 +120,19 @@ gopuram = gopuram | mat("StairGold", color=(1.0, 0.78, 0.32))
 # the cave/ridge solid (CSG-eliminated, zero faces) and hid the rest behind the gopuram
 # tiers. These bands instead sit proud of the cave south face (face at y=-22; band south
 # face at y=-23.8, embedded 0.6 into the cave so the union retains their faces), span the
-# cave mouth between the jambs (x+-10.4, jambs start at +-10.5), and stack z 0.15..8.85 —
+# cave mouth between the jambs (x+-10.4, jambs start at +-10.5), and stack at 1.45 pitch
 # entirely below the gopuram tiers (z>=9) — so all six read from the south approach
 # through the open bay between the gopuram pylons (ends tuck behind the pylons, which
-# start 0.1 south of the band faces). The yellow band shares StairGold with the statue
-# and joins row 43's count.
-band_r = box(20.8, 2.4, 1.45, at=(0,-22.6,0.875)) | mat("StairRed", color=(1.0, 0.18, 0.12))
-band_o = box(20.8, 2.4, 1.45, at=(0,-22.6,2.325)) | mat("StairOrange", color=(1.0, 0.55, 0.10))
-band_y = box(20.8, 2.4, 1.45, at=(0,-22.6,3.775)) | mat("StairGold", color=(1.0, 0.78, 0.32))
-band_g = box(20.8, 2.4, 1.45, at=(0,-22.6,5.225)) | mat("StairGreen", color=(0.25, 1.0, 0.35))
-band_b = box(20.8, 2.4, 1.45, at=(0,-22.6,6.675)) | mat("StairBlue", color=(0.20, 0.45, 1.0))
-band_p = box(20.8, 2.4, 1.45, at=(0,-22.6,8.125)) | mat("StairPurple", color=(0.65, 0.25, 1.0))
+# start 0.1 south of the band faces). Bands are 1.0 tall on the 1.45 pitch: the 0.45 dark
+# cave-face gaps between stripes keep their order countable and stop bloom merging
+# neighbouring stripes (first capture, contiguous 1.45 bands, merged into one slab).
+# The yellow band shares StairGold with the statue and joins row 43's count.
+band_r = box(20.8, 2.4, 1.0, at=(0,-22.6,0.875)) | mat("StairRed", color=(1.0, 0.18, 0.12))
+band_o = box(20.8, 2.4, 1.0, at=(0,-22.6,2.325)) | mat("StairOrange", color=(1.0, 0.55, 0.10))
+band_y = box(20.8, 2.4, 1.0, at=(0,-22.6,3.775)) | mat("StairGold", color=(1.0, 0.78, 0.32))
+band_g = box(20.8, 2.4, 1.0, at=(0,-22.6,5.225)) | mat("StairGreen", color=(0.25, 1.0, 0.35))
+band_b = box(20.8, 2.4, 1.0, at=(0,-22.6,6.675)) | mat("StairBlue", color=(0.20, 0.45, 1.0))
+band_p = box(20.8, 2.4, 1.0, at=(0,-22.6,8.125)) | mat("StairPurple", color=(0.65, 0.25, 1.0))
 band = band_r | add(band_o | add(band_y | add(band_g | add(band_b | add(band_p)))))
 
 twr_batu_caves = ridge | add(ribbon_body | add(murugan | add(gopuram | add(band))))
