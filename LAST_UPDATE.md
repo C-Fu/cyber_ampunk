@@ -24,7 +24,11 @@ materially, so the top of the file is always current.
 |---|---|---|---|
 | Phase 12 code-review fixes (3 blockers, 5 warnings, 4 info, + ORCH-01) | `gsd-code-fixer` | `tools/`, `toolkit/`, `kit.json`/`kit.glb`, `12-VERIFICATION.md`, `12-REVIEW-FIX.md` | `12-REVIEW-FIX.md` exists and reports post-fix gate 10/10 |
 | Phase 13 plans | planner (general) | `.planning/phases/13-*/13-RESEARCH.md`, `13-NN-PLAN.md` | 4–5 `13-*-PLAN.md` committed |
-| Phase 10 UI review (retroactive, advisory) | `gsd-ui-auditor` | `10-UI-REVIEW.md` | `10-UI-REVIEW.md` exists |
+| Phase 10 title-shell UI fixes (3 majors from the retroactive UI review) | general | `mods/ampang/overlay/index.html`, `tools/check-title-layout.js` (new), `10-UI-SPEC.md` (token amendment), `10-UI-REVIEW-FIX.md` | `10-UI-REVIEW-FIX.md` exists; `title` + `select` scenarios PASS on an isolated build |
+| ~~Phase 10 UI review~~ | `gsd-ui-auditor` | `10-UI-REVIEW.md` | ✅ done — 16/24, advisory (`04c5dce`) |
+
+After the shell fixes return: have the UI checker re-verify the amended Display token in
+`10-UI-SPEC.md`, and optionally re-score with `gsd-ui-auditor`.
 
 ---
 
@@ -32,7 +36,7 @@ materially, so the top of the file is always current.
 
 | Phase | Status |
 |---|---|
-| **10** Boot Foundation | ✅ Complete, verified, code-reviewed + fixed. UI review was skipped by mistake — running retroactively (advisory) |
+| **10** Boot Foundation | ✅ Complete, verified, code-reviewed + fixed. Retroactive UI review scored 16/24 (advisory): **3 majors being fixed** — failed import shows nothing in the viewport (violates D-14), ENTER buttons below the fold at 1280×720 / 1366×768, brand clipped at ≤360 px |
 | **11** Boot Verification Contract | ✅ Complete, verified, code-reviewed + fixed (blocker: import counted by distinct URL) |
 | **12** forma Adoption & Landmark Kit | 🟡 Executed + verified `passed`, **but code review found 3 blockers (fixing) and I found a real requirement gap** (LANDMARK-05, §2.2) |
 | **13** Density Polish, Motion & Budget | 📝 Context + UI-SPEC approved; **planning in flight**, not executed |
