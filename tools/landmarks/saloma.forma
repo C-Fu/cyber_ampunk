@@ -29,12 +29,15 @@ up_b = box(0.24,0.24,8.0, rot=(45,0,0), at=[(-28,-4.25,9.4), (-24,-4.25,9.4), (-
 dn_a = box(0.24,0.24,8.0, rot=(-45,0,0), at=[(-28,4.25,9.4), (-24,4.25,9.4), (-20,4.25,9.4), (-16,4.25,9.4), (-12,4.25,9.4), (-8,4.25,9.4), (-4,4.25,9.4), (0,4.25,9.4), (4,4.25,9.4), (8,4.25,9.4), (12,4.25,9.4), (16,4.25,9.4), (20,4.25,9.4), (24,4.25,9.4), (28,4.25,9.4)]) | mat("neon_blue", color=(0.10,0.55,0.95), metallic=0.9, roughness=0.3)
 dn_b = box(0.24,0.24,8.0, rot=(-45,0,0), at=[(-28,-4.25,9.4), (-24,-4.25,9.4), (-20,-4.25,9.4), (-16,-4.25,9.4), (-12,-4.25,9.4), (-8,-4.25,9.4), (-4,-4.25,9.4), (0,-4.25,9.4), (4,-4.25,9.4), (8,-4.25,9.4), (12,-4.25,9.4), (16,-4.25,9.4), (20,-4.25,9.4), (24,-4.25,9.4), (28,-4.25,9.4)]) | mat("neon_blue", color=(0.10,0.55,0.95), metallic=0.9, roughness=0.3)
 # LED fascia strips along both deck edges + the crown beam's light strip.
-leds = box(84, 0.45, 0.45, at=(0,-4.6,7.1)) | add(box(84, 0.45, 0.45, at=(0,4.6,7.1)))
-leds = leds | add(box(76, 0.4, 0.4, at=(0,0,12.45)))
+# Gap closure: crown strip is its own part (neon_crown -> row 20 bright kind-2)
+# while the fascia stays row 17, so the swinging bright area grows without the
+# whole-band magenta flood of the row-20-everywhere attempt.
+leds = box(84, 0.45, 0.85, at=(0,-4.6,7.1)) | add(box(84, 0.45, 0.85, at=(0,4.6,7.1)))
 leds = leds | mat("neon_pink", color=(1.0,0.12,0.62), metallic=1, roughness=0.15)
+crownstrip = box(76, 0.4, 0.6, at=(0,0,12.45)) | mat("neon_crown", color=(1.0,0.10,0.87), metallic=1, roughness=0.15)
 # Roof light strips on both lattice faces: the bridge is ~10 m above the road, so a street-level
 # camera sees only the canopy roof. These thin bars (slightly proud of the slats) are the surface
 # that actually reads as "a lit bridge" from below and from the side.
-roof = box(80, 0.7, 0.12, at=(0,-4.45,11.7)) | add(box(80, 0.7, 0.12, at=(0,4.45,11.7)))
+roof = box(80, 1.4, 0.12, at=(0,-4.45,11.7)) | add(box(80, 1.4, 0.12, at=(0,4.45,11.7)))
 roof = roof | mat("neon_cyan", color=(0.2,0.95,1.0), metallic=0.9, roughness=0.2)
-saloma = deck | add(sides | add(ribs | add(posts | add(up_a | add(up_b | add(dn_a | add(dn_b | add(leds | add(roof)))))))))
+saloma = deck | add(sides | add(ribs | add(posts | add(up_a | add(up_b | add(dn_a | add(dn_b | add(leds | add(roof | add(crownstrip))))))))))

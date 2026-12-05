@@ -120,7 +120,10 @@ async function main() {
     const halfHfovTan = Math.tan(((pose.fov * Math.PI) / 180) / 2) * pose.aspect;
     const dist = 42 / (halfHfovTan * 0.7);
     const deckY = cy + 7;
-    const stand = [cx + ux * dist, deckY, cz + uz * dist];
+    // Gap closure: stand 6m below deck level looking up at the deck line —
+    // sky replaces wet-ground reflection in the measurement band (near-white
+    // sources measured: ground strip 2.4% of band) without shrinking the bridge.
+    const stand = [cx + ux * dist, deckY - 6, cz + uz * dist];
     salomaInfo = {
       at: pose.saloma.at, draw: pose.saloma.draw,
       rotYDeg: Number((((Math.atan2(pose.saloma.colX[2], pose.saloma.colX[0]) * 180) / Math.PI) + 360) % 360).toFixed(2),

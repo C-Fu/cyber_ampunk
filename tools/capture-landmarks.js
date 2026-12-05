@@ -432,17 +432,18 @@ async function runMotionMode(build, world) {
     const halfTan = Math.tan(((pose.fov * Math.PI) / 180) / 2) * pose.aspect;
     const ledDist = 42 / (halfTan * 0.7);
     const deckY = scy + 7;
-    const ledStand = [scx + pux * ledDist, deckY, scz + puz * ledDist];
+    const ledStand = [scx + pux * ledDist, deckY - 6, scz + puz * ledDist]; // gap closure: low stand (see probe-led-breath)
     await pinPose(ledStand, [scx, deckY, scz]);
     await hideHud();
     // Sample the breath to phase-align t0 at the steepest rising crossing.
     const series = [];
     const sampleStart = Date.now();
     for (let k = 0; k < 24; k++) {
+      const tShot = Date.now();
       const buf = await page.screenshot({ animations: 'disabled' });
       const img = pixels.decodePng(buf);
       const st = pixels.regionStats(img, 0.2, 0.35, 0.8, 0.65);
-      series.push({ t: (Date.now() - sampleStart) / 1000, luma: st.meanLuma });
+      series.push({ t: (tShot - sampleStart) / 1000, luma: st.meanLuma });
       await page.waitForTimeout(250);
     }
     const fit = pixels.fitPeriod(series);
@@ -453,11 +454,15 @@ async function runMotionMode(build, world) {
     const wFreq = (2 * Math.PI) / fit.periodS;
     const [c0, aSin, bCos] = fit.coef;
     const pred = (t) => c0 + aSin * Math.sin(wFreq * t) + bCos * Math.cos(wFreq * t);
-    let bestT = null, bestSlope = -Infinity;
+    // Target the fitted PEAK: with the measured 4.0s period, +2.0s (MOTION_DT_S)
+    // is exactly half a period, so peak->trough maximises the swing. (A rising
+    // crossing + half period lands back at the mean — the 13-05 first-run bug,
+    // harmless only under the superseded 6.73s estimate.)
+    let bestT = null, bestVal = -Infinity;
     for (let dt = 0; dt <= fit.periodS; dt += 0.01) {
       const t = (Date.now() - sampleStart) / 1000 + dt;
-      const slope = pred(t + 0.05) - pred(t - 0.05);
-      if (slope > bestSlope) { bestSlope = slope; bestT = t; }
+      const v = pred(t);
+      if (v > bestVal) { bestVal = v; bestT = t; }
     }
     const t0Target = sampleStart + bestT * 1000;
     const frame = P;
@@ -1092,7 +1097,7 @@ async function main() {
             const halfTan = Math.tan(((pose.fov * Math.PI) / 180) / 2) * pose.aspect;
             const dist = 42 / (halfTan * 0.7);
             const deckY = sy + 7;
-            const stand = [sx + ux * dist, deckY, sz + uz * dist];
+            const stand = [sx + ux * dist, deckY - 6, sz + uz * dist]; // gap closure: low stand (near-white band composition)
             await page.evaluate(({ stand, look }) => {
               const H = window.__lmHook;
               H.pinCam = H.camera;

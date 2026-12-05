@@ -232,8 +232,8 @@ const LANDMARKS = [
       [-42, 6.4, -7.16, 42, 12.65, 7.16],
     ],
     lods: [
-      { node: 'twr_saloma_link', tris: 4970 },
-      { node: 'twr_saloma_link_lod1', tris: 286 },
+      { node: 'twr_saloma_link', tris: 5212 },
+      { node: 'twr_saloma_link_lod1', tris: 340 },
     ],
     // rotY is RADIANS (the engine's Dd reads placement rotY as radians). This was
     // 90 (degrees) until 13-02's live probe read the instance back at 2.035 rad
@@ -254,7 +254,7 @@ const LANDMARKS = [
     // the LED carries cyan/magenta colour plus the engine breath (instance 3
     // period 6.73s). Per-material rows beat the height bands (normalizer
     // precedence); structure stays on the bands (plaster 0).
-    materialRows: { structure: 0, neon_blue: 15, neon_cyan: 15, neon_pink: 17 },
+    materialRows: { structure: 0, neon_blue: 15, neon_cyan: 15, neon_pink: 17, neon_crown: 17 },
     // The deck spans x -192..-108 at z -230 (84 m long, 15 m wide), so the plaza that keeps the
     // generated city off it must be wider than the deck, not a point: `clearance: 55` cut the
     // footprint down to 55 m around the centre and left generated towers standing on the deck

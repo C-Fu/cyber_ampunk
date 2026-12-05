@@ -4206,11 +4206,11 @@
    "lods": [
     {
      "node": "twr_saloma_link",
-     "tris": 4970
+     "tris": 5212
     },
     {
      "node": "twr_saloma_link_lod1",
-     "tris": 286
+     "tris": 340
     }
    ]
   },
