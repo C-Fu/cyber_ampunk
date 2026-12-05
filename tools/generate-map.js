@@ -377,6 +377,10 @@ function buildPlacements(map, roadGraph) {
     }
   }
   const inClearing = (x, z) => clearings.some((c) => Math.hypot(x - c.x, z - c.z) < c.r);
+  // Phase 13 (13-03): buildings get their own RNG stream. The legacy loop below
+  // still runs on the shared stream (result discarded) so towers/fillers/lamps
+  // downstream consume exactly the same draws as before and do not re-roll.
+  const legacyBuildings = [];
   for (const road of map.roads) {
     const spacing = road.width >= 16 ? 26 : 32;
     for (let i = 0; i < road.points.length - 1; i++) {
@@ -410,10 +414,171 @@ function buildPlacements(map, roadGraph) {
           if (minClearanceToAllRoads(bx, bz, bldRad) < 1.2) continue;
 
           const rotY = ((-ang + Math.PI / 2) + Math.PI * 2) % (Math.PI * 2);
-          buildings.push(idx, r2(bx), r2(bz), r2(rotY), r2(scale));
+          legacyBuildings.push(idx, r2(bx), r2(bz), r2(rotY), r2(scale));
         }
       }
     }
+  }
+  void legacyBuildings;
+
+  // 1b. BUILDINGS (Phase 13 density: own stream, denser, adjacency-disciplined,
+  // district index-order assignment). Buildings re-roll once (see plan 13-03).
+  {
+    const brand = mulberry32(20261124 ^ 0x424c4443);
+    const nearestRoadOf = (px, pz) => {
+      let best = null;
+      map.roads.forEach((road, ri) => {
+        const [x0, z0] = road.points[0], [x1, z1] = road.points[1];
+        const { d, along } = (() => {
+          const dx = x1 - x0, dz = z1 - z0;
+          const l2 = dx * dx + dz * dz;
+          const t = l2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - x0) * dx + (pz - z0) * dz) / l2));
+          return { d: Math.hypot(px - (x0 + t * dx), pz - (z0 + t * dz)), along: t * Math.hypot(dx, dz) };
+        })();
+        const side = Math.sign((x1 - x0) * (pz - z0) - (z1 - z0) * (px - x0)) || 1;
+        if (!best || d < best.d) best = { d, along, road: ri, side, type: road.type };
+      });
+      return best;
+    };
+    const assignedHistory = new Map(); // "road:side" -> last variants in emission order
+    for (const road of map.roads) {
+      const spacing = road.width >= 16 ? 24 : 30;
+      for (let i = 0; i < road.points.length - 1; i++) {
+        const [x0, z0] = road.points[i];
+        const [x1, z1] = road.points[i + 1];
+        const len = Math.hypot(x1 - x0, z1 - z0);
+        const steps = Math.max(1, Math.floor(len / spacing));
+        const ang = Math.atan2(z1 - z0, x1 - x0);
+        for (let s = 0; s < steps; s++) {
+          const t = (s + 0.5) / steps;
+          const cx = x0 + (x1 - x0) * t;
+          const cz = z0 + (z1 - z0) * t;
+          for (const side of [-1, 1]) {
+            if (brand() < 0.12) continue; // alleyway openings
+            let placed = false;
+            for (let attempt = 0; attempt < 9 && !placed; attempt++) {
+              const idx = Math.floor(brand() * kitBuildings);
+              const bldAsset = KIT_SIZES.buildings[idx];
+              const dK = Math.hypot(cx - KLCC.x, cz - KLCC.z);
+              const nearDowntown = dK < 350;
+              const scale = Math.min(0.75 + brand() * 0.4 + (nearDowntown ? 0.25 : 0), 1.25);
+              const bldRad = Math.hypot(bldAsset.width / 2, bldAsset.depth / 2) * scale;
+              const offset = road.width / 2 + bldRad + 3.5 + brand() * 4;
+              const bx = cx + Math.sin(ang) * offset * side;
+              const bz = cz - Math.cos(ang) * offset * side;
+              if (Math.hypot(bx - map.spawn.position[0], bz - map.spawn.position[1]) < 40) break;
+              if (inClearing(bx, bz)) break;
+              if (minClearanceToAllRoads(bx, bz, bldRad) < 1.2) break;
+              const assign = nearestRoadOf(bx, bz);
+              const key = `${assign.road}:${assign.side}`;
+              const hist = assignedHistory.get(key) || [];
+              if (hist.slice(-5).includes(idx)) continue; // adjacency redraw
+              const rotY = ((-ang + Math.PI / 2) + Math.PI * 2) % (Math.PI * 2);
+              buildings.push(idx, r2(bx), r2(bz), r2(rotY), r2(scale));
+              hist.push(idx);
+              assignedHistory.set(key, hist);
+              placed = true;
+            }
+          }
+        }
+      }
+    }
+
+    // Adjacency repair in checker-derivation space (nearest road+side, along
+    // order): any remaining repeat within six consecutive facades gets its
+    // variant redrawn (radius-compatible, clearance rechecked).
+    const buildingRows = () => {
+      const out = [];
+      for (let i = 0; i < buildings.length; i += 5) out.push({ row: i / 5, idx: buildings[i], x: buildings[i + 1], z: buildings[i + 2], rotY: buildings[i + 3], scale: buildings[i + 4] });
+      return out;
+    };
+    for (let pass = 0; pass < 40; pass++) {
+      const rowsNow = buildingRows();
+      const groups = new Map();
+      for (const r of rowsNow) {
+        const a = nearestRoadOf(r.x, r.z);
+        const key = `${a.road}:${a.side}`;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push({ ...r, along: a.along });
+      }
+      let violation = null;
+      for (const list of groups.values()) {
+        list.sort((p, q) => p.along - q.along);
+        for (let j = 0; j < list.length && !violation; j++) {
+          const window = list.slice(Math.max(0, j - 5), j + 1);
+          if (window.filter((w) => w.idx === list[j].idx).length > 1) violation = list[j];
+        }
+        if (violation) break;
+      }
+      if (!violation) break;
+      let fixed = false;
+      for (let tries = 0; tries < 12 && !fixed; tries++) {
+        const cand = Math.floor(brand() * kitBuildings);
+        if (cand === violation.idx) continue;
+        const asset = KIT_SIZES.buildings[cand];
+        const rad = Math.hypot(asset.width / 2, asset.depth / 2) * violation.scale;
+        if (minClearanceToAllRoads(violation.x, violation.z, rad) < 1.2) continue;
+        buildings[violation.row * 5] = cand;
+        fixed = true;
+      }
+      if (!fixed) buildings.splice(violation.row * 5, 5);
+    }
+
+    // District index-order assignment: the engine hashes ev(index) into the
+    // window family (dark s<=0.18; else pink/cool/warm by sin(s*7.31)). Row
+    // order is the only per-instance palette lever available from data.
+    const evB = (r) => {
+      let e = Math.imul(r ^ -1640531527, 2246822507);
+      e ^= e >>> 13;
+      e = Math.imul(e, 3266489909);
+      e ^= e >>> 16;
+      return (e >>> 0) / 4294967296;
+    };
+    const classOf = (i) => {
+      const s = evB(i);
+      if (s <= 0.18) return 'dark';
+      const R = Math.sin(s * 7.31);
+      return R > 0.9 ? 'pink' : R >= 0.62 ? 'cool' : 'warm';
+    };
+    const rowsNow = buildingRows();
+    const N = rowsNow.length;
+    const pools = { dark: [], pink: [], cool: [], warm: [] };
+    for (let i = 0; i < N; i++) pools[classOf(i)].push(i);
+    const districts = { corridor: [], downtown: [], rest: [] };
+    for (const r of rowsNow) {
+      const a = nearestRoadOf(r.x, r.z);
+      if (a.type === 'avenue' || a.type === 'boulevard') districts.corridor.push(r.row);
+      else if (Math.hypot(r.x - KLCC.x, r.z - KLCC.z) < 350) districts.downtown.push(r.row);
+      else districts.rest.push(r.row);
+    }
+    const finalBuildings = new Array(N);
+    const take = (pool, k) => pool.splice(0, k);
+    const assignRows = (rowList, darkCount, coolPinkFirst) => {
+      const plan = [];
+      plan.push(...take(pools.dark, darkCount).map((i) => [i, 'dark']));
+      let rest = rowList.length - plan.length;
+      if (coolPinkFirst) {
+        const wantCP = Math.max(0, Math.ceil(0.4 * rowList.length) - 0);
+        const cp = Math.min(rest, wantCP, pools.pink.length + pools.cool.length);
+        plan.push(...take(pools.pink, Math.min(cp, pools.pink.length)).map((i) => [i, 'pink']));
+        plan.push(...take(pools.cool, cp - plan.filter((p) => p[1] === 'pink').length).map((i) => [i, 'cool']));
+        rest = rowList.length - plan.length;
+      }
+      plan.push(...take(pools.warm, Math.min(rest, pools.warm.length)).map((i) => [i, 'warm']));
+      rest = rowList.length - plan.length;
+      if (rest > 0 && pools.pink.length) plan.push(...take(pools.pink, Math.min(rest, pools.pink.length)).map((i) => [i, 'pink']));
+      rest = rowList.length - plan.length;
+      if (rest > 0 && pools.cool.length) plan.push(...take(pools.cool, Math.min(rest, pools.cool.length)).map((i) => [i, 'cool']));
+      rowList.forEach((rowIdx, k) => {
+        const [finalIdx] = plan[k];
+        finalBuildings[finalIdx] = rowsNow[rowIdx];
+      });
+    };
+    assignRows(districts.corridor, Math.floor(0.04 * districts.corridor.length), true);
+    assignRows(districts.downtown, Math.floor(0.10 * districts.downtown.length), false);
+    assignRows(districts.rest, pools.dark.length, false);
+    buildings.length = 0;
+    for (const r of finalBuildings) buildings.push(r.idx, r.x, r.z, r.rotY, r.scale);
   }
 
   // 2. BACKGROUND TOWERS (Skyline in deep block courtyards)
