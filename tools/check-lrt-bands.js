@@ -8,7 +8,9 @@
 //   - the station GLB the kit consumes carries exactly the table's rows (`faces`), nothing
 //     falls back to the band plan, and no row reaches below y = 0;
 //   - the lit rows the look depends on are present: `room` (warm), `Meshpart14Mtl` (ice),
-//     `sign2` (sirih red) and `Meshpart26Mtl` (the white name).
+//     `sign2` (sirih red) and `Meshpart26Mtl` (the white name);
+//   - the DEPLOYED kit node (builds/<dir>/models/game/city/kit.glb) carries the same rows with
+//     the same triangle counts as the persisted source the merge consumed.
 // Usage: node tools/check-lrt-bands.js [--builds <dir>]
 // Exit codes: 0 pass, 1 a station fails, 2 harness error.
 const fs = require('node:fs');
@@ -35,14 +37,22 @@ function parts(arg, def) {
 }
 
 // Read POSITION + _MATID out of a GLB (merged: one primitive; row root: one primitive per
-// material) and return per-triangle rows with their centroid-y span.
-async function readGlb(file) {
+// material) and return per-triangle rows with their centroid-y span. `nodeName` restricts the
+// read to ONE named node: the deployed kit.glb carries 253 of them. The reader registers
+// meshopt + quantization so it decodes the compressed kit as well as the plain sources.
+async function readGlb(file, nodeName = null) {
   const { NodeIO } = require('@gltf-transform/core');
-  const doc = await new NodeIO().read(file);
+  const { KHRMeshQuantization, EXTMeshoptCompression } = require('@gltf-transform/extensions');
+  const { MeshoptDecoder } = require('meshoptimizer');
+  await MeshoptDecoder.ready;
+  const io = new NodeIO().registerExtensions([KHRMeshQuantization, EXTMeshoptCompression])
+    .registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
+  const doc = await io.read(file);
   const rows = new Map();
   let tris = 0;
-  for (const mesh of doc.getRoot().listMeshes()) {
-    for (const prim of mesh.listPrimitives()) {
+  for (const node of doc.getRoot().listNodes().filter((n) => !nodeName || n.getName() === nodeName)) {
+    if (!node.getMesh()) continue;
+    for (const prim of node.getMesh().listPrimitives()) {
       const pos = prim.getAttribute('POSITION');
       const mid = prim.getAttribute('_MATID');
       if (!pos || !mid) continue;
@@ -139,6 +149,27 @@ async function main() {
     for (const [r, m] of Object.entries(l.faces || {})) {
       if (!got.rows.get(m)) failures.push({ name: l.name, check: 'part', message: `row ${r} (${PALETTE[m]}) has no triangles in the station GLB` });
     }
+    // 4. The DEPLOYED kit node carries the same rows with the same triangle counts as the
+    //    persisted source. The gate used to prove the row plan on the source and only check that
+    //    the deployed kit.glb EXISTS, so a merge that perturbed a station's rows — or shipped
+    //    another station's mesh under its name — passed unnoticed. A node that cannot be decoded
+    //    is a failure, never a skip.
+    let deployedRows = null;
+    try { deployedRows = await readGlb(deployed, l.name); } catch (e) {
+      failures.push({ name: l.name, check: 'deployed', message: `could not decode node "${l.name}" from ${deployed}: ${e.message}` });
+    }
+    let deployedOk = false;
+    if (deployedRows) {
+      const rowList = (m) => [...m.keys()].sort((a, b) => a - b).join(',');
+      const sameRowSet = rowList(deployedRows.rows) === rowList(got.rows);
+      const diffs = sameRowSet
+        ? [...got.rows]
+          .filter(([m, b]) => deployedRows.rows.get(m).tris !== b.tris)
+          .map(([m, b]) => `row ${m} (${PALETTE[m]}): source ${b.tris} tris, deployed ${deployedRows.rows.get(m).tris}`)
+        : [`row set differs: source [${rowList(got.rows)}] vs deployed [${rowList(deployedRows.rows)}]`];
+      if (diffs.length) failures.push({ name: l.name, check: 'deployed', message: `${deployed} node "${l.name}" does not carry the source's rows — ${diffs.join('; ')}` });
+      deployedOk = diffs.length === 0;
+    }
     rows.push({
       name: l.name, tris: got.tris,
       roots: Object.entries(outByPart).map(([r, out]) => ({ root: r, kitRow: (l.faces || {})[r], expect: (EXPECT[r] || {}).part })),
@@ -147,6 +178,7 @@ async function main() {
         y: [Number(b.min.toFixed(2)), Number(b.max.toFixed(2))], tris: b.tris,
       })),
       fallbackBands: STATION_BANDS,
+      deployed: deployedRows ? { node: l.name, tris: deployedRows.tris, sameRowsAsSource: deployedOk } : null,
     });
   }
 
