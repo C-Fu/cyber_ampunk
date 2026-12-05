@@ -93,10 +93,23 @@ const A = c === 6 ? 3 : 2;    // z index
 | `props` | 5 | same | `RX` :68753 → `Dd` (`city:props`); `RX.staticColliders()` builds physics boxes `[x, groundY+height*scale/2, z, w/2, h/2, d/2, rot]` |
 | `signs` | 6 | `[assetIdx, x, yOff, z, rotY, scale]` | `Dd` :69629 (`city:signs`); impostor capacity = `signs.length / 6` |
 | `landmarks.placements` | 6 | same, assetIdx indexes into `landmarks.assets` | `Dd` :69641 (`city:landmarks`, cellSize 240, seedOffset 400000) |
-| `lamps` | 4 | `[x, y, z, glowFlag]` | `MX` :68656 — repacked to stride-5 internally; glow flag → `seedOf` |
-| `wires` | 7 | `[x0,y0,z0, x1,y1,z1, flags]` | `BX` :68803 — sagging catenary wires between endpoints; 7th value seeds glow |
-| `screens` | 7 | ad-screen placement | `NX` (count = len/7, atlas-indexed billboards) |
+| `lamps` | 4 | `[x, z, rotY, glowFlag]` | `MX` (deobfuscated 68683–68698) — repacked to `[0, x, z, rotY, 1]` stride-5; `seedOf = glowFlag ? 1 : 0` |
+| `wires` | 7 | `[x0,y0,z0, x1,y1,z1, sag]` | `BX` (68824–68839) — y = `groundY + yOff`; sag in metres (captured 0.51–2.1); glow is derived from the row index — one wire in seven — not from a flag |
+| `screens` | 7 | `[shape 0=square\|1=portrait, x, yOff, z, rotY, width, height]` | `NX` (68951–68963): quad centre lifted by height/2; per-screen phase `ev(index + 500000)`; `WF` (62211–62237): 9 s per atlas frame |
 | `fillers` | 7 | `[x, z, yaw, width, depth, height, seed]` | loop :69689-69698 → `Ij` blocks :66743 (`neon = seed % 5 === 0`) |
+
+### 4.1 The per-instance seed
+
+`Dd` sets `seed = ev(index + seedOffset)` per instance (`S[U] = u(U)`, deobfuscated
+66512), where `ev` is the bundle's integer hash (`Math.imul` chain above `Dd`) and the
+row index plus the collection's seed offset is hashed into `seed`: buildings 0,
+towers 100000, props 200000, signs 300000, landmarks 400000, screens 500000 (screens via
+`NX`). The kit material (`Mj`, 66327–66431) gates every emissive on that seed: windows
+on/off and colour family, neon brightness, the dead-neon gate (~6% of instances off),
+the kind-5 strobe class (~10%), and the kind-2 breath period are all functions of it.
+**Modding consequence:** a generator chooses an instance's brightness family,
+dead/strobe class and pulse period only through the order of its rows — there is no
+per-instance material field in any placement row.
 
 Other structures: `nodes` are `[x, z, w]` triples; `roads` are objects
 `{points: [[x,z]…], width, type, a, b}` with `type ∈ {street, avenue, boulevard, runway}`

@@ -328,7 +328,8 @@ function buildPlacements(map, roadGraph) {
     }
     // A rotated landmark's world footprint is the table hull swapped (rotY 90), so its
     // clearing samples the deck axis, not the model axis.
-    const alongZ = Math.abs(Math.sin((p.rotY * Math.PI) / 180)) > 0.5;
+    // p.rotY is radians (engine convention since the 13-02 Saloma fix).
+    const alongZ = Math.abs(Math.sin(p.rotY)) > 0.5;
     const hullBox = (l.hull || []).reduce(
       (b, h) => [Math.min(b[0], h[0]), Math.min(b[2], h[2]), Math.max(b[1], h[3]), Math.max(b[3], h[5])],
       [Infinity, Infinity, -Infinity, -Infinity]
@@ -476,50 +477,275 @@ function buildPlacements(map, roadGraph) {
     );
   }
 
-  // 5. CYBERPUNK NEON SIGNS (lining all major thoroughfares and KLCC plaza)
-  const addSign = (x, z) => {
-    const idx = Math.floor(rand() * kitSigns);
-    const yOff = 3 + rand() * 12;
-    const rotY = rand() * Math.PI * 2;
-    const scale = 0.7 + rand() * 0.6;
-    signs.push(idx, r2(x), r2(yOff), r2(z), r2(rotY), r2(scale));
+  // 5. CYBERPUNK NEON SIGNS (Phase 13, 13-02: tiered, mount-pinned,
+  // street-facing, index-ordered). Own RNG stream so signs/screens never
+  // re-roll the earlier sections; the main rand() stream ends at §4.
+  // Stride 6 rows are [assetIdx, x, yOff, z, rotY, scale] (engine Dd, live-proven).
+  const signRand = mulberry32(20261124 ^ 0x5249474e);
+  const kitOverlaySigns = JSON.parse(fs.readFileSync(path.join(MOD, 'overlay', 'models', 'game', 'city', 'kit.json'), 'utf8').replace(/^\uFEFF/, ''));
+  const SIGN_TIERS = {
+    2: [8, 15],
+    3: [0, 1, 2, 3, 5, 6, 10, 11, 13, 18, 19, 20, 21, 22],
+    4: [4, 7, 9, 12, 16, 17],
   };
-
-  for (const road of map.roads) {
-    if (road.width < 12) continue;
-    for (let i = 0; i < road.points.length - 1; i++) {
-      const [x0, z0] = road.points[i];
-      const [x1, z1] = road.points[i + 1];
-      const ang = Math.atan2(z1 - z0, x1 - x0);
-      for (const side of [-1, 1]) {
-        if (rand() < 0.45) {
-          const off = road.width / 2 + 4.5 + rand() * 5;
-          const sx = (x0 + x1) / 2 + Math.sin(ang) * off * side;
-          const sz = (z0 + z1) / 2 - Math.cos(ang) * off * side;
-          addSign(sx, sz);
+  const SIGN_BAND = {};
+  for (const i of [0, 3, 5, 10, 18, 22]) SIGN_BAND[i] = 'cyan';
+  for (const i of [1, 6, 8, 11, 12, 13, 15, 16, 19, 21]) SIGN_BAND[i] = 'pink';
+  for (const i of [4, 9]) SIGN_BAND[i] = 'amber';
+  for (const i of [2, 7, 17, 20]) SIGN_BAND[i] = 'green'; // sign_20 glow is green; the plan band list omitted it
+  const FALLBACK_FACADE_H = 21;
+  // The bundle's per-instance seed hash (kit material gates emissive on
+  // ev(index + seedOffset); signs seedOffset = 300000). Copied from the bundle:
+  //   function ev(r){let e=Math.imul(r^-1640531527,2246822507);e^=e>>>13;
+  //   e=Math.imul(e,3266489909);e^=e>>>16;return (e>>>0)/4294967296;}
+  const evHash = (r) => {
+    let e = Math.imul(r ^ -1640531527, 2246822507);
+    e ^= e >>> 13;
+    e = Math.imul(e, 3266489909);
+    e ^= e >>> 16;
+    return (e >>> 0) / 4294967296;
+  };
+  const fract = (v) => v - Math.floor(v);
+  const isGoodSignIndex = (i) => {
+    const s = evHash(i + 300000);
+    return fract(s * 13.7) > 0.06 && fract(s * 29.3) <= 0.9 && fract(s * 5.9) * 0.6 + 0.55 >= 0.7;
+  };
+  const mod2pi = (v) => ((v % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  const placedBuildings = [];
+  for (let i = 0; i < buildings.length; i += 5) {
+    const bIdx = buildings[i];
+    placedBuildings.push({
+      x: buildings[i + 1], z: buildings[i + 2], rotY: buildings[i + 3], scale: buildings[i + 4],
+      h: (kitOverlaySigns.buildings[bIdx] ? kitOverlaySigns.buildings[bIdx].height : 21) * buildings[i + 4],
+    });
+  }
+  const signCandidates = [];
+  let signSkipped = 0;
+  const lastTier2At = new Map(); // variant -> {x,z} for the 200m big-board rule
+  const sideOf = (x0, z0, x1, z1, px, pz) => Math.sign((x1 - x0) * (pz - z0) - (z1 - z0) * (px - x0)) || 1;
+  function facadeFor(px, pz, x0, z0, x1, z1, side, roadFacadeRotY) {
+    let best = null;
+    for (const b of placedBuildings) {
+      if (sideOf(x0, z0, x1, z1, b.x, b.z) !== side) continue;
+      const d = Math.hypot(b.x - px, b.z - pz);
+      if (d <= 30 && (!best || d < best.d)) best = { d, h: b.h, rotY: b.rotY };
+    }
+    return best ? { height: best.h, rotY: best.rotY } : { height: FALLBACK_FACADE_H, rotY: roadFacadeRotY };
+  }
+  function pickVariant(tier, scale, facadeH, x, z, bandCounts, bandCap) {
+    const pool = [...SIGN_TIERS[tier]];
+    for (let round = 0; round < 4; round++) {
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = Math.floor(signRand() * (i + 1));
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
+      for (const v of pool) {
+        const s = kitOverlaySigns.signs[v];
+        const hh = s.height * scale;
+        if (hh > 0.34 * facadeH) continue;
+        // Mount pinning needs the clamp window [lo,hi] to reach mount±1.45.
+        if (s.mount - 1.4 > facadeH - hh / 2 - 0.05) continue;
+        if (s.mount + 1.4 < hh / 2 + 0.55) continue;
+        if (bandCounts && (bandCounts[SIGN_BAND[v]] || 0) >= bandCap) continue;
+        let near = 0;
+        for (const c of signCandidates) {
+          if (c.idx === v && Math.hypot(c.x - x, c.z - z) <= 24) near++;
         }
+        // Stricter than the checker's anchored count (<=2 within 24m of any
+        // anchor): forbid any same-variant pair within 24m at emission.
+        if (near >= 1) continue;
+        return v;
+      }
+    }
+    return -1;
+  }
+  // Emit one sign; returns the tier actually used (Tier-2 falls back to Tier-3
+  // when the 200m big-board rule blocks it), or 0 when the slot is skipped.
+  function emitSign(wantTier, x, z, roadIdx, side, facadeRotY, facadeH, bandCounts, bandCap) {
+    let tier = wantTier;
+    if (tier === 2) {
+      const bothBlocked = SIGN_TIERS[2].every((v) => {
+        const last = lastTier2At.get(v);
+        return last && Math.hypot(last.x - x, last.z - z) < 200;
+      });
+      if (bothBlocked) tier = 3;
+    }
+    const scale = 0.7 + signRand() * 0.6;
+    let v = pickVariant(tier, scale, facadeH, x, z, bandCounts, bandCap);
+    if (v < 0 && tier === 2) { tier = 3; v = pickVariant(tier, scale, facadeH, x, z, bandCounts, bandCap); }
+    if (v < 0) { signSkipped++; return 0; }
+    if (tier === 2) {
+      const last = lastTier2At.get(v);
+      if (last && Math.hypot(last.x - x, last.z - z) < 200) {
+        tier = 3;
+        v = pickVariant(tier, scale, facadeH, x, z, bandCounts, bandCap);
+        if (v < 0) { signSkipped++; return 0; }
+      }
+    }
+    const s = kitOverlaySigns.signs[v];
+    const h = s.height * scale;
+    const lo = h / 2 + 0.55;
+    const hi = facadeH - h / 2 - 0.05;
+    const want = s.mount + (signRand() * 2 - 1) * 1.45;
+    const yOff = Math.min(Math.max(want, lo), hi);
+    const rotY = s.style === 'blade' ? mod2pi(facadeRotY - Math.PI / 2) : mod2pi(facadeRotY + Math.PI / 2);
+    const row = [v, r2(x), r2(yOff), r2(z), r2(rotY), r2(scale)];
+    signCandidates.push({ idx: v, x: row[1], z: row[3], row, tier, band: SIGN_BAND[v], road: roadIdx, side, facadeHeight: facadeH });
+    if (tier === 2) lastTier2At.set(v, { x: row[1], z: row[3] });
+    if (bandCounts) bandCounts[SIGN_BAND[v]] = (bandCounts[SIGN_BAND[v]] || 0) + 1;
+    return tier;
+  }
+
+  // KLCC ring segments (both endpoints on the ring rectangle from buildRoads).
+  const RING_PTS = [[-120, -620], [120, -620], [120, -380], [-120, -380]];
+  const isRingPt = (x, z) => RING_PTS.some(([px, pz]) => Math.abs(px - x) < 0.01 && Math.abs(pz - z) < 0.01);
+  const ringRoadIdx = new Set();
+  map.roads.forEach((road, ri) => {
+    const [a, b] = road.points;
+    if (isRingPt(a[0], a[1]) && isRingPt(b[0], b[1])) ringRoadIdx.add(ri);
+  });
+  // Ring slot count first (determines how many road clusters fill the total).
+  const RING_STEP = 4.5;
+  let ringTotal = 0;
+  for (const ri of ringRoadIdx) {
+    const road = map.roads[ri];
+    const len = Math.hypot(road.points[1][0] - road.points[0][0], road.points[1][1] - road.points[0][1]);
+    ringTotal += Math.max(0, Math.floor((len - 10) / RING_STEP) + 1);
+  }
+  const wideIdx = [];
+  map.roads.forEach((road, ri) => {
+    const segLen = Math.hypot(road.points[1][0] - road.points[0][0], road.points[1][1] - road.points[0][1]);
+    // Len>=60 keeps cluster midpoints clear of junction assignment ambiguity
+    // (signs must unambiguously belong to their own segment in the checker).
+    if (road.width >= 12 && !ringRoadIdx.has(ri) && segLen >= 60) wideIdx.push(ri);
+  });
+  const clusterCount = Math.max(0, Math.round((488 - ringTotal) / 6));
+  const shuffledWide = [...wideIdx];
+  for (let i = shuffledWide.length - 1; i > 0; i--) {
+    const j = Math.floor(signRand() * (i + 1));
+    [shuffledWide[i], shuffledWide[j]] = [shuffledWide[j], shuffledWide[i]];
+  }
+  const clusterRoads = shuffledWide.slice(0, Math.min(clusterCount, shuffledWide.length)).sort((a, b) => a - b);
+
+  // Road clusters: six slots around the segment midpoint (span 20m), tiers
+  // 4/3/4/3/4/3 (every 4th cluster swaps a Tier-3 slot for a Tier-2 big board).
+  clusterRoads.forEach((ri, clusterSeq) => {
+    const road = map.roads[ri];
+    const [x0, z0] = road.points[0], [x1, z1] = road.points[1];
+    const ang = Math.atan2(z1 - z0, x1 - x0);
+    const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
+    const roadFacadeRotY = mod2pi(-ang + Math.PI / 2);
+    const slots = [
+      [-10, -1, 4], [-6, 1, 3], [-2, -1, 4], [2, 1, 3], [6, -1, 4], [10, 1, 3],
+    ];
+    if (clusterSeq % 4 === 3) slots[3][2] = 2;
+    const bandCounts = {};
+    const beforeCluster = signCandidates.length;
+    const tier2Snapshot = new Map(lastTier2At);
+    for (const [offAlong, side, tier] of slots) {
+      const off = road.width / 2 + 4.5 + signRand() * 5;
+      const px = mx + Math.cos(ang) * offAlong + Math.sin(ang) * off * side;
+      const pz = mz + Math.sin(ang) * offAlong - Math.cos(ang) * off * side;
+      const fac = facadeFor(px, pz, x0, z0, x1, z1, side, roadFacadeRotY);
+      let used = emitSign(tier, px, pz, ri, side, fac.rotY, fac.height, bandCounts, 2);
+      if (!used) used = emitSign(tier, px, pz, ri, side, fac.rotY, fac.height, bandCounts, 3);
+      if (!used) used = emitSign(tier === 3 ? 4 : 3, px, pz, ri, side, fac.rotY, fac.height, bandCounts, 3);
+    }
+    const clusterTiers = () => {
+      const c = { 2: 0, 3: 0, 4: 0 };
+      for (let i = beforeCluster; i < signCandidates.length; i++) c[signCandidates[i].tier]++;
+      return c;
+    };
+    let ct = clusterTiers();
+    if (!(ct[4] >= 3 && (ct[2] >= 1 || ct[3] >= 3))) {
+      // Repair: one centre sign of the missing tier inside the same window.
+      const need = ct[4] < 3 ? 4 : 3;
+      const off = road.width / 2 + 4.5 + signRand() * 5;
+      const px = mx + Math.sin(ang) * off;
+      const pz = mz - Math.cos(ang) * off;
+      const fac = facadeFor(px, pz, x0, z0, x1, z1, 1, roadFacadeRotY);
+      emitSign(need, px, pz, ri, 1, fac.rotY, fac.height, bandCounts, 3);
+      ct = clusterTiers();
+    }
+    if (!(ct[4] >= 3 && (ct[2] >= 1 || ct[3] >= 3))) {
+      // Unrepairable cluster (e.g. every facade too low for Tier-3): drop it
+      // whole rather than emit a window that cannot pass.
+      signSkipped += signCandidates.length - beforeCluster;
+      signCandidates.length = beforeCluster;
+      lastTier2At.clear();
+      for (const [k, v] of tier2Snapshot) lastTier2At.set(k, v);
+    }
+  });
+
+  // KLCC ring signs: alternating sides/tiers every 4.5m along the ring roads.
+  for (const ri of [...ringRoadIdx].sort((a, b) => a - b)) {
+    const road = map.roads[ri];
+    const [x0, z0] = road.points[0], [x1, z1] = road.points[1];
+    const ang = Math.atan2(z1 - z0, x1 - x0);
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    const roadFacadeRotY = mod2pi(-ang + Math.PI / 2);
+    const recentBands = [];
+    let slotSeq = 0;
+    for (let along = 5; along <= len - 5; along += RING_STEP, slotSeq++) {
+      const side = slotSeq % 2 === 0 ? -1 : 1;
+      const tier = slotSeq % 2 === 0 ? 4 : 3;
+      const bandCounts = {};
+      for (const b of recentBands.slice(-10)) bandCounts[b] = (bandCounts[b] || 0) + 1;
+      const off = road.width / 2 + 4.5 + signRand() * 5;
+      const px = x0 + Math.cos(ang) * along + Math.sin(ang) * off * side;
+      const pz = z0 + Math.sin(ang) * along - Math.cos(ang) * off * side;
+      const fac = facadeFor(px, pz, x0, z0, x1, z1, side, roadFacadeRotY);
+      const used = emitSign(tier, px, pz, ri, side, fac.rotY, fac.height, bandCounts, 4);
+      if (used) {
+        const c = signCandidates[signCandidates.length - 1];
+        recentBands.push(c.band);
       }
     }
   }
 
-  // KLCC hotspot neon ring
-  for (let i = 0; i < 220; i++) {
-    const a = rand() * Math.PI * 2;
-    const r = 85 + rand() * 125;
-    addSign(KLCC.x + Math.cos(a) * r, KLCC.z + Math.sin(a) * r);
+  // Index-order assignment: Tier-2/Tier-3 signs take lit, steady, not-dim
+  // indices (the generator's only per-instance brightness lever is row order).
+  const totalSigns = signCandidates.length;
+  const goodIdx = [], badIdx = [];
+  for (let i = 0; i < totalSigns; i++) (isGoodSignIndex(i) ? goodIdx : badIdx).push(i);
+  const heroes = signCandidates.filter((c) => c.tier === 2 || c.tier === 3);
+  const rest = signCandidates.filter((c) => c.tier === 4);
+  const finalRows = new Array(totalSigns);
+  const usedIdx = new Set();
+  heroes.forEach((c, k) => {
+    const i = goodIdx[k];
+    finalRows[i] = c;
+    usedIdx.add(i);
+  });
+  const remainingIdx = [];
+  for (let i = 0; i < totalSigns; i++) if (!usedIdx.has(i)) remainingIdx.push(i);
+  rest.forEach((c, k) => { finalRows[remainingIdx[k]] = c; });
+  const signMetaRows = [];
+  for (const c of finalRows) {
+    signs.push(...c.row);
+    signMetaRows.push({ x: c.row[1], z: c.row[3], road: c.road, side: c.side, facadeHeight: r2(c.facadeHeight), tier: c.tier, band: c.band });
   }
+  const signMeta = { rows: signMetaRows, skipped: signSkipped, heroes: heroes.length, goodIndices: goodIdx.length, total: totalSigns };
 
-  // 6. AD SCREENS
+  // 6. AD SCREENS: real billboards (the old push wrote 0.16-0.85m widths into
+  // metre fields). Stride 7: [shape, x, yOff, z, rotY, width, height].
   const screenSpots = [
-    [KLCC.x - 110, 6, KLCC.z + 100], [KLCC.x + 110, 6, KLCC.z + 100],
-    [KLCC.x - 110, 6, KLCC.z - 100], [KLCC.x + 110, 6, KLCC.z - 100],
-    [KLCC.x, 6, KLCC.z + 130], [KLCC.x, 6, KLCC.z - 130],
-    [-150, 6, -450], [-150, 6, -250], [-150, 6, 0], [310, 6, 0],
-    [790, 6, 0], [790, 6, 260]
+    [KLCC.x - 110, KLCC.z + 100], [KLCC.x + 110, KLCC.z + 100],
+    [KLCC.x - 110, KLCC.z - 100], [KLCC.x + 110, KLCC.z - 100],
+    [KLCC.x, KLCC.z + 130], [KLCC.x, KLCC.z - 130],
+    [-150, -450], [-150, -250], [-150, 0], [310, 0],
+    [790, 0], [790, 260],
   ];
-  for (let i = 0; i < screenSpots.length; i++) {
-    const [x, y, z] = screenSpots[i];
-    screens.push(1, r2(x), y, r2(z), r2(rand()), r2(rand()), Math.floor(rand() * 10));
+  for (const [x, z] of screenSpots) {
+    let bestAng = 0, bestD = Infinity;
+    for (const road of map.roads) {
+      const [x0, z0] = road.points[0], [x1, z1] = road.points[1];
+      const d = distToSegment(x, z, x0, z0, x1, z1);
+      if (d < bestD) { bestD = d; bestAng = Math.atan2(z1 - z0, x1 - x0); }
+    }
+    let rotY = Math.PI - bestAng;
+    rotY = ((rotY + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+    screens.push(1, r2(x), 6, r2(z), r2(rotY), 6, 8);
   }
 
   // 7. LANDMARKS (table-driven: twins + forma-built KL landmarks).
@@ -547,11 +773,12 @@ function buildPlacements(map, roadGraph) {
   map.signs = signs;
   map.screens = screens;
   map.guardrails = guardrails;
+  return { signMeta };
 }
 
 function main() {
   const { map, roadGraph } = buildMap();
-  buildPlacements(map, roadGraph);
+  const { signMeta } = buildPlacements(map, roadGraph);
 
   const outDir = path.join(MOD, 'overlay', 'maps', 'ampang');
   const metroDir = path.join(MOD, 'overlay', 'maps', 'metro');
@@ -561,6 +788,10 @@ function main() {
   const json = JSON.stringify(map);
   fs.writeFileSync(path.join(outDir, 'map.json'), json);
   fs.writeFileSync(path.join(metroDir, 'map.json'), json);
+  const metaJson = JSON.stringify(signMeta);
+  fs.writeFileSync(path.join(outDir, 'sign-meta.json'), metaJson);
+  fs.writeFileSync(path.join(metroDir, 'sign-meta.json'), metaJson);
+  if (process.argv.includes('--print-sign-meta')) console.log(metaJson);
   fs.writeFileSync(path.join(MOD, 'mod.json'), JSON.stringify({ name: 'ampang', version: '0.3.0' }, null, 2) + '\n');
 
   console.log(`ampang map.json written (${json.length} bytes):`);
@@ -584,7 +815,8 @@ function main() {
     const kitNames = new Set(kit.towers.map((t) => t.name));
     const missing = map.landmarks.assets.filter((a) => !kitNames.has(a));
     const strideOk = map.landmarks.placements.length === 6 * map.landmarks.assets.length;
-    console.log(JSON.stringify({ ok: missing.length === 0 && strideOk, verdict: missing.length === 0 && strideOk ? 'PASS' : 'FAIL', bytes: json.length, landmarks: map.landmarks.assets, missing, strideOk }));
+    const sha256 = require('node:crypto').createHash('sha256').update(json).digest('hex');
+    console.log(JSON.stringify({ ok: missing.length === 0 && strideOk, verdict: missing.length === 0 && strideOk ? 'PASS' : 'FAIL', bytes: json.length, sha256, landmarks: map.landmarks.assets, missing, strideOk }));
   }
 }
 

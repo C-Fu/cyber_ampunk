@@ -225,7 +225,10 @@ const LANDMARKS = [
       { node: 'twr_saloma_link', tris: 4970 },
       { node: 'twr_saloma_link_lod1', tris: 286 },
     ],
-    placement: { x: -150, z: -230, yOff: 0, scale: 1, rotY: 90 },
+    // rotY is RADIANS (the engine's Dd reads placement rotY as radians). This was
+    // 90 (degrees) until 13-02's live probe read the instance back at 2.035 rad
+    // = 116.6 deg (90 mod 2pi): the bridge stood 26.6 deg off its intended axis.
+    placement: { x: -150, z: -230, yOff: 0, scale: 1, rotY: Math.PI / 2 },
     // deck (plaster) 0..6.4, parapets/ribs/posts (plaster) 6.4..10.1, lattice slats (blue neon)
     // 10.1..12.0, crown strip (pink) 12.2..12.85 — thresholds sit in the clear gaps between the
     // bands. The pink crown is what makes the bridge legible from street level, where the plaster

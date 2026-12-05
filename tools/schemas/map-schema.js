@@ -69,10 +69,11 @@ const mapSchema = z.object({
     assets: z.array(z.string()),
     placements: flatFloats(6),
   }),
-  // stride 4: [x, y, z, glowFlag]
+  // stride 4: [x, z, rotY, glowFlag] (MX repacks to stride-5; glowFlag -> seedOf 1/0)
   lamps: flatFloats(4),
-  // stride 7: [x0,y0,z0, x1,y1,z1, flags]
+  // stride 7: [x0,y0,z0, x1,y1,z1, sag] (y is a yOff; glow is row-index-derived)
   wires: flatFloats(7),
+  // stride 7: [shape 0=square|1=portrait, x, yOff, z, rotY, width, height]
   screens: flatFloats(7),
   // stride 7: [x, z, yaw, width, depth, height, seed]
   fillers: flatFloats(7),
