@@ -1,23 +1,30 @@
 # LAST UPDATE — Resume Notes
 
-**Written:** 2026-12-04 (before a scheduled machine restart)
-**Repo:** `X:\Donlod\cyber-ampunk` · branch `master` · last commit `edc505a`
+**Written:** 2026-12-05 · **Repo:** `X:\Donlod\cyber-ampunk` · branch `master`
 **Milestone:** v2.0 "Title-First Boot & Ampang Map v2" (phases 10–13)
+
+This file is the orchestrator's running handoff. It is rewritten whenever the state changes
+materially, so the top of the file is always current.
 
 ---
 
-## ⚠️ Before restarting this machine
+## ⚠️ If you are resuming after an interruption
 
-A background agent (session `ses_dc1dc3df8ffeP7prRoW4zazDJ4`, "Finish Phase 12") was mid-run
-when this file was written. It is working directly in the repo. On resume:
+1. Run `git status --short` and `git log --oneline -8`. The tree should be clean apart from
+   files an in-flight agent is writing (see the table below).
+2. Background agents do not survive a restart. Their sessions are not resumable — re-dispatch
+   from §6. Agents are told to commit each unit of work as soon as its evidence passes, so a
+   cancelled run loses at most one unit.
+3. Two node processes belong to the **user** — never kill them: `toolkit serve builds/ampang
+   --port 8899` and the forma MCP server (`forma-mcp.mjs`).
 
-1. **Check whether it left the tree half-edited.** `git status --short` should match the snapshot
-   in §3 below. If files changed after this file was written, the agent got further — read its
-   state before acting.
-2. **Nothing is lost either way.** All Phase 10/11 work is committed. Phase 12 plans 12-01..12-04
-   are committed. The only uncommitted work is Phase 12 plan **12-05** (in progress).
-3. If you are unsure, the safe move is `git stash push -u -m "wip 12-05 pre-restart"` and then
-   re-dispatch the resume prompt in §5 (the agent re-derives 12-05 from its plan).
+### In flight when this was written
+
+| Work | Agent | Writes | Done when |
+|---|---|---|---|
+| Phase 12 code-review fixes (3 blockers, 5 warnings, 4 info, + ORCH-01) | `gsd-code-fixer` | `tools/`, `toolkit/`, `kit.json`/`kit.glb`, `12-VERIFICATION.md`, `12-REVIEW-FIX.md` | `12-REVIEW-FIX.md` exists and reports post-fix gate 10/10 |
+| Phase 13 plans | planner (general) | `.planning/phases/13-*/13-RESEARCH.md`, `13-NN-PLAN.md` | 4–5 `13-*-PLAN.md` committed |
+| Phase 10 UI review (retroactive, advisory) | `gsd-ui-auditor` | `10-UI-REVIEW.md` | `10-UI-REVIEW.md` exists |
 
 ---
 
@@ -25,102 +32,117 @@ when this file was written. It is working directly in the repo. On resume:
 
 | Phase | Status |
 |---|---|
-| **10** Boot Foundation — Stateless Serve & Import-Once Title | ✅ Complete, verified, code-reviewed, 7 findings fixed |
-| **11** Boot Verification Contract | ✅ Complete, verified, code-reviewed, blocker + 8 warnings fixed (10/10 gate) |
-| **12** forma Adoption & Landmark Kit | ✅ **Complete + verified** (`12-VERIFICATION.md` status: passed) — review pending |
-| **13** Density Polish, Motion & Budget Verification | 📝 Context captured (`13-CONTEXT.md`), **not planned, not executed** |
+| **10** Boot Foundation | ✅ Complete, verified, code-reviewed + fixed. UI review was skipped by mistake — running retroactively (advisory) |
+| **11** Boot Verification Contract | ✅ Complete, verified, code-reviewed + fixed (blocker: import counted by distinct URL) |
+| **12** forma Adoption & Landmark Kit | 🟡 Executed + verified `passed`, **but code review found 3 blockers (fixing) and I found a real requirement gap** (LANDMARK-05, §2.2) |
+| **13** Density Polish, Motion & Budget | 📝 Context + UI-SPEC approved; **planning in flight**, not executed |
 
-### Phase 12 progress detail
-- **12-01 spike: PASSED.** forma-3d 0.4.2 pinned + headless CLI + MCP handshake proven;
-  normalizer → kit merge → generate → deploy → boot works. KLCC twins + KL Tower render in the
-  game's real camera. **The phase gate did not fire**, so 12-02..12-05 were allowed to run.
-- **12-02:** `forma-build` verb, optional `gltf-validator`, generalized merge contract.
-- **12-03:** KL Tower + Saloma Link.
-- **12-04:** Ampang Point, 3 LRT stations (Cempaka, Cahaya, Pandan Indah), Batu Caves in forma.
-  Gate row reported: 10/10 PASS, exit 0.
-- **12-05 (in progress):** registration, LANDMARK-06 four-way name resolution at build **and**
-  pack time, VER-06 minimap/landuse regeneration, docs/STATE/ROADMAP/REQUIREMENTS, final gate.
+Banner: `Phase 12/4 [██████░░] 75%` — P = phases with `disk_status: complete` ÷ 4, from
+`gsd-sdk query roadmap.analyze` (3 of 4; ignore its `progress_percent: 100`).
 
 ---
 
-## 2. Resume status update (2026-12-04, after the restart)
+## 2. Open items, in order
 
-**Phase 12 finished and the working tree is clean** (commits `afebb56`, `cd7935e`). The §3
-snapshot below is historical — nothing is uncommitted any more, and `LAST_UPDATE.md` §5's resume
-prompt is no longer needed.
+### 2.1 Phase 12 review fixes (in flight)
+Blockers: CR-01 `kit.json` declares wrong tri counts and the budget gate reads the *declared*
+number · CR-02 `check-landmark-kit` blind to a one-sided rename · CR-03 landuse assertion
+silently disabled for the 3 LRT stations (`sign_lrt_*` keys left in
+`assets-src/landmarks/landuse-reference.json`). Added ORCH-01: `map-schema.js` documents the
+stride-6 field order backwards (§3).
 
-Phase 12 gate evidence: `run-verify-gate.js` 10/10 PASS · `check-landmarks --all
---strict-ground` 9/9 · pack-time name resolution with negative fixtures · minimap/landuse
-consistency 9/9 · `check:capture` unmutated 333/333.
+**Decision waiting on the fixer's report — Saloma Link is 19,880 tris**, 2.5× the phase's
+"~2–8k" target (most of it in the plaster deck/lattice below 3.7 m; measured from the deployed
+`kit.glb`). The fixer was told not to raise the budget and not to re-author — it reports the
+cheapest credible reduction and I route it.
 
-**Next action: code review Phase 12, then plan Phase 13.** See §6.
+### 2.2 LANDMARK-05 gap — Batu Caves has no gold statue and no rainbow stairs
+**Evidence** (decoded `mods/ampang/overlay/models/game/city/kit.glb`): `twr_batu_caves` carries
+only `_MATID` **0** (Black Painted Plaster, zero emissive) and **24**. `tools/landmarks/data.js`
+colours it by height band (`[0,60]→0`, `[60,110]→24`), and the Murugan statue, stair ribbon,
+gopuram and six rainbow stringers all sit below 60 — so the forma script's gold / red / orange /
+green / blue / purple materials are discarded. Seen in every evidence frame:
+`builds/verify-artifacts/landmarks/landmark-twr_batu_caves{,-clean,-close}.png` (grey stepped
+mass; the close shot is generic street buildings).
+
+`12-VERIFICATION.md` therefore **overclaims LANDMARK-05** ("in frame" ≠ features rendered).
+To do, **after** the fixer finishes (same files):
+1. Correct `12-VERIFICATION.md` → `status: gaps_found` for LANDMARK-05, with this evidence.
+2. Gap closure: plan `12-06-PLAN.md` (requirement LANDMARK-05 only) → execute. Fix = per-part
+   palette rows via a **material → palette-row map** in the normalizer (height bands stay as the
+   fallback). Existing rows only: gold = 43 (amber emissive), red = 60, green = 48, cyan/blue =
+   46, purple = 54, orange = 53 or 25. **No new material, no new triangles.** Add a gate that
+   FAILS when the foot pieces are plaster (negative = the current build) and a foot-level capture
+   pose on the south approach.
+3. Also check the other landmarks' identity, not just presence: Saloma's close shot is blown-out
+   white (no LED colour); Ampang Point is a dark box with a lit fascia.
+
+### 2.3 Phase 13 (planning in flight)
+Then: execute → verify → code review + fix → **UI review** (UI-SPEC exists and the toggle
+defaults ON) → milestone lifecycle: audit → complete → cleanup.
+
+### 2.4 Lifecycle watch-outs
+- `roadmap.analyze` reports `roadmap_complete: false` for every phase. It is driven by a
+  `- [x]` checkbox in `ROADMAP.md`, which this roadmap does not use; `disk_status` is the truth.
+  If `gsd-complete-milestone` refuses, that is why.
+- `LAST_UPDATE.md` itself should be deleted or archived at milestone cleanup.
 
 ---
 
-## 2b. Original constraints (still binding)
+## 3. Binding constraints
 
-From `.planning/phases/12-forma-adoption-landmark-kit/12-CONTEXT.md` (D-01..D-14):
-
-- **D-11:** landmark stride is **6** (`[assetIdx, x, yOff, z, scale, rotY]`) — the engine is
-  authoritative; correct `map-schema.js` toward 6, never the generator toward 5. *(The 12-05
-  agent was already editing `tools/schemas/map-schema.js` — verify it went in this direction.)*
-- **D-12:** **all landmark assets use the `twr_` prefix** — `twr_kl_tower`, `twr_saloma_link`,
-  `twr_ampang_point`, `twr_lrt_cempaka`, `twr_lrt_cahaya`, `twr_lrt_pandan_indah`,
-  `twr_batu_caves`. The plans still say `sign_lrt_*`; the rename was explicitly instructed.
-  **Do not leave a mixed `twr_`/`sign_` set.** (Current uncommitted tree shows the rename in
-  flight: `sign_lrt_*` files deleted, `twr_lrt_*` files added.)
-- **D-13:** forma is GPL-3.0-or-later, accepted **as a dev tool only**; record in docs.
-- **D-14:** `gltf-validator` is optional; absent ⇒ report `skipped (not installed)`, never a
-  silent pass.
-
-From Phase 10/11:
-- `captures/live/` is **read-only**; `npm run check:capture` must show `RESULT: unmutated`.
+- **Stride 6 = `[assetIdx, x, yOff, z, rotY, scale]`** — rotation at +4, scale at +5. Engine
+  proof: reader `Dd` in `mods/ampang/overlay/assets/index-BF0aHqAk.js` byte ≈1235018
+  (`A=c===6?3:2, g=A+1, b=A+2`; `t[U*c+g]` → `setFromAxisAngle`, `t[U*c+b]` → scale). Both
+  `city:signs` and `city:landmarks` use it. `data.js` is right; the old `map-schema.js` comment
+  and an earlier D-11 wording had the last two swapped. The "sign field-order defect" in the
+  UI-SPEC came from that wrong comment — not a real defect.
+- All landmark assets are `twr_`-prefixed (12-CONTEXT D-12).
+- forma is GPL-3.0-or-later, accepted as a dev tool only (D-13). `gltf-validator` is optional —
+  absent means `skipped (not installed)`, never a silent pass (D-14).
+- `captures/live/` is read-only — `npm run check:capture` must print `RESULT: unmutated`.
 - Never edit `mods/ampang/overlay/assets/index-BF0aHqAk.js`.
-- Generator output (`kit.json`, `map.json`, minimap, landuse) comes **from the seed** — no
-  hand-patched JSON to make a check pass.
-- Every check must end in an exit code that follows its verdict (`tools/inspect-verdict.js`
-  pattern), not a PowerShell expression.
+- `kit.json`, `map.json`, minimap and landuse come from the seed — no hand-patched JSON.
+- Every check ends in an exit code that follows its verdict (`tools/inspect-verdict.js`), never
+  a PowerShell expression.
+- Gates read **measured** values, not declared ones; a missing reference key is a hard failure;
+  a probe that could not install is a failure, not a pass.
+- Every phase so far has shipped gates that passed without evidence (Phases 10, 11, 12). Assume
+  the same of any new gate until a negative fixture proves otherwise.
 
 ---
 
-## 3. Uncommitted working tree at the time of writing
+## 4. Phase 13 — locked user decisions
 
-Modified (M): `.planning/REQUIREMENTS.md`, `.planning/ROADMAP.md`, `.planning/STATE.md`,
-`README.md`, `docs/engine/map-city-kit.md`, `docs/modding-guide.md`,
-`mods/ampang/overlay/maps/{ampang,metro}/map.json`,
-`mods/ampang/overlay/models/game/city/kit.{glb,json}`, `package.json`,
-`toolkit/lib/forma-build.js`, `toolkit/lib/pack.js`, `tools/build-lrt-stations.js`,
-`tools/capture-landmarks.js`, `tools/check-capture.js`, `tools/check-landmarks.js`,
-`tools/check-lrt-bands.js`, `tools/check-lrt-names.js`, `tools/check-lrt-text.js`,
-`tools/check-map-bounds.js`, `tools/generate-minimap.js`, `tools/landmarks/data.js`,
-`tools/landmarks/forma.js`, `tools/landmarks/lrt-station.forma.tmpl`,
-`tools/landmarks/normalize.js`, `tools/run-verify-gate.js`, `tools/schemas/map-schema.js`
-
-Deleted (D): `assets-src/landmarks/sign_lrt_{cahaya,cempaka,pandan_indah}.glb` and `.opt.glb`,
-`tools/landmarks/sign_lrt_*.forma`
-
-Untracked (??): `assets-src/landmarks/landuse-reference.json`,
-`assets-src/landmarks/twr_lrt_{cahaya,cempaka,pandan_indah}.glb` + `.opt.glb`,
-`tools/check-glyph-legibility.js`, `tools/check-landmark-pack.js`,
-`tools/check-minimap-landmarks.js`, `tools/check-requirements-12.js`,
-`tools/landmarks/forma-run.mjs`, `tools/landmarks/glyphs.js`,
-`tools/landmarks/twr_lrt_{cahaya,cempaka,pandan_indah}.forma`
-
-No stashes exist. Nothing is pushed anywhere (there is no remote configured for this work).
+- Budget ceiling **relative to the measured captured baseline** (≈ draw calls +15 %, p95 frame
+  time +10 %), measured by a new `toolkit verify --scenario perf`, GPU-matched, fail-closed with
+  `insufficient`; ordered degradation ladder with a hard floor; exceeding the ceiling fails the phase.
+- All density enters as **seed-deterministic generator data through the city-kit instancing
+  path** — nothing per-mesh. Buildings vary by palette/placement from a small existing pool.
+- Station detail = forma statics merged into the 3 stations + **instanced trains** on the
+  corridor spline (4 cars, 14 km/h, 90 s headway), deterministic timetable.
+- VER-04 = **two-frame pixel diff** (train centroid moves; Saloma LED changes).
+- **The captured build already renders ambient rain** (visible in the Phase 12 frames) — so
+  non-target diff < 2 % is a *tolerance*, thresholds must be calibrated against measured ambient
+  motion, and VER-04 needs a **same-phase control pair** (`t`, `t + 2.5 s`) that falls below the
+  LED threshold. DENSITY-04 defers this phase's rain *shader work* only.
+- VER-03 must assert each landmark's **defining features**, not presence (§2.2).
+- Extra ambient traffic instances are in scope. **No tree asset exists** in the capture —
+  follow D-10a (gated low-poly canopy) → else D-10b (no trees, documented gap); never a substitute.
 
 ---
 
-## 4. How to verify the state after restart
+## 5. Verify the state
 
 ```powershell
 cd X:\Donlod\cyber-ampunk
-git log --oneline -8
 git status --short
-npm run check:capture          # expect: checked N / matched N — RESULT: unmutated
-node tools/run-verify-gate.js  # expect: exit 0, 10/10 PASS (needs builds/ampang + builds/metro)
+npm run check:capture            # expect: RESULT: unmutated
+node tools/run-verify-gate.js    # expect: exit 0, 10/10 PASS
+node tools/check-landmarks.js --all --strict-ground   # expect: 9/9
 ```
 
-If `builds/` were wiped or are stale, redeploy first:
+Redeploy if `builds/` is stale:
 
 ```powershell
 node toolkit/index.js deploy mods/ampang builds/ampang --map ampang
@@ -129,51 +151,35 @@ node toolkit/index.js deploy --pristine --from captures/live builds/metro
 
 ---
 
-## 5. The exact next action (copy-paste)
+## 6. Re-dispatch prompts
 
-Resume **Phase 12, plan 12-05**, then close the phase, by re-dispatching the subagent with this
-prompt (same agent after restart is not possible — the session is gone; a fresh agent is fine):
+**Phase 12 fixer** — fix `12-REVIEW.md` (3 blockers, 5 warnings, 4 info) + ORCH-01, working
+directly on `master`, one commit per fix, evidence after each. Leave Batu Caves' colouring
+alone. Stop and report any landmark whose measured tris exceed 8,000 rather than re-authoring.
 
-> You are finishing GSD Phase 12 in `X:\Donlod\cyber-ampunk`. Plans 12-01..12-04 are committed
-> (`9410dc6 7ac68fe 3e9b7b7 60f82f4 39c6fde edc505a`); the spike passed. There is an
-> **uncommitted 12-05 working tree** (see `LAST_UPDATE.md` §3) — inspect it, keep what is good,
-> and finish 12-05-PLAN.md.
-> Rules: landmark stride 6 (fix the schema, not the generator); **all landmark assets `twr_`
-> prefixed** — rename any remaining `sign_*`; generator output from the seed; `captures/live`
-> read-only; run `node tools/run-verify-gate.js` (exit 0, 10/10) and `npm run check:capture`.
-> Then write `12-05-SUMMARY.md` + `12-VERIFICATION.md` (status: passed|human_needed|gaps_found,
-> one row per TOOL-01..04, LANDMARK-01..06, VER-06), update ROADMAP (Phase 11 row is stale —
-> mark Complete), STATE, REQUIREMENTS traceability, and commit atomically with
-> `gsd-sdk query commit`. Report honestly anything you could not verify.
+**Batu Caves gap closure** (after the fixer) — write `12-06-PLAN.md` covering LANDMARK-05 only,
+then execute: material → palette-row map in the normalizer; gate that fails on plaster foot
+pieces; foot-level evidence pose; regenerate from the seed; `check:capture` unmutated; gate 10/10.
+Set `12-VERIFICATION.md` to `gaps_found` first and back to `passed` only once the gold statue and
+rainbow stairs are visible in the evidence frame.
+
+**Phase 13** — plan from `13-CONTEXT.md` + `13-UI-SPEC.md` (approved, rain-corrected), then
+execute. See §4.
 
 ---
 
-## 6. After Phase 12 closes
+## 7. Environment notes
 
-1. Code review Phase 12 (`gsd-code-reviewer`) → fix findings (`gsd-code-fixer`) → re-run gate.
-2. Plan **Phase 13** from `13-CONTEXT.md` (D-01..D-11) with `gsd-plan-phase`; note Phase 13 has
-   "UI hint: yes" (`workflow.ui_phase: true`) → run `gsd-ui-phase 13` first.
-   Key Phase 13 decisions already locked by the user:
-   - Budget ceiling **relative to measured captured baseline** (≈ draw calls +15%, p95 frame
-     time +10%), measured via a new `verify --scenario perf`, GPU-matched, fail-closed.
-   - All density through **generator-seeded instancing**; buildings vary by palette/placement.
-   - Station detail = forma statics + **instanced trains** on the corridor spline.
-   - VER-04 proven by **two-frame pixel-diff** (train moves, Saloma LED cycles).
-   - Extra ambient traffic instances are in scope.
-   - **The capture has NO tree asset** — verified. Do not substitute a fake tree; follow D-10a/b.
-3. Execute Phase 13, then milestone lifecycle: `gsd-audit-milestone` → `gsd-complete-milestone
-   v2.0` → `gsd-cleanup`.
-
----
-
-## 7. Environment notes for the resume
-
-- Tools on PATH: `gsd-sdk`, `node`, `npm`, `git`. Windows + PowerShell.
-- Chrome is used by `toolkit verify` via CDP (fresh profile). The verify gate takes ~2 minutes.
-- Node 26/Windows quirk already worked around: `run-verify-gate.js` sets `process.exitCode` and
-  drains instead of calling `process.exit(0)`.
-- forma MCP is registered in the **user-level** OpenCode config
-  (`C:\Users\C-Fu\.config\opencode\opencode.json`) — this is outside the repo and survives the
-  restart; if it is missing, re-add with `opencode mcp add` (documented in `README.md`).
-- Do not use `--nointro` shell detection when debugging builds/metro: it is the pristine
-  capture and boots via direct URL `/?map=metro&nointro`.
+- `gsd-sdk`, `node`, `npm`, `git` on PATH. Windows + PowerShell. Node v26.
+- `gsd-sdk query config-get <key>` **exits 1** for a missing key, so the workflows' `|| echo
+  "true"` makes `workflow.ui_review` ON by default. It is not in `.planning/config.json`.
+- gltf-transform v4 import names: `EXTMeshoptCompression` + `KHRMeshQuantization` from
+  `@gltf-transform/extensions`, `MeshoptDecoder` from `meshoptimizer`. Register all three to
+  read `kit.glb`. A here-string piped to `node --input-type=module -` resolves bare specifiers
+  from the repo root.
+- `run-verify-gate.js` sets `process.exitCode` and drains instead of `process.exit(0)` (Node 26
+  on Windows aborts with `0xC0000409` otherwise). The gate takes about 2 minutes.
+- forma MCP is registered in the user-level OpenCode config
+  (`C:\Users\C-Fu\.config\opencode\opencode.json`), outside the repo.
+- `builds/metro` is the pristine capture: it has no title shell and boots only via the direct
+  URL `/?map=metro&nointro`.
