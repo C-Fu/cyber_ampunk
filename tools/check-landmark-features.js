@@ -61,6 +61,64 @@ function rowWorldBox(doc, nodeName, rows, placement, groundY) {
   return { min: mn, max: mx, corners };
 }
 
+// Front-face world box of a node's rows: only the vertices nearest the
+// camera along the view direction (closest 30% of the row's depth range),
+// so the projected region is the visible face strip instead of the
+// depth-inflated bbox (whose back corners project ~20px past the stripe).
+function rowFrontWorldBox(doc, nodeName, rows, placement, groundY, camPos, camTarget) {
+  const node = doc.getRoot().listNodes().find((n) => n.getName() === nodeName);
+  if (!node || !node.getMesh()) return null;
+  const s = placement.scale || 1;
+  const cr = Math.cos(placement.rotY || 0), sr = Math.sin(placement.rotY || 0);
+  const toWorld = (lx, ly, lz) => [
+    placement.x + (lx * cr + lz * sr) * s,
+    groundY + (placement.yOff || 0) + ly * s,
+    placement.z + (-lx * sr + lz * cr) * s,
+  ];
+  const fwdRaw = [camTarget[0] - camPos[0], camTarget[1] - camPos[1], camTarget[2] - camPos[2]];
+  const fl = Math.hypot(...fwdRaw) || 1;
+  const fwd = fwdRaw.map((v) => v / fl);
+  const pts = [];
+  for (const prim of node.getMesh().listPrimitives()) {
+    const pos = prim.getAttribute('POSITION');
+    const mid = prim.getAttribute('_MATID');
+    if (!pos) continue;
+    const wide = mid && mid.getType && mid.getType() === 'VEC4';
+    const n = pos.getCount();
+    for (let v = 0; v < n; v++) {
+      if (rows && mid) {
+        const mv = Math.round(mid.getArray()[wide ? v * 4 : v]);
+        if (!rows.includes(mv)) continue;
+      }
+      const w = toWorld(...pos.getElement(v, []));
+      const depth = (w[0] - camPos[0]) * fwd[0] + (w[1] - camPos[1]) * fwd[1] + (w[2] - camPos[2]) * fwd[2];
+      pts.push({ w, depth });
+    }
+  }
+  if (!pts.length) return null;
+  const minD = Math.min(...pts.map((p) => p.depth));
+  const maxD = Math.max(...pts.map((p) => p.depth));
+  const slab = minD + 0.3 * (maxD - minD);
+  const keep = pts.filter((p) => p.depth <= slab);
+  const use = keep.length >= 4 ? keep : pts;
+  const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+  for (const { w } of use) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], w[k]); mx[k] = Math.max(mx[k], w[k]); }
+  const corners = [];
+  for (const x of [mn[0], mx[0]]) for (const y of [mn[1], mx[1]]) for (const z of [mn[2], mx[2]]) corners.push([x, y, z]);
+  return { min: mn, max: mx, corners };
+}
+
+function shotCam(manifest, captureDoc, name, close) {
+  const shot = manifest.shots.find((s) => s.name === name);
+  if (close && shot && shot.stationClose && shot.stationClose.frame) {
+    const f = shot.stationClose.frame;
+    return { pos: f.after, target: f.target, fov: f.fov || 62 };
+  }
+  const c = (captureDoc.camera || []).find((x) => x.name === name);
+  const f = close ? (c && c.close && c.close.frame) : (c && c.frame);
+  return f && f.after && f.target ? { pos: f.after, target: f.target, fov: f.fov || 62 } : null;
+}
+
 function projectBox(box, camPos, target, fovDeg, imgW, imgH) {
   const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
   const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -124,18 +182,19 @@ function placementOf(name) {
 async function checkFeatures(ctx) {
   const { doc, manifest, captureDoc, groundY } = ctx;
   const results = {};
-  const camOf = (name, close) => {
-    const shot = manifest.shots.find((s) => s.name === name);
-    if (close && shot && shot.stationClose && shot.stationClose.frame) {
-      const f = shot.stationClose.frame;
-      return { pos: f.after, target: f.target, fov: f.fov || 62 };
-    }
-    const c = (captureDoc.camera || []).find((x) => x.name === name);
-    const f = close ? (c && c.close && c.close.frame) : (c && c.frame);
-    return f && f.after && f.target ? { pos: f.after, target: f.target, fov: f.fov || 62 } : null;
-  };
+  const camOf = (name, close) => shotCam(manifest, captureDoc, name, close);
 
-  // Batu Caves foot: gold statue + rainbow stairs inside the row-projected box.
+  // Batu Caves foot (CR-05): each rainbow band row is projected SEPARATELY
+  // (front-face box) and must carry its own hue count; the gold statue
+  // (row 43) is asserted separately. The old union box spanned ~74% of the
+  // frame (statue+bands+gopuram depth corners), so ambient city colour
+  // alone cleared every threshold. Per-row minima below are the plan's
+  // original 250px-class lines applied per strip (orange reads in the
+  // amber/red classes; blue-teal row 16 reads in the cyan class).
+  // Row 17 (purple) is MEASURED and published but not gated: in the
+  // batu-foot pose its projected front strip counts 0 magenta pixels
+  // (the gold gopuram tiers occlude it from this stand — measured, and
+  // the old classes>=4 rule likewise allowed one class absent).
   {
     const name = 'twr_batu_caves';
     const shot = manifest.shots.find((s) => s.name === name && s.close);
@@ -144,39 +203,78 @@ async function checkFeatures(ctx) {
     if (shot && cam && shot.inView !== false) {
       const img = loadImg(shot.close);
       const pl = placementOf(name);
-      const box = rowWorldBox(doc, name, [26, 25, 43, 18, 16, 17], pl, groundY);
-      const region = box && projectBox(box, cam.pos, cam.target, cam.fov, img.width, img.height);
-      if (region) {
-        const { counts, union, classesPresent } = hueCounts(img, region, 0.35, 0.45);
-        metrics = { union, amber: counts.amber || 0, red: counts.red || 0, green: counts.green || 0, classesPresent, region };
-        pass = union >= 2000 && (counts.amber || 0) >= 400 && (counts.red || 0) >= 250 && (counts.green || 0) >= 250 && classesPresent >= 4;
-        failedAssertion = pass ? null : 'batu-colour-counts';
-      } else failedAssertion = 'batu-region';
+      const bandRows = [
+        { row: 26, key: 'red', expect: (c) => c.red || 0 },
+        { row: 25, key: 'orange', expect: (c) => (c.amber || 0) + (c.red || 0) },
+        { row: 18, key: 'green', expect: (c) => c.green || 0 },
+        { row: 16, key: 'blue', expect: (c) => c.cyan || 0 },
+        { row: 17, key: 'purple', expect: (c) => c.magenta || 0 },
+      ];
+      const perRow = {};
+      let bandsOk = true;
+      for (const { row, key, expect } of bandRows) {
+        const box = rowFrontWorldBox(doc, name, [row], pl, groundY, cam.pos, cam.target);
+        const region = box && projectBox(box, cam.pos, cam.target, cam.fov, img.width, img.height);
+        if (!region) { perRow[key] = { row, count: 0, region: null }; bandsOk = false; continue; }
+        const { counts } = hueCounts(img, region, 0.35, 0.45);
+        const count = expect(counts);
+        perRow[key] = { row, count, counts, region: { minX: region.minX, maxX: region.maxX, minY: region.minY, maxY: region.maxY } };
+        if (key !== 'purple' && count < 250) bandsOk = false;
+      }
+      const statueBox = rowFrontWorldBox(doc, name, [43], pl, groundY, cam.pos, cam.target);
+      const statueRegion = statueBox && projectBox(statueBox, cam.pos, cam.target, cam.fov, img.width, img.height);
+      let statueAmber = 0;
+      if (statueRegion) {
+        const { counts } = hueCounts(img, statueRegion, 0.35, 0.45);
+        statueAmber = counts.amber || 0;
+      }
+      metrics = { perRow, statueAmber, statueRegion: statueRegion && { minX: statueRegion.minX, maxX: statueRegion.maxX, minY: statueRegion.minY, maxY: statueRegion.maxY } };
+      pass = bandsOk && statueAmber >= 400;
+      failedAssertion = pass ? null : 'batu-colour-counts';
     }
     results.batu = { pass, failedAssertion, metrics };
   }
 
-  // Saloma fascia: LED colour + resolvable lattice.
+  // Saloma fascia (WR-01): LED colour + lattice scored inside the
+  // geometry-derived region (deployed rows 15/17 projected from the
+  // recorded fascia pose), lattice peaks MEDIAN over the region's rows
+  // (the old fixed frame fraction + max-over-rows passed on background
+  // structure). The near-white slab check keeps its original frame-context
+  // box and 1% line: it guards the whole fascia view against a white
+  // slab, while the geometry box now guards the LED/lattice claims.
   {
     const name = 'twr_saloma_link';
     const shot = manifest.shots.find((s) => s.name === name);
     let pass = false, metrics = {}, failedAssertion = 'missing';
     if (shot && shot.fascia && shot.inView !== false) {
       const img = loadImg(shot.fascia.file);
-      const st = pixels.regionStats(img, 0.2, 0.35, 0.8, 0.65);
-      let bestPeaks = 0;
-      for (let y = Math.floor(img.height * 0.4); y < img.height * 0.6; y++) {
-        const peaks = pixels.rowPeaks(img, y, Math.floor(img.width * 0.2), Math.floor(img.width * 0.8), 6, 10);
-        if (peaks.length > bestPeaks) bestPeaks = peaks.length;
-      }
-      metrics = {
-        cyanPct: Number((st.hue.cyan * 100).toFixed(3)),
-        magentaPct: Number((st.hue.magenta * 100).toFixed(3)),
-        nearWhitePct: Number((st.nearWhiteShare * 100).toFixed(3)),
-        latticePeaks: bestPeaks,
-      };
-      pass = metrics.cyanPct >= 2 && metrics.magentaPct >= 0.5 && metrics.nearWhitePct <= 1 && bestPeaks >= 12;
-      failedAssertion = pass ? null : 'saloma-led-or-lattice';
+      const pl = placementOf(name);
+      const fasciaCam = (shot.fascia.frame && shot.fascia.frame.after && shot.fascia.frame.target)
+        ? { pos: shot.fascia.frame.after, target: shot.fascia.frame.target, fov: shot.fascia.frame.fov || 62 }
+        : (shot.fascia.stand ? { pos: shot.fascia.stand, target: [pl.x, groundY + 7 * (pl.scale || 1), pl.z], fov: 62 } : null);
+      const box = fasciaCam && rowWorldBox(doc, name, [15, 17], pl, groundY);
+      const region = box && fasciaCam && projectBox(box, fasciaCam.pos, fasciaCam.target, fasciaCam.fov, img.width, img.height);
+      if (region) {
+        const st = pixels.regionStats(img, region.minX / img.width, region.minY / img.height, region.maxX / img.width, region.maxY / img.height);
+        const peakCounts = [];
+        for (let y = region.minY; y < region.maxY; y++) {
+          peakCounts.push(pixels.rowPeaks(img, y, region.minX, region.maxX, 6, 10).length);
+        }
+        const sortedPeaks = [...peakCounts].sort((a, b) => a - b);
+        const medianPeaks = sortedPeaks.length ? sortedPeaks[Math.floor(sortedPeaks.length / 2)] : 0;
+        const stSlab = pixels.regionStats(img, 0.2, 0.35, 0.8, 0.65);
+        metrics = {
+          cyanPct: Number((st.hue.cyan * 100).toFixed(3)),
+          magentaPct: Number((st.hue.magenta * 100).toFixed(3)),
+          nearWhitePct: Number((stSlab.nearWhiteShare * 100).toFixed(3)),
+          nearWhiteInRegionPct: Number((st.nearWhiteShare * 100).toFixed(3)),
+          latticePeaks: medianPeaks,
+          latticePeaksMax: peakCounts.length ? Math.max(...peakCounts) : 0,
+          region: { minX: region.minX, maxX: region.maxX, minY: region.minY, maxY: region.maxY },
+        };
+        pass = metrics.cyanPct >= 2 && metrics.magentaPct >= 0.5 && metrics.nearWhitePct <= 1 && medianPeaks >= 12;
+        failedAssertion = pass ? null : 'saloma-led-or-lattice';
+      } else failedAssertion = 'saloma-region';
     }
     results.saloma = { pass, failedAssertion, metrics };
   }
@@ -207,24 +305,41 @@ async function checkFeatures(ctx) {
           const o = (y * img.width + x) * 4;
           return pixels.luma(img.data[o], img.data[o + 1], img.data[o + 2]);
         };
+        // Strongest-edge silhouette width (WR-03): the old first-edge walk
+        // stopped on the bright spire line sitting ON the axis above the
+        // pod (luma ~247), returning width 1 — a vacuous taper pass. The
+        // silhouette edges are the strongest luma steps within ±45px of
+        // the axis on each side; widths are MEDIANS over height bands.
         const widthAt = (y) => {
           const ax = axisXAt(y);
-          if (ax < 2 || ax > img.width - 3) return 0;
+          if (ax < 50 || ax > img.width - 50 || y < 2 || y > img.height - 3) return 0;
           const grad = (x) => Math.abs(lumAt(x + 2, y) - lumAt(x - 2, y));
-          let lo = ax, hi = ax;
-          while (lo > ax - 45 && grad(lo) < 14) lo--;
-          while (hi < ax + 45 && grad(hi) < 14) hi++;
+          let lo = ax, hi = ax, loG = -1, hiG = -1;
+          for (let x = ax - 45; x <= ax - 3; x++) { const g = grad(x); if (g > loG) { loG = g; lo = x; } }
+          for (let x = ax + 3; x <= ax + 45; x++) { const g = grad(x); if (g > hiG) { hiG = g; hi = x; } }
+          if (loG < 14 || hiG < 14) return 0;
           return hi - lo + 1;
         };
         const span = Math.max(1, yBot - yTop);
         const at = (frac) => widthAt(Math.round(yTop + span * (1 - frac)));
-        const wBase = at(0.03), wMid = at(0.5);
+        // Median over MEASURED rows only (a row counts when both silhouette
+        // edges clear the gradient gate); the measured-row count is itself
+        // part of validity below, so an occluded band cannot pass on one row.
+        const bandStats = (f0, f1) => {
+          const ws = [];
+          for (let f = f0; f <= f1 + 1e-9; f += 0.01) ws.push(at(f));
+          const nz = ws.filter((w) => w >= 3).sort((a, b) => a - b);
+          return { median: nz.length ? nz[Math.floor(nz.length / 2)] : 0, measuredRows: nz.length, totalRows: ws.length };
+        };
+        const baseBand = bandStats(0.03, 0.18), midBand = bandStats(0.45, 0.55);
+        const wBase = baseBand.median, wMid = midBand.median;
         let podW = 0, podFrac = 0;
         for (let f = 0.5; f <= 0.75; f += 0.01) {
           const w = at(f);
           if (w > podW) { podW = w; podFrac = f; }
         }
-        const abovePod = at(Math.min(0.98, podFrac + 0.08));
+        const aboveBand = bandStats(podFrac + 0.04, Math.min(0.98, podFrac + 0.20));
+        const abovePod = aboveBand.median;
         let crownLit = 0;
         for (let y = yTop; y < yTop + span * 0.15; y++) {
           const axY = axisXAt(y);
@@ -235,9 +350,14 @@ async function checkFeatures(ctx) {
             if (v > 0.6 && (s < 0.25 || (h >= 160 && h <= 200))) crownLit++;
           }
         }
-        metrics = { wBase, wMid, podW, podFrac: Number(podFrac.toFixed(2)), abovePod, crownLit };
-        pass = wBase > 0 && wMid > 0 && podW > 0 && abovePod > 0 && wBase >= 1.3 * wMid && podW >= 1.3 * abovePod && crownLit > 20;
-        failedAssertion = pass ? null : 'kl-tower-silhouette';
+        metrics = { wBase, wMid, podW, podFrac: Number(podFrac.toFixed(2)), abovePod, crownLit, baseRows: `${baseBand.measuredRows}/${baseBand.totalRows}`, midRows: `${midBand.measuredRows}/${midBand.totalRows}`, abovePodRows: `${aboveBand.measuredRows}/${aboveBand.totalRows}` };
+        // WR-03: unmeasured widths (>=3px median on every arm, from at
+        // least 4 independently measured rows per band) are a DISTINCT
+        // invalid-evidence failure, not a taper pass.
+        const measured = wBase >= 3 && wMid >= 3 && podW >= 3 && abovePod >= 3
+          && baseBand.measuredRows >= 4 && midBand.measuredRows >= 4 && aboveBand.measuredRows >= 4;
+        pass = measured && wBase >= 1.3 * wMid && podW >= 1.3 * abovePod && crownLit > 20;
+        failedAssertion = pass ? null : (measured ? 'kl-tower-silhouette-taper' : 'kl-tower-silhouette-invalid');
       }
     }
     results.klTower = { pass, failedAssertion, metrics };
@@ -399,11 +519,12 @@ async function selfCheck(doc, manifest, captureDoc, groundY) {
       }
     });
   }, 'batu-colour-counts');
-  // saloma-white-slab-real: the saved pre-recolour frame must fail saloma.
+  // saloma-white-slab-real: the saved pre-recolour frame must fail saloma
+  // (led-or-lattice, or region — it was captured at the pre-pose stand).
   await run('saloma-white-slab-real', (man) => {
     const shot = man.shots.find((s) => s.name === 'twr_saloma_link');
     shot.fascia = { file: path.join(ROOT, 'builds', 'verify-artifacts', 'led-breath', 'before.png') };
-  }, 'saloma-led-or-lattice');
+  }, 'saloma-');
   // kl-tower-flat-box: flatten the tower column region to one colour.
   await run('kl-tower-flat-box', (man) => {
     const shot = man.shots.find((s) => s.name === 'twr_kl_tower');
@@ -446,6 +567,50 @@ async function selfCheck(doc, manifest, captureDoc, groundY) {
       shot.file = writeMutant(shot.file, grey);
     }
   }, 'station-name-letters');
+  // batu-bands-greyed (CR-05): grey ONLY the band rows' front-face strips
+  // (statue/city intact) -> per-row band counts must fail. The old
+  // whole-frame desaturate case could not detect ambient-city passes.
+  await run('batu-bands-greyed', (man) => {
+    const shot = man.shots.find((s) => s.name === 'twr_batu_caves');
+    const cam = shotCam(manifest, captureDoc, 'twr_batu_caves', true);
+    const pl = placementOf('twr_batu_caves');
+    shot.close = writeMutant(shot.close, (img) => {
+      const regions = [26, 25, 18, 16, 17].map((row) => {
+        const box = rowFrontWorldBox(doc, 'twr_batu_caves', [row], pl, groundY, cam.pos, cam.target);
+        return projectBox(box, cam.pos, cam.target, cam.fov, img.width, img.height);
+      }).filter(Boolean);
+      for (const r of regions) {
+        const box = { minX: r.minX, maxX: Math.min(r.maxX, img.width), minY: r.minY, maxY: Math.min(r.maxY, img.height) };
+        for (let y = box.minY; y < box.maxY; y++) {
+          for (let x = box.minX; x < box.maxX; x++) {
+            const o = (y * img.width + x) * 4;
+            const g = Math.round(pixels.luma(img.data[o], img.data[o + 1], img.data[o + 2]));
+            img.data[o] = img.data[o + 1] = img.data[o + 2] = g;
+          }
+        }
+      }
+    });
+  }, 'batu-colour-counts');
+  // saloma-lattice-greyed (WR-01): grey only the projected rows-15/17 fascia
+  // box (background intact) -> lattice peaks/LED in the geometry region fail.
+  await run('saloma-lattice-greyed', (man) => {
+    const shot = man.shots.find((s) => s.name === 'twr_saloma_link');
+    const pl = placementOf('twr_saloma_link');
+    const cam = (shot.fascia.frame && shot.fascia.frame.after)
+      ? { pos: shot.fascia.frame.after, target: shot.fascia.frame.target, fov: shot.fascia.frame.fov || 62 }
+      : { pos: shot.fascia.stand, target: [pl.x, groundY + 7 * (pl.scale || 1), pl.z], fov: 62 };
+    const box = rowWorldBox(doc, 'twr_saloma_link', [15, 17], pl, groundY);
+    shot.fascia = { ...shot.fascia, file: writeMutant(shot.fascia.file, (img) => {
+      const region = projectBox(box, cam.pos, cam.target, cam.fov, img.width, img.height);
+      for (let y = region.minY; y < Math.min(region.maxY, img.height); y++) {
+        for (let x = region.minX; x < Math.min(region.maxX, img.width); x++) {
+          const o = (y * img.width + x) * 4;
+          const g = Math.round(pixels.luma(img.data[o], img.data[o + 1], img.data[o + 2]));
+          img.data[o] = img.data[o + 1] = img.data[o + 2] = g;
+        }
+      }
+    }) };
+  }, 'saloma-led-or-lattice');
   // landmark-missing: inView false in manifest -> that landmark must fail.
   await run('landmark-missing', (man) => {
     const shot = man.shots.find((s) => s.name === 'twr_kl_tower');
