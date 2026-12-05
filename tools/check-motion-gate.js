@@ -68,8 +68,11 @@ function shiftImage(img, dx) {
   }
   return out;
 }
-function ledVerdict(motionPct, controlPct, motionNT, controlNT, matrixDiff = 0) {
-  const ledPct = Math.max(5, Math.ceil(controlPct * 1.5 + 1));
+function ledVerdict(motionPct, controlPct, motionNT, controlNT, matrixDiff = 0, outerLedPct = null) {
+  // WR-08: the threshold is computed ONCE from the real control pair and
+  // passed in (outerLedPct); recomputing it from a synthetic noisy control
+  // named the failure led_period_alias instead of led_control_failed.
+  const ledPct = outerLedPct != null ? outerLedPct : Math.max(5, Math.ceil(controlPct * 1.5 + 1));
   const nonTargetPct = Math.max(2, controlNT * 3);
   if (matrixDiff > 1e-4 || motionNT > nonTargetPct) return 'camera_moved';
   if (controlPct >= ledPct) return 'led_control_failed';
@@ -89,7 +92,11 @@ async function main() {
   const tr0 = load('train-cempaka-t0.png');
   const tr2 = load('train-cempaka-t2.png');
   const motionDoc = JSON.parse(fs.readFileSync(path.join(MOTION_DIR, 'motion.json'), 'utf8'));
-  const box = hueLitBox(t0, ['cyan', 'magenta']);
+  // WR-02: prefer the geometry-derived LED box recorded by the capture
+  // (motion.json pair.box); the whole-frame hue bbox is the legacy fallback.
+  const recordedBox = ((motionDoc.pairs || []).find((p) => p.prefix === 'saloma-led' && p.box) || {}).box;
+  const box = recordedBox ? { x0: recordedBox.x0, y0: recordedBox.y0, x1: recordedBox.x1, y1: recordedBox.y1 } : hueLitBox(t0, ['cyan', 'magenta']);
+  const boxSource = recordedBox ? (recordedBox.source || 'recorded') : 'hue-bbox-fallback';
   if (!box) throw new Error('no LED region in saloma-t0.png — recapture motion first');
 
   const controlD = pixels.diff(t0, cP, box, 16);
@@ -105,11 +112,12 @@ async function main() {
     const mode = trainVerdict(true, whole.changedPx, dx);
     cases.push({ name: 'train-static', pass: mode === 'train_static', verdict: mode || 'PASS', failMode: mode, metrics: { changedPx: whole.changedPx, centroidDx: Number(dx.toFixed(1)) } });
   }
-  // 2) same-phase-led-as-motion: control pair judged as motion stays below threshold.
+  // 2) same-phase-led-as-motion: control pair judged as motion stays below
+  // threshold with EXACTLY the period-alias mode (WR-08: no null acceptance).
   {
-    const mode = ledVerdict(controlD.changedPct, controlD.changedPct, controlNT, controlNT);
-    const pass = controlD.changedPct < ledPct && (mode === 'led_period_alias' || mode === 'led_below_threshold' || mode === null);
-    cases.push({ name: 'same-phase-led-as-motion', pass: pass && controlD.changedPct < ledPct, verdict: controlD.changedPct < ledPct ? 'below-threshold' : 'FAIL', failMode: mode, metrics: { controlPct: Number(controlD.changedPct.toFixed(3)), ledPct } });
+    const mode = ledVerdict(controlD.changedPct, controlD.changedPct, controlNT, controlNT, 0, ledPct);
+    const pass = mode === 'led_period_alias' && controlD.changedPct < ledPct;
+    cases.push({ name: 'same-phase-led-as-motion', pass, verdict: mode || 'PASS', failMode: mode, metrics: { controlPct: Number(controlD.changedPct.toFixed(3)), ledPct, boxSource } });
   }
   // 3) camera-moved: frame B shifted 12px. The NT arm alone does NOT catch a
   // 12px shift in this dark frame (2.85% < calibrated 4.04% tolerance — rain
@@ -140,8 +148,10 @@ async function main() {
       }
     }
     const nd = pixels.diff(t0, noisy, box, 16);
-    const mode = ledVerdict(nd.changedPct, nd.changedPct, controlNT, controlNT);
-    cases.push({ name: 'led-control-failed', pass: nd.changedPct >= ledPct, verdict: nd.changedPct >= ledPct ? 'led_control_failed' : 'PASS', failMode: mode, metrics: { noisyControlPct: Number(nd.changedPct.toFixed(3)), ledPct } });
+    // WR-08: threshold is the OUTER ledPct from the real control pair, so
+    // the noisy control names led_control_failed (not period_alias).
+    const mode = ledVerdict(nd.changedPct, nd.changedPct, controlNT, controlNT, 0, ledPct);
+    cases.push({ name: 'led-control-failed', pass: mode === 'led_control_failed' && nd.changedPct >= ledPct, verdict: mode || 'PASS', failMode: mode, metrics: { noisyControlPct: Number(nd.changedPct.toFixed(3)), ledPct } });
   }
   // 5) no-instances: zero consists found -> no_instances regardless of pixels.
   {
@@ -150,8 +160,8 @@ async function main() {
   }
   // 6) led-period-alias: same-phase pair (t0 vs cP) as the motion pair.
   {
-    const mode = ledVerdict(controlD.changedPct, controlD.changedPct, controlNT, controlNT);
-    cases.push({ name: 'led-period-alias', pass: mode === 'led_period_alias', verdict: mode || 'PASS', failMode: mode, metrics: { motionPct: Number(controlD.changedPct.toFixed(3)), controlPct: Number(controlD.changedPct.toFixed(3)) } });
+    const mode = ledVerdict(controlD.changedPct, controlD.changedPct, controlNT, controlNT, 0, ledPct);
+    cases.push({ name: 'led-period-alias', pass: mode === 'led_period_alias', verdict: mode || 'PASS', failMode: mode, metrics: { motionPct: Number(controlD.changedPct.toFixed(3)), controlPct: Number(controlD.changedPct.toFixed(3)), boxSource } });
   }
 
   const ok = cases.every((c) => c.pass);

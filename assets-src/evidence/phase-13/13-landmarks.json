@@ -1,5 +1,8 @@
 {
-  "verdict": "PASS",
+  "verdict": "IN_VIEW",
+  "ok": true,
+  "note": "IN_VIEW = every landmark instanced and framed (presence proof). It is NOT a feature verdict: fillPct on these default frames is below the 18% spec floor for most shots. Defining-feature PASS/FAIL is check-landmark-features (landmark-features-*.json). Renamed from PASS 2026-12-06 (UI-review blocker); shots data unchanged.",
+  "featureVerdict": "see check-landmark-features output",
   "shots": [
     {
       "file": "builds\\verify-artifacts\\landmarks\\landmark-twr_klcc_1.png",

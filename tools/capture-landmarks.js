@@ -326,6 +326,77 @@ async function rowBoxCentre(glbPath, nodeName, rows, placement, groundY) {
   } catch { return null; }
 }
 
+// WR-02: the LED motion box derived from the DEPLOYED Saloma geometry
+// (rows 15/17 projected from the recorded pin pose), not the bbox of every
+// cyan/magenta pixel in the frame (that spanned ~86% of the frame, so any
+// animated neon contributed to both arms). Returns fractional bounds
+// {x0,y0,x1,y1} with ±8px padding, or null when unreadable.
+async function ledGeometryBox(glbPath, placement, groundY, camPos, camTarget, fovDeg, imgW, imgH) {
+  try {
+    const { NodeIO } = require('@gltf-transform/core');
+    const { KHRMeshQuantization, EXTMeshoptCompression } = require('@gltf-transform/extensions');
+    const { MeshoptDecoder } = require('meshoptimizer');
+    await MeshoptDecoder.ready;
+    const io = new NodeIO().registerExtensions([KHRMeshQuantization, EXTMeshoptCompression]).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
+    const doc = await io.read(glbPath);
+    const node = doc.getRoot().listNodes().find((n) => n.getName() === 'twr_saloma_link');
+    if (!node || !node.getMesh()) return null;
+    const rows = [15, 17];
+    const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+    let found = 0;
+    const s = placement.scale || 1;
+    const cr = Math.cos(placement.rotY || 0), sr = Math.sin(placement.rotY || 0);
+    const toWorld = (lx, ly, lz) => [
+      placement.x + (lx * cr + lz * sr) * s,
+      groundY + (placement.yOff || 0) + ly * s,
+      placement.z + (-lx * sr + lz * cr) * s,
+    ];
+    for (const prim of node.getMesh().listPrimitives()) {
+      const pos = prim.getAttribute('POSITION');
+      const mid = prim.getAttribute('_MATID');
+      if (!pos) continue;
+      const wide = mid && mid.getType && mid.getType() === 'VEC4';
+      const n = pos.getCount();
+      for (let v = 0; v < n; v++) {
+        if (mid && !rows.includes(Math.round(mid.getArray()[wide ? v * 4 : v]))) continue;
+        const w = toWorld(...pos.getElement(v, []));
+        found++;
+        for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], w[k]); mx[k] = Math.max(mx[k], w[k]); }
+      }
+    }
+    if (!found) return null;
+    const corners = [];
+    for (const x of [mn[0], mx[0]]) for (const y of [mn[1], mx[1]]) for (const z of [mn[2], mx[2]]) corners.push([x, y, z]);
+    const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const norm = (a) => { const l = Math.hypot(...a) || 1; return a.map((v) => v / l); };
+    const fwd = norm(sub(camTarget, camPos));
+    const right = norm(cross(fwd, [0, 1, 0]));
+    const up = cross(right, fwd);
+    const tanV = Math.tan(((fovDeg * Math.PI) / 180) / 2);
+    const tanH = tanV * (imgW / imgH);
+    const pts = corners.map((c) => {
+      const rel = sub(c, camPos);
+      const z = rel[0] * fwd[0] + rel[1] * fwd[1] + rel[2] * fwd[2];
+      const x = rel[0] * right[0] + rel[1] * right[1] + rel[2] * right[2];
+      const y = rel[0] * up[0] + rel[1] * up[1] + rel[2] * up[2];
+      if (z <= 0) return null;
+      return [((x / z) / tanH * 0.5 + 0.5) * imgW, (0.5 - (y / z) / tanV * 0.5) * imgH];
+    }).filter(Boolean);
+    if (!pts.length) return null;
+    const minX = Math.max(0, Math.floor(Math.min(...pts.map((p) => p[0]))));
+    const maxX = Math.min(imgW, Math.ceil(Math.max(...pts.map((p) => p[0]))));
+    const minY = Math.max(0, Math.floor(Math.min(...pts.map((p) => p[1]))));
+    const maxY = Math.min(imgH, Math.ceil(Math.max(...pts.map((p) => p[1]))));
+    return {
+      x0: Math.max(0, minX - 8) / imgW,
+      y0: Math.max(0, minY - 8) / imgH,
+      x1: Math.min(imgW, maxX + 9) / imgW,
+      y1: Math.min(imgH, maxY + 9) / imgH,
+    };
+  } catch { return null; }
+}
+
 // Motion proof (VER-04, 13-05 Task 2): two-frame pairs from pinned cameras.
 // Saloma LED: motion pair t0 -> t0+2.0s straddling the breath swing, a
 // same-phase control at t0+P (measured period), informational t0+2.5s.
@@ -542,9 +613,18 @@ async function runMotionMode(build, world) {
     const ledRegionRaw = hueLit(imgT0, 0, 0, 1, 1, ['cyan', 'magenta']);
     let ledFailMode = null;
     let ledBox = null;
-    if (!ledRegionRaw) {
-      ledFailMode = 'no_led_region';
-    } else {
+    let ledBoxSource = null;
+    // WR-02: geometry-derived box first (deployed rows 15/17 projected from
+    // the pin pose); the whole-frame hue bbox is only a labelled fallback.
+    {
+      const salomaPl = (LMK.byName('twr_saloma_link') || {}).placement;
+      const geoBox = salomaPl && await ledGeometryBox(
+        path.join(build, 'models', 'game', 'city', 'kit.glb'), salomaPl, scy,
+        ledStand, [scx, deckY, scz], pose.fov, imgT0.width, imgT0.height).catch(() => null);
+      if (geoBox) { ledBox = geoBox; ledBoxSource = 'geometry-rows15-17'; }
+    }
+    if (!ledBox && ledRegionRaw) {
+      ledBoxSource = 'hue-bbox-fallback';
       ledBox = {
         x0: Math.max(0, ledRegionRaw.bbox.minX - 8) / imgT0.width,
         y0: Math.max(0, ledRegionRaw.bbox.minY - 8) / imgT0.height,
@@ -552,6 +632,7 @@ async function runMotionMode(build, world) {
         y1: Math.min(imgT0.height, ledRegionRaw.bbox.maxY + 9) / imgT0.height,
       };
     }
+    if (!ledBox) ledFailMode = 'no_led_region';
     const diffIn = (a, b, box) => pixels.diff(a, b, box, 16);
     const diffWhole = (a, b) => pixels.diff(a, b, null, 16);
     const nonTargetPct = (a, b, box) => {
@@ -589,6 +670,7 @@ async function runMotionMode(build, world) {
         centroidDx: motionD.centroid && controlD.centroid ? Number(Math.abs(motionD.centroid.x - controlD.centroid.x).toFixed(1)) : null,
         centroidDy: motionD.centroid && controlD.centroid ? Number(Math.abs(motionD.centroid.y - controlD.centroid.y).toFixed(1)) : null,
         failMode: ledFailMode,
+        box: ledBox ? { ...ledBox, source: ledBoxSource, areaPct: Number((((ledBox.x1 - ledBox.x0) * (ledBox.y1 - ledBox.y0)) * 100).toFixed(3)) } : null,
         cameraMatrixDiff: matDiff,
         controlChangedPct: Number(controlD.changedPct.toFixed(3)),
         periodS: fit.periodS, fitR2: Number(fit.r2.toFixed(3)),
@@ -1044,6 +1126,17 @@ async function main() {
         ? path.join(outDir, `landmark-${name}.png`)
         : path.join(outDir, `landmark-${name}-context.png`);
       await page.screenshot({ path: file, animations: 'disabled' });
+      // WR-07: record the ACTUAL pose every frame the feature checker reads
+      // (main frames included — KL/Ampang project from these), keeping the
+      // focus return as a diagnostic. The pin is still armed at this point,
+      // so the read-back pose is the pose that drew the screenshot.
+      {
+        const mainActual = await readPose(page);
+        if (mainActual && cam && cam.camera === 'found') {
+          cam.focusFrame = { after: cam.after, target: cam.target, fov: cam.fov };
+          cam.after = mainActual.after; cam.target = mainActual.target; cam.fov = mainActual.fov;
+        }
+      }
       shots.push({ name, file, camera: cam.camera, placement: p, height: h, sized: sized.found, seen: sized.seen, frame: cam, inView: cam.inView || null });
       // HUD-free artifact (the scene pixels are unchanged; only the overlay is hidden for the
       // shot): the landmark must be judged on its own geometry, not behind the tutorial cards.
@@ -1175,6 +1268,7 @@ async function main() {
             await page.waitForTimeout(3000);
             const fasciaFile = path.join(outDir, 'landmark-twr_saloma_link-fascia.png');
             await shotAfterSettle(page, fasciaFile);
+            const fasciaPose = await readPose(page); // WR-07: checker projects from this
             await page.evaluate(() => {
               const els = [...document.querySelectorAll('body *')].filter((el) => {
                 if (el.tagName === 'CANVAS' || el.querySelector('canvas')) return false;
@@ -1186,7 +1280,7 @@ async function main() {
             await page.waitForTimeout(300);
             const fasciaClean = path.join(outDir, 'landmark-twr_saloma_link-fascia-clean.png');
             await page.screenshot({ path: fasciaClean, animations: 'disabled' });
-            shots[shots.length - 1].fascia = { file: fasciaFile, clean: fasciaClean, stand: stand.map((v) => Number(v.toFixed(1))) };
+            shots[shots.length - 1].fascia = { file: fasciaFile, clean: fasciaClean, stand: stand.map((v) => Number(v.toFixed(1))), ...(fasciaPose ? { frame: fasciaPose } : {}) };
           }
         } catch (e) {
           shots[shots.length - 1].fascia = { error: String(e && e.message ? e.message : e) };
@@ -1210,12 +1304,10 @@ async function main() {
           await page.waitForTimeout(3000);
           const closeFile = path.join(outDir, `landmark-${name}-close.png`);
           await shotAfterSettle(page, closeFile);
-          const frameInfo = await page.evaluate(() => {
-            const H = window.__lmHook;
-            const c = H.camera;
-            return { after: [Number(c.position.x.toFixed(2)), Number(c.position.y.toFixed(2)), Number(c.position.z.toFixed(2))], fov: Number(c.fov) };
-          }).catch(() => null);
-          shots[shots.length - 1].stationClose = { file: closeFile, stand, centre: bc, frame: frameInfo ? { after: frameInfo.after, target: [bc.x, bc.y, bc.z], fov: frameInfo.fov } : null };
+          // WR-07: actual settled pose (position + view direction), not just
+          // position with the board centre assumed as target.
+          const frameInfo = await readPose(page);
+          shots[shots.length - 1].stationClose = { file: closeFile, stand, centre: bc, frame: frameInfo || null };
         } catch (e) {
           shots[shots.length - 1].stationClose = { error: String(e && e.message ? e.message : e) };
         }
@@ -1263,6 +1355,7 @@ async function main() {
     const out = {
       ok,
       verdict: ok ? 'PASS' : 'FAIL',
+      verdictNote: 'Capture verdict = booted + instanced/in-view + live-render proof for every shot (presence/framing), not a defining-feature verdict — see check-landmark-features.',
       build,
       world,
       booted,
@@ -1282,7 +1375,14 @@ async function main() {
     fs.writeFileSync(path.join(outDir, 'capture-landmarks.json'), JSON.stringify(out, null, 2));
     if (shotsMode) {
       const manifest = {
-        verdict: ok ? 'PASS' : 'FAIL',
+        // UI-review blocker: this manifest proves IN-VIEW/presence only.
+        // `verdict: PASS` here was misread as feature-PASS while fillPct
+        // sat below the spec's 18% floor on most default frames. The
+        // feature verdict lives in check-landmark-features output.
+        verdict: ok ? 'IN_VIEW' : 'FAIL',
+        ok,
+        note: 'IN_VIEW = every landmark instanced and framed (presence proof with live-render proof). It is NOT a feature verdict: fillPct on default frames may be below the 18% spec floor. Defining-feature PASS/FAIL is check-landmark-features (evidence landmark-features-*.json).',
+        featureVerdict: 'see check-landmark-features output',
         shots: shots.map((s) => ({
           file: s.file,
           clean: s.clean || null,
