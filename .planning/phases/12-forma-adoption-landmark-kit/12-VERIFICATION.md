@@ -3,6 +3,7 @@ phase: 12
 name: forma Adoption & Landmark Kit
 status: passed
 verified: 2026-12-04
+reverified: 2026-12-05
 verifier: gsd executor (12-05)
 gate: node tools/run-verify-gate.js (two-world, 10/10 PASS)
 capture: npm run check:capture (333/333 unmutated)
@@ -13,6 +14,12 @@ capture: npm run check:capture (333/333 unmutated)
 **Status: passed.** Every requirement owned by Phase 12 (TOOL-01..04, LANDMARK-01..06,
 VER-06) is asserted by a repeatable command, and every command was re-run against the
 current tree on 2026-12-04. Nothing was passed on prose.
+
+**Re-verified 2026-12-05 after the code-review fixes** (`12-REVIEW-FIX.md`). Every command
+below was re-run on `master` after redeploying `builds/ampang`, and each row was corrected
+where the review showed its claim was not literally true; the rows say what changed. Tri
+figures are now the triangles a node **draws**, measured from the decoded `kit.glb` (index
+count / 3 — the captured kit's own meaning of `lods[].tris`), no longer a table declaration.
 
 Two things are recorded as observations rather than machine facts, and are called out in
 §3 below: **sign lettering legibility** (judged by reading the game-camera PNGs) and
@@ -25,25 +32,32 @@ One row per requirement. "Observed" is the verdict the command actually printed.
 | Req | Command | Observed | Artifact |
 |---|---|---|---|
 | TOOL-01 | `npm run check:forma` | PASS — `forma-3d@0.4.2` pinned exactly, headless CLI eval, MCP `initialize`/`tools/list` handshake | terminal |
-| TOOL-02 | `npm run check:forma-contract` | PASS — `forma-build` verb: strict eval → normalize → `lintglb` → validator, one JSON object, nothing written unless every stage passes; failure stages exit non-zero | terminal |
-| TOOL-03 | `npm run check:merge-contract` | PASS — `merge-into-kit` accepts forma output by entry name (rename, `_MATID`, LOD emission, meshopt/quantization) and refuses an unnormalized `forma_mesh` export | terminal |
+| TOOL-02 | `npm run check:forma-contract` | PASS — `forma-build` verb: strict eval → normalize → `lintglb` → validator, one JSON object, nothing written unless every stage passes; failure stages exit non-zero; `--out` must resolve inside the repo and the verb runs from any working directory (review fix WR-01/02) | terminal |
+| TOOL-03 | `npm run check:merge-contract` | PASS — `merge-into-kit` accepts forma output by entry name (rename, `_MATID`, LOD emission, meshopt/quantization) and refuses an unnormalized `forma_mesh` export; the kit is staged, re-read from disk and proven before `kit.glb` / `kit.json` are published, so a failed merge leaves no kit behind (review fix WR-04) | terminal |
 | TOOL-04 | `npm run check:gltf-validator` + `forma-build` output | PASS — optional gate read from `forma-build`'s `validator` field; on this machine `{"status":"skipped (not installed)"}` (D-14), `lintglb` green (`issueCount 0`), so the pipeline is green without it | `forma-build` JSON per landmark |
 | LANDMARK-01 | `node tools/check-landmarks.js --mod mods/ampang --all --build builds/ampang --strict-ground` | PASS — `twr_kl_tower` resolved in all four places, ground contact, 1 702 / 560 tris (lod0/lod1), placed `(230, -880)` | `builds/verify-artifacts/check-landmarks-all.json` |
 | LANDMARK-02 | same | PASS — `twr_saloma_link` resolved, ground contact, 4 970 / 286 tris, placed `(-150, -230)` rotY 90 | `builds/verify-artifacts/check-landmarks-all.json` |
 | LANDMARK-03 | same | PASS — `twr_ampang_point` resolved, ground contact, 4 376 / 104 tris, placed `(560, 38)` scale 2 | `builds/verify-artifacts/check-landmarks-all.json` |
-| LANDMARK-04 | `npm run check:lrt` + same | PASS — `twr_lrt_cempaka` / `twr_lrt_cahaya` / `twr_lrt_pandan_indah` resolved (3 132 / 2 972 / 3 480 tris), `check-lrt-names` PASS ×3 (watertight, 5.296 m cap, centred), `check-lrt-bands` PASS ×3, `check-glyph-legibility` PASS on all 35 glyphs; lettering read correctly as CEMPAKA / CAHAYA / PANDAN INDAH in camera (§3) | `builds/verify-artifacts/landmarks/landmark-twr_lrt_*-close.png` |
-| LANDMARK-05 | `check-landmarks.js --all --strict-ground` | PASS — `twr_batu_caves` resolved, ground contact, 1 214 tris, placed `(-60, -830)` scale 2.2 | `builds/verify-artifacts/check-landmarks-all.json` |
-| LANDMARK-06 | `check-landmarks.js --all --strict-ground` + `node tools/check-landmark-pack.js` | PASS — 9/9 landmarks: GLB node = `kit.json towers[].lods[].node` = `map.json landmarks.assets` = `kit.json towers[].name`, `_MATID` present, shared material, in bounds, no hull overlaps. Pack gate: good copy packs (18 landmark rows), and the three negative fixtures fail as intended (`drop-station` → exit 1 naming `twr_lrt_cahaya`, `rename-tower` → exit 1 naming `twr_kl_tower`, `strip-matid` → exit 1) | `builds/verify-artifacts/check-landmarks-all.json`, `builds/verify-artifacts/landmark-pack.json` |
-| VER-06 | `node tools/check-minimap-landmarks.js --json` + `node tools/check-map-bounds.js mods/ampang/overlay/maps/ampang/map.json --json` | PASS — minimap/landuse regenerated from the same seed; `ampang:9/9` and `metro:9/9` dots within 2 px, `derived=true bounds=true landuse=true` (landuse classes unchanged vs the reference snapshot); bounds consistent for both the overlay map and the pristine metro map | `builds/verify-artifacts/minimap-landmarks.json`, `builds/verify-artifacts/map-bounds-12.json` |
+| LANDMARK-04 | `npm run check:lrt` + same | PASS — `twr_lrt_cempaka` / `twr_lrt_cahaya` / `twr_lrt_pandan_indah` resolved (7 612 / 6 856 / 7 836 triangles **drawn**, measured from the decoded `kit.glb`; each station is indexed twice over its 3 806 / 3 428 / 3 918 authored triangles — see §3 and `12-REVIEW-FIX.md` §4-B), `check-lrt-names` PASS ×3 (watertight, 5.296 m cap, centred), `check-lrt-bands` PASS ×3 (and the deployed kit nodes carry the source's rows), `check-glyph-legibility` PASS on all 36 glyphs, blocks and strokes both asserted (review fix WR-03); lettering read correctly as CEMPAKA / CAHAYA / PANDAN INDAH in camera (§3) | `builds/verify-artifacts/landmarks/landmark-twr_lrt_*-close.png` |
+| LANDMARK-05 | `check-landmarks.js --all --strict-ground` | PASS — `twr_batu_caves` resolved, ground contact, 1 150 tris (measured from the decoded `kit.glb`; the earlier 1 214 was a stale declaration), placed `(-60, -830)` scale 2.2 | `builds/verify-artifacts/check-landmarks-all.json` |
+| LANDMARK-06 | `check-landmarks.js --all --strict-ground` + `node tools/check-landmark-pack.js` | PASS — 9/9 landmarks: GLB node = `kit.json towers[].lods[].node` = `map.json landmarks.assets` = `kit.json towers[].name`, `_MATID` present, shared material, in bounds, no hull overlaps, triangle budget asserted on the **decoded** geometry (`lods[].tris` in `kit.json` is measured by `merge-into-kit` from the emitted kit, never copied from a table — review fix CR-01). Registry gate: `npm run check:landmark-kit` is a two-way closure over `kit.json` / `kit.glb` / every map tree, run on the overlay and on the deployed build (review fix CR-02). Pack gate: good copy packs (18 landmark rows), and the three negative fixtures fail as intended (`drop-station` → exit 1 naming `twr_lrt_cahaya`, `rename-tower` → exit 1 naming `twr_kl_tower`, `strip-matid` → exit 1) | `builds/verify-artifacts/check-landmarks-all.json`, `builds/verify-artifacts/landmark-pack.json` |
+| VER-06 | `node tools/check-minimap-landmarks.js --json` + `node tools/check-map-bounds.js mods/ampang/overlay/maps/ampang/map.json --json` | PASS — minimap/landuse regenerated from the same seed; `ampang:9/9` and `metro:9/9` dots within 2 px, `derived=true bounds=true landuse=true` — 9/9 landmarks in each tree match the recorded baseline at the footprint centre **and** over the whole hull footprint, and a landmark with no baseline entry fails hard (review fix CR-03; the baseline is a regression baseline of the generator's output, keyed from the live map); bounds consistent for both the overlay map and the pristine metro map | `builds/verify-artifacts/minimap-landmarks.json`, `builds/verify-artifacts/map-bounds-12.json` |
 
 Phase-level gate: `node tools/run-verify-gate.js` → **PASS, 10/10** rows across the Ampang
 build and the **pristine** metro build (`deploy --pristine --from captures/live`), after
 redeploying both builds (T-12-28). Artifact:
 `builds/verify-artifacts/final-gate-12.json` (gate label `two-world`).
 
+**Re-run 2026-12-05 (after the review fixes and a redeploy of `builds/ampang`, manifest
+`deployedAt 2026-12-05T09:32:15Z`): PASS, 10/10, exit 0** — `ampang/title`, `ampang/select`,
+`ampang/direct-url`, `ampang/walk`, `ampang/drive`, `metro/boot`, `metro/walk`, `metro/drive`,
+`metro/direct-url`, `serve-contract`, every row PASS. The 12-04 artifact above is the earlier
+run; the 12-05 output is quoted in `12-REVIEW-FIX.md` §6 and was not saved under `builds/`.
+
 Capture integrity: `npm run check:capture --json` → **PASS**, `checked 333 / matched 333`,
 RESULT `unmutated` — `captures/live/` was never written (artifact
-`builds/verify-artifacts/capture-final-12.json`).
+`builds/verify-artifacts/capture-final-12.json`). **Re-run 2026-12-05: `checked 333 / matched
+333`, `RESULT: unmutated`, exit 0.**
 
 Bookkeeping: `node tools/check-requirements-12.js` → PASS (`requirements: 11`, `missing: []`,
 all five `12-0x-PLAN.md` listed in the ROADMAP Phase 12 block).
@@ -80,6 +94,31 @@ Manifest: `builds/verify-artifacts/landmarks/capture-final-12.json`; PNGs
 - **`gltf-validator`.** Not installed → `skipped (not installed)` (D-14). The GLB contract is
   still enforced by `lintglb` (`issueCount: 0` on every landmark) and by the pack gates.
 - **Sound.** Not in scope here; audibility remains a human listen (see Phase 11 notes).
+- **What a triangle count is (recorded 2026-12-05).** The gate budgets the triangles a node
+  **draws** — its index count / 3 — which is how the captured `kit.json` declares `tris` (all
+  72 entries), how the engine's instancer `Dd` counts for LOD selection, and what `lintglb`
+  counts. It is not `POSITION.count / 3`, which counts a vertex buffer that may never be
+  referenced. Measured on the shipped kit, the highest is `twr_lrt_pandan_indah` at 7 836
+  (budget 8 000); `twr_saloma_link` draws 4 970.
+- **Known geometry defects — measured, recorded, NOT fixed.** Each needs a geometry change and
+  is the user's decision (details in `12-REVIEW-FIX.md` §4):
+  - the three stations are drawn **twice over** — 7 612 / 6 856 / 7 836 triangles submitted
+    for 3 806 / 3 428 / 3 918 distinct ones (`normalize.js` writes two index triplets per row
+    triangle);
+  - six landmark nodes carry a **4–6× bloated vertex buffer** — `twr_saloma_link` 44 730
+    unreferenced vertices of 59 640, `twr_batu_caves` 17 250 of 20 700, `twr_kl_tower` 15 318 of
+    20 424, plus their LOD1 nodes. `check-landmarks` reports these beside the tri count;
+  - the **current normalizer cannot rebuild the six non-station landmarks** without corrupting
+    them (it double-indexes every node and emits out-of-range indices on LOD1). `merge-into-kit`
+    now refuses the drift and publishes nothing, so such a rebuild fails loudly instead.
+- **Landuse under the three stations** (measured 2026-12-05 against the last pre-station
+  landuse, `git 39c6fde`): 22.5–22.7 % of each 55.1 × 37.2 m footprint changed from solid ground
+  `[1,255,0]` to apron `[1,255,20]` — the B channel only; R and G identical, the centre pixel
+  road asphalt before and after, and no road-class pixel changed. The baseline records the
+  current state; whether this is an explicitly recorded **allowance** is still undecided.
+- **Not re-captured.** `capture-landmarks` was not re-run after the review fixes. The shipped
+  `kit.glb` is byte-identical (SHA-256 unchanged), so §2 cannot have changed — an inference from
+  a hash, not a new capture.
 
 ## 4. Known-good invariants recorded by this phase
 
@@ -89,7 +128,11 @@ Manifest: `builds/verify-artifacts/landmarks/capture-final-12.json`; PNGs
    `TypeError: … reading 'boundingBox'` → "LINK FAILED". Every landmark node ships exactly one.
 2. **Rows are parts.** `forma-build` assigns each named part its kit row from
    `tools/landmarks/data.js faces` and writes `_MATID` as a VEC4 (`x` = row, `y..w` = 0);
-   row counts are exact per part. `STATION_BANDS` is only the unmatted fallback.
+   each part's **material row** is exact (assigned per named part, not inferred from height
+   bands). The node's **triangle count** is a separate matter: all row sources are concatenated
+   into one primitive and `normalize.js` currently writes two index triplets per row triangle,
+   so a station draws twice its authored triangles (§3). `STATION_BANDS` is only the unmatted
+   fallback. *(Corrected 2026-12-05: this item used to say "row counts are exact per part".)*
 3. **Stride 6 (D-11).** `landmarks.placements` is `[assetIdx, x, yOff, z, rotY, scale]`
    (z at index 3, rotY at 4, scale at 5; the angle is radians) — read from `Dd` itself
    (`A = c===6?3:2, g=A+1, b=A+2`; `t[U*c+g]` → `setFromAxisAngle`, `t[U*c+b]` ×
@@ -105,3 +148,7 @@ Manifest: `builds/verify-artifacts/landmarks/capture-final-12.json`; PNGs
 **passed** — all 11 owned requirements verified by command, the two-world gate at 10/10, the
 capture unmutated, and every landmark drawn in the game's real render camera with its sign
 legible.
+
+*Re-confirmed 2026-12-05 after the code-review fixes: same gate result (10/10, capture
+unmutated). The items listed in §3 are recorded decisions and measured defects, not failed
+gates.*
