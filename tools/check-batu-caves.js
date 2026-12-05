@@ -4,8 +4,8 @@
 //
 // It decodes the deployed kit.glb (builds/ampang by default) and asserts, for
 // `twr_batu_caves`, measured from the geometry itself:
-//   - every row the landmark table's `materialRows` declares (StairGold->43, StairRed->60,
-//     StairOrange->53, StairGreen->48, StairBlue->49, StairPurple->54) is present, with
+//   - every row the landmark table's `materialRows` declares (StairGold->43, StairRed->26,
+//     StairOrange->25, StairGreen->18, StairBlue->16, StairPurple->17) is present, with
 //     triangles in the foot region (authored height < 60, the band that used to plaster
 //     everything below it to row 0);
 //   - gold (43) is present in each of its authored regions (statue, gopuram, stair piers)
@@ -21,8 +21,8 @@
 // z 18.4..20.8 (south face 20.8), x ±10.4, stacked y 0.15..8.85 in ascending colour order.
 //
 // `--self-check` additionally proves the gate can FAIL, on temp copies of the deployed kit:
-// (a) every foot face forced to row 0 (the pre-closure build), (b) the green row (48)
-// remapped to row 0, (c) the gold row (43) remapped to row 0. Each mutant must fail.
+// (a) every foot face forced to row 0 (the pre-closure build), (b) the green row
+// remapped to row 0, (c) the gold row remapped to row 0. Each mutant must fail.
 // Usage: node tools/check-batu-caves.js [--builds <dir>] [--kit <path>] [--self-check]
 // Exit codes: 0 pass, 1 a case fails, 2 harness error. One JSON verdict on stdout.
 const fs = require('node:fs');
@@ -40,12 +40,12 @@ const REGIONS = {
   statue: { x: [11, 20], y: [0, 28], z: [14, 20] },
   gopuram: { x: [-10.5, 10.5], y: [0, 17.1], z: [20, 24] },
   piers: { absx: [8.2, 10.8], y: [0, 16.6], z: [18.3, 19.7] },
-  band_red: { x: [-10.4, 10.4], y: [0.15, 1.6], z: [18.4, 20.8] },
-  band_orange: { x: [-10.4, 10.4], y: [1.6, 3.05], z: [18.4, 20.8] },
-  band_gold: { x: [-10.4, 10.4], y: [3.05, 4.5], z: [18.4, 20.8] },
-  band_green: { x: [-10.4, 10.4], y: [4.5, 5.95], z: [18.4, 20.8] },
-  band_blue: { x: [-10.4, 10.4], y: [5.95, 7.4], z: [18.4, 20.8] },
-  band_purple: { x: [-10.4, 10.4], y: [7.4, 8.85], z: [18.4, 20.8] },
+  band_red: { x: [-10.4, 10.4], y: [0.375, 1.375], z: [18.4, 20.8] },
+  band_orange: { x: [-10.4, 10.4], y: [1.825, 2.825], z: [18.4, 20.8] },
+  band_gold: { x: [-10.4, 10.4], y: [3.275, 4.275], z: [18.4, 20.8] },
+  band_green: { x: [-10.4, 10.4], y: [4.725, 5.725], z: [18.4, 20.8] },
+  band_blue: { x: [-10.4, 10.4], y: [6.175, 7.175], z: [18.4, 20.8] },
+  band_purple: { x: [-10.4, 10.4], y: [7.625, 8.625], z: [18.4, 20.8] },
 };
 // Which regions each declared material must show its row in.
 const MATERIAL_REGIONS = {
@@ -56,11 +56,12 @@ const MATERIAL_REGIONS = {
   StairBlue: ['band_blue'],
   StairPurple: ['band_purple'],
 };
-// Minimum drawn triangles per feature row, set from the measured emit of the re-authored
-// bands (2026-12-05 normalize report: gold 350 incl. statue/gopuram/piers/yellow band,
-// red 30, orange 9, green 8, blue 8, purple 30). Minima are half the measured counts
-// (rounded down): a row that collapsed to a sliver fails here even if > 0.
-const FEATURE_MIN_TRIS = { 43: 175, 60: 15, 53: 4, 48: 4, 49: 4, 54: 15 };
+// Minimum drawn triangles per feature row, set from the measured emit of the final
+// gapped bands (2026-12-05 normalize report: gold 512 incl. statue/gopuram/piers/yellow
+// band, red 52, orange 55, green 55, blue 55, purple 53). Minima are half the measured
+// counts (rounded down): a row that collapsed to a sliver fails here even if > 0. Row
+// indices follow `materialRows` (see data.js for the kind-5/kind-2 choices per colour).
+const FEATURE_MIN_TRIS = { 43: 256, 26: 26, 25: 27, 18: 27, 16: 27, 17: 26 };
 
 function argVal(name, def) {
   const i = process.argv.indexOf(name);
@@ -201,10 +202,12 @@ async function main() {
   if (selfCheck) {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'batu-gate-'));
     try {
+      const greenRow = entry.materialRows.StairGreen;
+      const goldRow = entry.materialRows.StairGold;
       const mutants = [
         { name: 'mutant-foot-to-plaster', remap: (row, cy) => (cy < 60 ? 0 : null), mustMentionRow: null },
-        { name: 'mutant-green-to-plaster', remap: (row) => (row === 48 ? 0 : null), mustMentionRow: 48 },
-        { name: 'mutant-gold-to-plaster', remap: (row) => (row === 43 ? 0 : null), mustMentionRow: 43 },
+        { name: 'mutant-green-to-plaster', remap: (row) => (row === greenRow ? 0 : null), mustMentionRow: greenRow },
+        { name: 'mutant-gold-to-plaster', remap: (row) => (row === goldRow ? 0 : null), mustMentionRow: goldRow },
       ];
       for (const m of mutants) {
         const out = path.join(tmp, `${m.name}.glb`);

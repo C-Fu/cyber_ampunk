@@ -36,6 +36,13 @@ const PALETTE = {
   53: 'text3',
   54: 'text2',
   60: 'Material.013',
+  // Dimmer kind-2 counterparts chosen 2026-12-05 after the kind-5 rows (60/53/48/49/54)
+  // bloom-merged into one white slab in the foot frame: 26 pure red, 25 red-orange,
+  // 18 dim green, 16 dim blue-teal, 17 magenta-pink (all kind 2, like the proven row 43).
+  17: 'Meshpart16Mtl',
+  18: 'Meshpart17Mtl',
+  25: 'Meshpart8Mtl',
+  26: 'Meshpart13Mtl',
 };
 
 // STATION_BANDS is the fallback only: the station template names every part's kit row with
@@ -313,11 +320,11 @@ const LANDMARKS = [
     height: 218,
     // Authored |x| < 40, |y| < 21, z 0..99 at scale 2.2.
     hull: [[-40, 0, -21, 40, 99, 21]],
-    // 1 008 is the forma observation (`twr_batu_caves`) and the node's index triplets after
+    // 1 518 is the forma observation (`twr_batu_caves`) and the node's index triplets after
     // the 2026-12-05 rainbow re-authoring (full-width bands across the cave mouth replacing
-    // the paired stringer boxes; before that re-authoring the count was 1 150). Vertex-buffer
-    // size is informational only (measured-tri metric).
-    lods: [{ node: 'twr_batu_caves', tris: 1008 }],
+    // the paired stringer boxes; 1 150 before re-authoring, 1 008 with contiguous bands,
+    // 1 518 with the final gapped bands). Vertex-buffer size is informational only.
+    lods: [{ node: 'twr_batu_caves', tris: 1518 }],
     placement: { x: -60, z: -830, yOff: 0, scale: 2.2, rotY: 0 },
     // Per-part material plan (LANDMARK-05 gap closure): the normalizer assigns a face's kit
     // row from its forma material name BEFORE the height bands below, so the gold Murugan /
@@ -329,13 +336,20 @@ const LANDMARKS = [
     // StairRed/StairOrange/yellow) — measured emit after re-authoring: StairGold 350
     // (statue+gopuram+piers+yellow band), StairRed 30, StairOrange 9, StairGreen 8,
     // StairBlue 8, StairPurple 30 (see 12-BATU-CLOSURE.md addendum).
+    // Row choices after the re-authored captures (2026-12-05): contiguous kind-5 bands
+    // (60/53/48/49/54) bloom-merged into one white slab; kind-2 rows stopped the blaze
+    // (green/blue/purple read; red/orange washed salmon). A gapped-band capture with
+    // kind-5 red/orange blew those two stripes white-yellow, so red/orange return to
+    // their kind-2 rows (26 pure red emissive, 25 red-orange) — with dark gaps between
+    // the 1.0-tall stripes they stay countable in order even where the hues are close.
+    // Final mapping: red 26, orange 25, gold/yellow 43, green 18, blue 16, purple 17.
     materialRows: {
       StairGold: 43,
-      StairRed: 60,
-      StairOrange: 53,
-      StairGreen: 48,
-      StairBlue: 49,
-      StairPurple: 54,
+      StairRed: 26,
+      StairOrange: 25,
+      StairGreen: 18,
+      StairBlue: 16,
+      StairPurple: 17,
     },
     // AUTHORED-model bands (fallback for unmapped materials only):
     //   0..59    rock (plaster): the terraced ridge and cave mouth (faces top at 54)
