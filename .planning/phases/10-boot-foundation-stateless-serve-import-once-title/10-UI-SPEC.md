@@ -6,6 +6,7 @@ shadcn_initialized: false
 preset: none
 created: "2026-12-03"
 reviewed_at: "2026-12-03"
+amended_at: "2026-12-05"
 ---
 
 # Phase 10 — UI Design Contract
@@ -60,13 +61,13 @@ Known-good elements this phase authors. **This table is a NON-EXHAUSTIVE list of
 | World name | `.intro-card__name` | `METRO` / `AMPUNK` |
 | Card tagline | `.intro-card__tagline` | ZWSP in DOM proof-marker (see Copywriting) |
 | Micro-details | `.intro-card__meta` | e.g. `KLCC · NEON · LRT` |
-| Actions | `.intro-actions` | Holds the two buttons |
+| Actions | `.intro-actions` | Holds the two buttons. The static shell's buttons live inside the cards; its hint-only `.intro-actions` wrapper was removed by amendment A2 (2026-12-05) |
 | Enter button | `button.intro-button.intro-button--metro[data-world="metro"]` | **exact class + attribute required by verify** |
 | Enter button | `button.intro-button.intro-button--ampang[data-world="ampang"]` | **exact class + attribute required by verify** |
 | Credit | `.intro-credit` | `://BY C-Fu` |
-| Error block | `.intro-error` | Hidden until import failure; inline |
+| Error block | `.intro-error` | Hidden until import failure; docked in the viewport-pinned `.intro-status` region (amendment A2, 2026-12-05 — was "inline") |
 | Retry button | `button.intro-retry` | Inside `.intro-error` |
-| Boot marker (handoff) | `#boot-status` | `aria-live="polite"`, visually-hidden; carries `data-state` |
+| Boot marker (handoff) | `#boot-status` | `aria-live="polite"`, visually-hidden; carries `data-state`; the shell's single live region, inside the pinned `.intro-status` region (amendment A2) |
 
 ---
 
@@ -94,7 +95,7 @@ Exactly 4 sizes, exactly 2 weights (Orbitron 400 / 700 shared with brand; Gloock
 
 | Role | Font | Size | Weight | Line Height |
 |------|------|------|--------|-------------|
-| Display — brand `CYBER_` / `AMPUNK` | Orbitron | `clamp(2rem, min(7vw, 9vh), 4.25rem)` | 700 | 1.1 |
+| Display — brand `CYBER_` / `AMPUNK` | Orbitron | `clamp(1.5rem, min(7vw, 9vh), 4.25rem)` — floor amended from `2rem` (A1, 2026-12-05) | 700 | 1.1 |
 | Heading — world card name `METRO` / `AMPUNK` | Orbitron | `clamp(1.25rem, 2.2vw, 1.75rem)` | 700 | 1.2 |
 | Body — tagline + credit + error copy | Gloock (tagline) / Orbitron (rest) | 16px | 400 | 1.5 |
 | Label — kicker, button label, micro-details | Orbitron | 12px | 700 (buttons/kicker) / 400 (meta) — letter-spacing `0.18em`, uppercase | 1.4 |
@@ -162,9 +163,9 @@ Exact strings (the shell must contain them; ZWSP proof-markers are how the autom
 
 **States (explicit):**
 1. **Ready** — shell rendered, both `button.intro-button[data-world]` present and **enabled** (`disabled` attribute removed), `#title-shell[data-ready="true"]`. Verify's gate requires "exists AND not disabled".
-2. **Chosen (pending import)** — on activation, both buttons set `disabled` + `aria-disabled="true"`; selected button label unchanged; `.intro-card--chosen` on the selected card; `.intro-hint` `LOADING WORLD` appears (`aria-live="polite"`). `history.replaceState(null,'','/?map=<w>&nointro')` then exactly one `import('/assets/index-BF0aHqAk.js')`.
+2. **Chosen (pending import)** — on activation, both buttons set `disabled` + `aria-disabled="true"`; selected button label unchanged; `.intro-card--chosen` on the selected card; `.intro-hint` `LOADING WORLD` appears in the pinned `.intro-status` region (not a live region itself — `#boot-status` is the single announcer, amendment A2). `history.replaceState(null,'','/?map=<w>&nointro')` then exactly one `import('/assets/index-BF0aHqAk.js')`.
 3. **Handed off** — after the bundle's canvas appears, the shell fades (`opacity` transition ~200ms via a `.is-handoff` class) and is removed from the DOM (`shell.remove()`); `#boot-status[data-state="handoff"]`. Shell is never re-mounted.
-4. **Error** — import rejects → shell stays mounted; `.intro-error` becomes visible with heading/body/retry; both ENTER buttons re-enabled; `#boot-status[data-state="error"]`; `.intro-hint` hidden.
+4. **Error** — import rejects → shell stays mounted; `.intro-error` becomes visible with heading/body/retry; both ENTER buttons re-enabled; `#boot-status[data-state="error"]`; `.intro-hint` hidden. The alert is docked in view wherever the stack is scrolled, and focus moves to RETRY (amendment A2).
 5. **`?nointro`** — no shell markup rendered at all (loader returns before building the shell); body is blank until bundle boots.
 
 **Keyboard:**
@@ -176,11 +177,11 @@ Exact strings (the shell must contain them; ZWSP proof-markers are how the autom
 
 **Pointer:** a click on a card (anywhere) selects that card's world using the same handler as its button (the button remains the verify target; the card click is convenience only and must not double-fire — attach once to the card, read `data-world`).
 
-**Focus visibility:** `:focus-visible` draws a 2px `#34f5e9` outline with 2px offset on buttons and a 2px accent inset ring on `.intro-card` when its button has focus. No `outline: none` anywhere.
+**Focus visibility:** `:focus-visible` draws a 2px `#34f5e9` outline with 2px offset on buttons and a 2px accent inset ring on `.intro-card` when its button has focus. No `outline: none` anywhere. RETRY draws its ring whenever it holds focus (`.intro-retry:focus`), because `showError()` moves focus there by script and a script-moved focus does not match `:focus-visible` after a mouse pick (amendment A2).
 
 **Reduced motion:** `@media (prefers-reduced-motion: reduce)` disables the fade/scanline transition (instant), keeps layout identical.
 
-**Accessibility:** brand has `aria-label="CYBER_AMPUNK"`; decorative rule and scanline are `aria-hidden`; each card is an `article` labelled by its name (`aria-labelledby`); errors use `role="alert"`; handoff hint and `#boot-status` use `aria-live="polite"`. Color never the only signal (disabled buttons also drop opacity; error text also has heading).
+**Accessibility:** brand has `aria-label="CYBER_AMPUNK"`; decorative rule and scanline are `aria-hidden`; each card is an `article` labelled by its name (`aria-labelledby`); errors use `role="alert"`; `#boot-status` uses `aria-live="polite"` and is the shell's only live region (amendment A2). Under forced colors the chosen card is marked by an outline, never by color alone (amendment A4). Color never the only signal (disabled buttons also drop opacity; error text also has heading).
 
 ---
 
@@ -236,7 +237,7 @@ Applicable state considerations resolved: 3 covered, 4 backstop, 1 unresolved (n
 | error | bundle import failure | ✅ covered | `.intro-error` (heading `LINK FAILED`, body copy, `RETRY`) replaces the hint; shell stays mounted; buttons re-enabled (D-14) |
 | empty | world cards collection | ✅ covered | Not applicable by design — always exactly two cards render (Metro, Ampang); no zero-item path exists |
 | long-text | taglines, error body, card names | 🧪 backstop | Taglines are single short lines; card name is fixed `METRO`/`AMPUNK`; error body is one sentence. Backstop: visual test at 320px width asserts tagline wraps without clipping the still (line clamped 2 lines). |
-| overflow | shell at small viewport / short viewport | 🧪 backstop | Shell scrolls (`overflow-y: auto`); cards stack <768px. Backstop: visual test at 360×640 and 1280×720 asserts both buttons reachable without scroll trap. |
+| overflow | shell at small viewport / short viewport | 🧪 backstop | Shell scrolls (`overflow-y: auto`); cards stack <768px. Backstop: `tools/check-title-layout.js` asserts both buttons reachable at 320×568, 375×812 and 640×360 (200 % zoom), and inside the viewport without scrolling at 1280×720 and above (amendment A3). |
 | zero-one-many | buttons collection | 🧪 backstop | Exactly two buttons always; assert both `data-world` values present and enabled at ready. |
 | partial | font load partial (one woff2 fails) | 🧪 backstop | Graded fallback stack (Orbitron → system sans; Gloock → Georgia/serif); layout must not collapse if a font 404s. Backstop: visual test with fonts blocked asserts readable shell. |
 | media | card stills | ⚠ unresolved | If a still fails to load, the card must still show name + tagline + button (image has `alt=""` + neutral `#0d131a` background). Planner treats the "broken still" fallback as an assumption to satisfy; not blocking because stills are local copied files. |
@@ -283,3 +284,48 @@ No registries involved — the shell is hand-authored HTML/CSS/JS with no extern
 | Brand markup + class names mirror `tie()` | bundle `index-BF0aHqAk.js` L1472–1481 |
 | Error copy family `LINK FAILED` aligns with loader | bundle loader `d()` sets `LINK FAILED` (adjust to bundle wording if the loader text changes) |
 | Spacing scale, 4 sizes / 2 weights, 60/30/10 palette, focus/reduced-motion/a11y | Default (no upstream answer) — recommended values |
+
+---
+
+## Amendments
+
+Dated changes to this approved contract. Each one names the rows it supersedes,
+the measured evidence that forced it, and the marker in `tools/check-title-layout.js`
+that now guards it. "Before" is the shell at commit `24f4a96` (`index.html` blob
+`bdae27b1`); every number is a `getBoundingClientRect()` read from headless Chrome
+(verdicts and screenshots under `builds/verify-artifacts/ui-fix-10/`). Source
+review: `10-UI-REVIEW.md`; fix report: `10-UI-REVIEW-FIX.md`.
+
+### A1 — Display token floor `2rem` → `1.5rem` (2026-12-05)
+
+- **Supersedes:** the Display row of §Typography, now `clamp(1.5rem, min(7vw, 9vh), 4.25rem)`. The preferred and maximum values are untouched, so every viewport ≥ 458 px wide (where `7vw` exceeds both floors) renders exactly as before.
+- **Why:** at the old floor the brand is 347.25 px wide — 10.851 px per px of font size, measured (703.16 px at 64.8 px, 737.9 px at 68 px) — which is wider than the content column of a 320 px viewport.
+- **Measured before** (320×568): the brand spans sit at x = −21.12 … 326.13, both end letters cut, and the shell scrolls horizontally (`scrollWidth` 326 > `clientWidth` 305). The review measured −13.6 px margins and 14 px of overflow under overlay scrollbars. This is also a WCAG 1.4.10 Reflow failure at 400 % zoom.
+- **Why `1.5rem` and not the `1.6rem` the review suggested:** at 24 px the brand is 260.4 px, inside the 272 px content column of a 320 px viewport (24 px shell padding each side). At 25.6 px it would be 277.8 px and overhang that column by ~3 px per side.
+- **Measured after** (320×568): the brand renders at 24 px and spans x = 22.28 … 282.72 (260.44 px wide), inside the 320 px viewport, and the shell no longer scrolls horizontally (`scrollWidth` 305 = `clientWidth` 305). Nothing else moved: the brand is still 64.8 px / 703.16 px wide at 1280×720 and 68 px / 737.89 px wide at 1366×768, 1536×864 and 1920×1080.
+- **Guarded by:** `320x568.ready.brandNotClipped`, `320x568.ready.noHorizontalScroll`.
+
+### A2 — Boot status is viewport-pinned, announced once, and takes focus (2026-12-05)
+
+- **Supersedes:** the §Component Inventory rows *Actions*, *Error block* and *Boot marker*; §Interaction Contract states 2 (Chosen) and 4 (Error); the §Accessibility sentence about the hint's live region; the §Focus visibility rule for RETRY.
+- **Change:** `.intro-hint`, `.intro-error` and `#boot-status` leave the scrolling `.intro-stack` for a new `.intro-status` region fixed to the bottom edge of the viewport; the hint-only `.intro-actions` wrapper is gone. The alert keeps `role="alert"`, its three strings and its red border, and lays out as one row (heading · body · RETRY) while it fits. `showError()` moves focus to RETRY. `#boot-status` — the same `<p aria-live="polite" data-state>` element, byte for byte — is now the shell's **only** live region: the visible hint carries no `aria-live` and the loader no longer rewrites its text.
+- **Why:** in document flow the status landed wherever the cards ended. **Measured before:** with the page at the top, `LOADING WORLD` sat at y = 833.11 and the `LINK FAILED` box at y = 865.11–1023.91 — below a 768 px fold. RETRY was cut at 1366×768 (y = 775.91–819.91), off-screen at 1280×720 (752.38–796.38) and on every phone (y = 1160.13 at 375×812). `document.activeElement` stayed `<body>` on all seven viewports, and each pick mutated **two** polite regions (`#boot-status` and `.intro-hint`), announcing the loading state twice — the open WR-04 residual. A failed import was invisible to anyone who had not scrolled.
+- **Measured after** (fixed build, `index.html` SHA-256 `39a1828e…`, 280/280 markers): on all seven viewports — the four desktops, 375×812, 320×568 and 640×360 — `LOADING WORLD` and the `LINK FAILED` alert hold the *same* rectangle at the pick position, at the end of the scroll range and at the top of the page. The alert is one 61 px row on desktops (y = 659–720 at 1280×720, 707–768 at 1366×768, 803–864 at 1536×864 — 19 px clear of the ENTER row) and stacked rows on phones (y = 670.2–812 at 375×812, 402.2–568 at 320×568). RETRY is fully in view and hit-testable everywhere; `document.activeElement` is the RETRY button with a painted ring (`[255,79,94]` against the panel's `[5,7,10]`, in normal and in forced colors); Shift+Tab from it lands on the last ENTER button and Tab returns; both ENTER buttons stay reachable beneath the alert. Each pick now mutates exactly one live region (`#boot-status`).
+- **Guarded by:** `*.loading1.loadingInView`, `*.loading1.pinnedWhileScrolled`, `*.loading1.announcedOnce`, `*.error1.headingInView`, `*.error1.retryInView`, `*.error1.retryFocused`, `*.error1.retryFocusRingPainted`, `*.error1.tabOrderFromRetry`, `*.error1.enterButtonsReachable`.
+
+### A3 — Short-viewport spacing tier (2026-12-05)
+
+- **Supersedes:** the §Spacing Scale usage of *3xl* (shell padding), *xl* (stack gap) and *2xl* (card grid top margin), and the §UI Considerations *overflow* backstop — **only inside `@media (min-width: 768px) and (max-height: 863px)`**. Everywhere else the table holds unchanged.
+- **Change:** inside the tier the shell padding steps 64 → 32 px, the stack gap 32 → 24 px, the card grid's extra top margin and the credit's top margin 32 → 0 px, and the still is capped at `max-height: 176px` (`object-fit: cover` crops it rather than distorting it). Order, typography, colours and the two-column composition are untouched.
+- **Why the boundary is 863 px, not the 820 px first proposed:** the untiered composition puts the ENTER row at y = 740.11–784.11, and the docked alert of A2 needs 61 px more. 864 px is the first height that clears both; with an 820 px boundary every height from 821 to 845 px would show the alert over the ENTER buttons. 1536×864 therefore keeps the untiered composition, as intended.
+- **Measured before:** both ENTER buttons at y = 736.58–780.58 in a 720 px viewport (fully off-screen) and y = 740.11–784.11 in 768 px (23.9 px of 44 visible).
+- **Measured after:** both ENTER buttons at y = 572.45–616.45 at 1280×720 and y = 575.98–619.98 at 1366×768 — fully inside the viewport, and the page no longer scrolls at either size (`scrollHeight` 950 → 720 and 953 → 768). At 1536×864 and 1920×1080 they stay at y = 740.11–784.11, exactly where the untiered composition had them.
+- **Guarded by:** `1280x720`, `1366x768`, `1536x864` and `1920x1080` `.ready.ctasInView`.
+
+### A4 — Chosen card under forced colors (2026-12-05)
+
+- **Supersedes:** nothing in normal colours. It adds a rule to §Accessibility ("Color never the only signal") that applies only under `@media (forced-colors: active)`.
+- **Change:** the chosen card (`.intro-card--chosen`) gets `outline: 2px solid` under forced colors, and the loader clears any stale `.intro-card--chosen` before marking the new pick, so exactly one card ever carries the cue.
+- **Why:** the chosen card's only mark is its teal border, and under forced colors that border is forced to the same system colour as every other card. **Measured before:** under emulated forced colors the chosen card computed `outline-style: none`, and the pixel just outside its border equalled the background (`[255,255,255]` against `[255,255,255]`).
+- **Measured after:** under emulated forced colors the chosen card computes `outline: 2px solid`, the pixel just outside its border is black (`[0,0,0]`) against a white (`[255,255,255]`) background, and the other card still computes `outline-style: none`. After a failed pick of one world and a second pick of the other, exactly one card — the second — carries `.intro-card--chosen` (before: both did).
+- **Guarded by:** `*.loading1.chosenPerceivableInForcedColors`, and `*.loading2.loadingShown` (exactly one chosen card after a second pick).
