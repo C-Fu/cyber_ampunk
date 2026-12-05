@@ -8,7 +8,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const process = require('node:process');
-const { verify } = require('../toolkit/lib/verify.js');
+const { verify, selectPerfCeiling } = require('../toolkit/lib/verify.js');
 
 const CEILING = path.join('assets-src', 'perf', 'perf-ceiling.json');
 const ART = path.join('builds', 'verify-artifacts', 'perf');
@@ -89,8 +89,7 @@ async function recordBaseline(repeats, allowSoftware) {
     justification = 'p95 is above the vsync floor (captured intervalP95Ms vs modalIntervalMs differ by >1ms), so the frame-time term can see regressions; no stutter term.';
   }
   const first = runs[0];
-  const doc = {
-    schema: 1,
+  const entry = {
     recordedAt: new Date().toISOString(),
     source: { build: 'builds/metro', deploy: METRO_DEPLOY },
     gpu: { ...first.perf.gpu, software: first.perf.software === true },
@@ -111,11 +110,32 @@ async function recordBaseline(repeats, allowSoftware) {
     notes: [
       'Draw-call term: renderer.info.render.frameCalls sampled once per info.frame (render.calls is cumulative in this three version and never resets per frame; frameCalls is incremented at the same site and reset every frame). drawCalls (backend draws) and triangles are recorded in the run artifacts.',
       'Adaptive DPR: the probe composition pins adaptiveDpr off (no URL switch exists); the perf scenario still fails closed if the drawing buffer changes size.',
+      'Per-adapter ceiling (schema 2): this entry is compared only against runs on the same GPU key — never across adapters (D-15). Recording upserts this adapter only; other adapters\' entries are preserved untouched.',
     ],
   };
+  // Upsert by GPU key into the schema-2 file, preserving every other
+  // adapter's entry untouched. A legacy schema-1 file migrates verbatim
+  // (its whole top level, minus `schema`, becomes that adapter's entry).
+  const adapters = {};
+  if (fs.existsSync(CEILING)) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(CEILING, 'utf8'));
+      if (raw && raw.adapters && typeof raw.adapters === 'object') {
+        Object.assign(adapters, raw.adapters);
+      } else if (raw && raw.gpu && typeof raw.gpu.key === 'string') {
+        const { schema, ...legacy } = raw;
+        adapters[raw.gpu.key] = legacy;
+      }
+    } catch (e) {
+      console.log(JSON.stringify({ ok: false, verdict: 'FAIL', errors: [`insufficient: existing ceiling unreadable, refusing to overwrite it: ${e.message}`] }));
+      return 1;
+    }
+  }
+  adapters[entry.gpu.key] = entry;
+  const doc = { schema: 2, adapters };
   fs.mkdirSync(path.dirname(CEILING), { recursive: true });
   fs.writeFileSync(CEILING, JSON.stringify(doc, null, 2) + '\n');
-  console.log(JSON.stringify({ ok: true, verdict: 'PASS', ceiling: CEILING, captured, ceiling: doc.ceiling, gpu: doc.gpu.key, repeats }));
+  console.log(JSON.stringify({ ok: true, verdict: 'PASS', ceiling: CEILING, captured, ceiling: doc.adapters[entry.gpu.key].ceiling, gpu: entry.gpu.key, adapters: Object.keys(adapters).sort(), repeats }));
   return 0;
 }
 
@@ -128,11 +148,17 @@ async function checkAmpang(allowSoftware) {
   const outPath = path.join(ART, 'perf-ampang.json');
   console.error(`[perf] measuring builds/ampang against ${CEILING} -> ${outPath}`);
   const r = await verify('builds/ampang', { scenario: 'perf', mapName: 'ampang', ceiling: CEILING, secondsMs: 40000, outPath, allowSoftware });
-  const cap = doc.captured, lim = doc.ceiling;
+  // Display rows come from the entry the run's own adapter selected
+  // (verify.js does the selection; never compare across GPUs — D-15).
+  const runKey = r.perf && r.perf.gpu && r.perf.gpu.key;
+  const sel = runKey ? selectPerfCeiling(doc, runKey) : null;
+  const entry = sel && sel.entry ? sel.entry : null;
+  const cap = entry ? entry.captured : { callsP95: null, intervalP95Ms: null, stuttersPerSecond: null };
+  const lim = entry ? entry.ceiling : (r.comparison ? { callsP95: r.comparison.callsP95 && r.comparison.callsP95.limit, intervalP95Ms: r.comparison.intervalP95Ms && r.comparison.intervalP95Ms.limit } : { callsP95: null, intervalP95Ms: null });
   const amp = r.perf || {};
   const row = (build, callsP95, frameP95Ms, sps, verdict) => ({
-    build, callsP95, callsRatio: callsP95 != null ? round2(callsP95 / lim.callsP95) : null, callsLimit: lim.callsP95,
-    frameP95Ms, frameRatio: frameP95Ms != null ? round2(frameP95Ms / lim.intervalP95Ms) : null, frameLimit: lim.intervalP95Ms,
+    build, callsP95, callsRatio: callsP95 != null && lim.callsP95 != null ? round2(callsP95 / lim.callsP95) : null, callsLimit: lim.callsP95 ?? null,
+    frameP95Ms, frameRatio: frameP95Ms != null && lim.intervalP95Ms != null ? round2(frameP95Ms / lim.intervalP95Ms) : null, frameLimit: lim.intervalP95Ms ?? null,
     stuttersPerSecond: sps ?? null, verdict,
   });
   const rows = [

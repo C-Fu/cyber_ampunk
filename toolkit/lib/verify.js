@@ -457,25 +457,72 @@ function meanOf(values) {
   return values.reduce((a, b) => a + b, 0) / values.length;
 }
 
-// Load + validate a perf ceiling file. Returns { data } or { error } where the
-// error always starts `insufficient:` (a ceiling that cannot be trusted is
-// missing evidence, never a silent pass).
-function loadPerfCeiling(file) {
-  if (!fs.existsSync(file)) return { error: `insufficient: ceiling not found: ${file}` };
-  let data;
-  try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return { error: `insufficient: ceiling unreadable: ${e.message}` }; }
-  const c = data && data.ceiling;
-  if (!c || typeof c.callsP95 !== 'number' || typeof c.intervalP95Ms !== 'number' || !data.gpu || typeof data.gpu.key !== 'string') {
-    return { error: `insufficient: ceiling malformed: ${file} (needs ceiling.callsP95, ceiling.intervalP95Ms, gpu.key)` };
+// Load + validate a perf ceiling file. Returns { data, entries } or
+// { error } where the error always starts `insufficient:` (a ceiling that
+// cannot be trusted is missing evidence, never a silent pass).
+//
+// Schema 2 is per-adapter: { schema: 2, adapters: { "<gpuKey>": entry } }.
+// A legacy schema-1 file (top level is the sole entry) is still accepted and
+// normalised to the same shape — callers never know the difference. Every
+// entry is validated at load (numeric ceiling terms, ceiling >= captured per
+// term — tamper refusal, adapter key matches its contract key); selection
+// against the run's own GPU key happens in selectPerfCeiling, so a run is
+// only ever compared against the ceiling recorded on ITS adapter (D-15:
+// never compare across GPUs).
+function perfCeilingEntries(data) {
+  if (!data || typeof data !== 'object') return null;
+  if (data.adapters && typeof data.adapters === 'object' && !Array.isArray(data.adapters)) {
+    return data.adapters;
   }
-  const cap = data.captured || {};
+  if (data.ceiling && data.gpu && typeof data.gpu.key === 'string') {
+    return { [data.gpu.key]: data };
+  }
+  return null;
+}
+
+function validatePerfCeilingEntry(entry, label) {
+  const c = entry && entry.ceiling;
+  if (!c || typeof c.callsP95 !== 'number' || typeof c.intervalP95Ms !== 'number' || !entry.gpu || typeof entry.gpu.key !== 'string') {
+    return `insufficient: ceiling malformed: ${label} (needs ceiling.callsP95, ceiling.intervalP95Ms, gpu.key)`;
+  }
+  const cap = entry.captured || {};
   if (typeof cap.callsP95 === 'number' && c.callsP95 < cap.callsP95) {
-    return { error: `insufficient: ceiling.callsP95 (${c.callsP95}) is below captured.callsP95 (${cap.callsP95}) — refusing a tampered ceiling` };
+    return `insufficient: ceiling.callsP95 (${c.callsP95}) is below captured.callsP95 (${cap.callsP95}) for adapter ${entry.gpu.key} — refusing a tampered ceiling`;
   }
   if (typeof cap.intervalP95Ms === 'number' && c.intervalP95Ms < cap.intervalP95Ms) {
-    return { error: `insufficient: ceiling.intervalP95Ms (${c.intervalP95Ms}) is below captured.intervalP95Ms (${cap.intervalP95Ms}) — refusing a tampered ceiling` };
+    return `insufficient: ceiling.intervalP95Ms (${c.intervalP95Ms}) is below captured.intervalP95Ms (${cap.intervalP95Ms}) for adapter ${entry.gpu.key} — refusing a tampered ceiling`;
   }
-  return { data };
+  return null;
+}
+
+function loadPerfCeiling(file) {
+  if (!fs.existsSync(file)) return { error: `insufficient: ceiling not found: ${file}` };
+  let raw;
+  try { raw = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return { error: `insufficient: ceiling unreadable: ${e.message}` }; }
+  const entries = perfCeilingEntries(raw);
+  if (!entries || !Object.keys(entries).length) {
+    return { error: `insufficient: ceiling malformed: ${file} (needs adapters.<gpuKey> entries, or legacy ceiling.callsP95/ceiling.intervalP95Ms/gpu.key)` };
+  }
+  for (const [key, entry] of Object.entries(entries)) {
+    const err = validatePerfCeilingEntry(entry, `${file} adapter ${key}`);
+    if (err) return { error: err };
+    if (entry.gpu.key !== key) {
+      return { error: `insufficient: ceiling malformed: ${file} adapter key ${key} != entry gpu.key ${entry.gpu.key}` };
+    }
+  }
+  return { data: { schema: 2, adapters: entries }, entries };
+}
+
+// Select the recorded entry for a run's GPU key. No entry -> insufficient
+// naming every recorded key (fail closed, never a cross-GPU comparison).
+function selectPerfCeiling(data, gpuKey) {
+  const entries = perfCeilingEntries(data);
+  if (!entries) return { error: 'insufficient: ceiling malformed: no per-adapter entries' };
+  const keys = Object.keys(entries).sort();
+  if (!gpuKey || !entries[gpuKey]) {
+    return { error: `insufficient: gpu mismatch — run adapter ${gpuKey} has no recorded ceiling (recorded adapters: ${keys.join(', ') || 'none'}; frame pacing is machine-bound; record with check-perf-budget --record-baseline)`, keys };
+  }
+  return { entry: entries[gpuKey], key: gpuKey, keys };
 }
 
 // Page-init perf sampler (self-contained — serialised by Playwright, no closure
@@ -586,7 +633,11 @@ async function runPerfScenario(page, servePort, screenshotDir, opts, collector, 
   }
 
   // Ceiling evidence: missing/malformed/tampered ceiling fails before the drive.
+  // The file is per-adapter (schema 2); the entry for THIS run's GPU is
+  // selected once the adapter is known — never compared across GPUs (D-15).
   let ceilingData = null;
+  let ceilingDoc = null;
+  let selectedAdapterKey = null;
   if (opts.ceiling) {
     const loaded = loadPerfCeiling(opts.ceiling);
     if (loaded.error) {
@@ -596,7 +647,7 @@ async function runPerfScenario(page, servePort, screenshotDir, opts, collector, 
       Object.assign(markers, { booted: false, probeLive: false, rendererFound: false, gpuIdentified: false, gpuNotSoftware: false, inCar: false, windowComplete: false, travelled: false, speedValid: false, resolutionStable: false, noPageErrors: false, ceilingPresent: false, sameGpu: false, drawCallsWithinCeiling: false, frameP95WithinCeiling: false });
       return failPerf();
     }
-    ceilingData = loaded.data;
+    ceilingDoc = loaded.data;
     markers.ceilingPresent = true;
   }
 
@@ -617,10 +668,13 @@ async function runPerfScenario(page, servePort, screenshotDir, opts, collector, 
     perf.gpu = info ? { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description, key: gpuKeyOf(info), identified: info.identified === true } : null;
   };
   applyGpu(gpuInfo);
-  if (ceilingData && gpuInfo && gpuInfo.identified && gpuKeyOf(gpuInfo) !== ceilingData.gpu.key) {
-    errors.push(`insufficient: gpu mismatch — run adapter ${gpuKeyOf(gpuInfo)} != ceiling GPU ${ceilingData.gpu.key} (frame pacing is machine-bound; re-record with check-perf-budget --record-baseline)`);
-    Object.assign(markers, { booted: false, probeLive: false, rendererFound: false, gpuIdentified: gpuInfo.identified === true, gpuNotSoftware: gpuNotSoftwareMarker(gpuInfo, opts.allowSoftware), inCar: false, windowComplete: false, travelled: false, speedValid: false, resolutionStable: false, noPageErrors: false, ceilingPresent: true, sameGpu: false });
-    return failPerf();
+  if (ceilingDoc && gpuInfo && gpuInfo.identified) {
+    const sel = selectPerfCeiling(ceilingDoc, gpuKeyOf(gpuInfo));
+    if (!sel.entry) {
+      errors.push(sel.error);
+      Object.assign(markers, { booted: false, probeLive: false, rendererFound: false, gpuIdentified: gpuInfo.identified === true, gpuNotSoftware: gpuNotSoftwareMarker(gpuInfo, opts.allowSoftware), inCar: false, windowComplete: false, travelled: false, speedValid: false, resolutionStable: false, noPageErrors: false, ceilingPresent: true, sameGpu: false });
+      return failPerf();
+    }
   }
 
   await page.setViewportSize({ width: 1280, height: 720 }).catch(() => {});
@@ -657,10 +711,18 @@ async function runPerfScenario(page, servePort, screenshotDir, opts, collector, 
   const gpuIdentified = !!(gpuInfo && gpuInfo.identified);
   const gpuNotSoftware = gpuNotSoftwareMarker(gpuInfo, opts.allowSoftware);
 
-  if (ceilingData) {
-    markers.sameGpu = gpuIdentified && gpuKeyOf(gpuInfo) === ceilingData.gpu.key;
+  if (ceilingDoc) {
+    const runKey = gpuInfo ? gpuKeyOf(gpuInfo) : null;
+    const sel = selectPerfCeiling(ceilingDoc, runKey);
+    if (sel.entry) {
+      ceilingData = sel.entry;
+      selectedAdapterKey = sel.key;
+    }
+    markers.sameGpu = gpuIdentified && !!ceilingData && gpuKeyOf(gpuInfo) === ceilingData.gpu.key;
     if (!markers.sameGpu) {
-      errors.push(`insufficient: gpu mismatch — run adapter ${gpuKeyOf(gpuInfo)} != ceiling GPU ${ceilingData.gpu.key} (frame pacing is machine-bound; re-record with check-perf-budget --record-baseline)`);
+      errors.push(sel.entry
+        ? `insufficient: gpu mismatch — run adapter ${runKey} unidentified or != selected adapter ${sel.key} (frame pacing is machine-bound; re-record with check-perf-budget --record-baseline)`
+        : sel.error);
     }
   }
 
@@ -716,7 +778,7 @@ async function runPerfScenario(page, servePort, screenshotDir, opts, collector, 
   }
 
   // Mismatch already proven: never drive (fast fail), but keep evidence markers honest.
-  if (ceilingData && markers.sameGpu === false && errors.some((e) => /^insufficient: gpu mismatch/.test(e))) {
+  if (ceilingDoc && markers.sameGpu === false && errors.some((e) => /^insufficient: gpu mismatch/.test(e))) {
     Object.assign(markers, { booted, probeLive, rendererFound, gpuIdentified, gpuNotSoftware, inCar: false, windowComplete: false, travelled: false, speedValid: false, resolutionStable: false, noPageErrors: collector.pageErrors.length === 0, ceilingPresent: true, sameGpu: false });
     return failPerf();
   }
@@ -861,6 +923,7 @@ async function runPerfScenario(page, servePort, screenshotDir, opts, collector, 
     comparison = {
       ceiling: opts.ceiling,
       gpuKey: gpuKeyOf(gpuInfo),
+      adapterKey: selectedAdapterKey,
       gpuMatch: markers.sameGpu === true,
       callsP95: { measured: perf.drawCalls.callsP95, limit: ceilingData.ceiling.callsP95, ratio: perf.drawCalls.callsP95 != null ? round2(perf.drawCalls.callsP95 / ceilingData.ceiling.callsP95) : null },
       intervalP95Ms: { measured: perf.frame.intervalP95Ms, limit: ceilingData.ceiling.intervalP95Ms, ratio: perf.frame.intervalP95Ms != null ? round2(perf.frame.intervalP95Ms / ceilingData.ceiling.intervalP95Ms) : null },
@@ -1905,6 +1968,8 @@ module.exports = {
   gpuNotSoftwareMarker,
   gpuKeyOf,
   loadPerfCeiling,
+  perfCeilingEntries,
+  selectPerfCeiling,
   nearestRankPercentile,
   SCENARIOS,
   attachCollector,
