@@ -12,7 +12,7 @@ const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'
 // Flags that take a value. Parsed ONCE here so a flag's value can never leak into
 // the positional list (WR-01: `deploy mods/ampang --map metro` must never read
 // 'metro' as the build dir). Every other `--flag` is a boolean.
-const FLAGS_WITH_VALUE = new Set(['--port', '--host', '--map', '--scenario', '--map-name', '--from', '--settle', '--only', '--mod', '--build-dir',
+const FLAGS_WITH_VALUE = new Set(['--port', '--host', '--map', '--scenario', '--map-name', '--from', '--settle', '--only', '--mod', '--build-dir', '--seconds', '--ceiling',
   // forma-build (TOOL-02): every verb flag that consumes a following token is listed
   // here, so `--out builds/x` can never be read as the <script> positional (T-12-01).
   '--out', '--name', '--lod1', '--mode', '--matid', '--validator-bin', '--entries']);
@@ -71,7 +71,7 @@ verbs.lintglb = (args) => {
   const file = args.pos[0];
   return file ? lintGlb(file) : { ok: false, error: 'usage: lintglb <glb> [--selftest]' };
 };
-const VERIFY_USAGE = 'usage: verify <dir> [--scenario boot|walk|drive|title|select|serve] [--map-name <w>] [--direct-url] [--settle <ms>] [--num <name>] [--headed]';
+const VERIFY_USAGE = 'usage: verify <dir> [--scenario boot|walk|drive|title|select|serve|perf] [--map-name <w>] [--direct-url] [--settle <ms>] [--num <name>] [--headed] [--seconds <s>] [--ceiling <file>] [--out <file>] [--allow-software]';
 verbs.verify = async (args) => {
   const dir = args.pos[0];
   if (!dir) return { ok: false, error: VERIFY_USAGE };
@@ -84,12 +84,19 @@ verbs.verify = async (args) => {
   const settleRaw = args.flags.settle;
   const settleMs = settleRaw === undefined ? undefined : Number(settleRaw);
   if (settleRaw !== undefined && !(settleMs > 0)) return { ok: false, verb: 'verify', error: `invalid --settle: ${settleRaw} (milliseconds)` };
+  const secondsRaw = args.flags.seconds;
+  const secondsFloat = secondsRaw === undefined ? undefined : Number(secondsRaw);
+  if (secondsRaw !== undefined && !(secondsFloat > 0)) return { ok: false, verb: 'verify', error: `invalid --seconds: ${secondsRaw} (positive number of seconds)` };
   return verify(dir, {
     scenario: args.flags.scenario,
     mapName: args.flags['map-name'],
     directUrl: args.flags['direct-url'] === true,
     settleMs,
     headed: args.flags.headed === true,
+    secondsMs: secondsFloat === undefined ? undefined : secondsFloat * 1000,
+    ceiling: args.flags.ceiling,
+    outPath: args.flags.out,
+    allowSoftware: args.flags['allow-software'] === true,
   });
 };
 verbs['serve-contract'] = async (args) => serveContract(args.pos[0] || 'builds/ampang');

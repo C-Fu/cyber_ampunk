@@ -153,8 +153,19 @@ function buildProbe(root) {
     // EVERY render in the bundle counts, not just renders inside this copy of the module: the
     // probe composes the entry a second time, and the live render loop belongs to the other copy.
     // `globalThis` is the one place both copies share.
-    [POST_RENDER, RENDERS + ',' + POST_RENDER + ',__lmHook.pin&&(__lmHook.rendered=true)'],
+    // Phase 13 (13-01): also bind the renderer (`a` in this scope is pce's
+    // renderer param, proven against the deployed entry) so the perf scenario
+    // can sample renderer.info. Probe-only, served from memory, never shipped.
+    [POST_RENDER, RENDERS + ',__lmHook.renderer=a,' + POST_RENDER + ',__lmHook.pin&&(__lmHook.rendered=true)'],
+    // Phase 13 (13-01): pin the drawing buffer. The bundle's adaptive-DPR
+    // scaler (default `adaptiveDpr:!0` in the settings object; no URL switch
+    // exists — `dpr` only caps maxPixelRatio) lowers the buffer below the cap
+    // whenever fps dips, which would mask a frame-time regression and make
+    // two perf runs incomparable. Probe-only, in-memory, never shipped; the
+    // perf scenario still fails closed if the buffer moves for any other reason.
+    ['adaptiveDpr:!0', 'adaptiveDpr:!1'],
   ];
+  if (body.split('adaptiveDpr:!0').length !== 2) return { error: 'probe: adaptiveDpr default not unique (bundle reordered?)' };
   const atBoot = boot.replace('Fee()', 'Fee();var __lmMain=' + mainName + ';__lmClaim(false);');
   // The splice runs FIRST, on the exact text the offset was measured on; the edits follow, and
   // every pattern is verified unique and outside the mark beforehand, so none can touch it.

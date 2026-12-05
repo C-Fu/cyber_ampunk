@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "recordedAt": "2026-12-05T13:20:20.851Z",
+  "source": {
+    "build": "builds/metro",
+    "deploy": "node toolkit/index.js deploy --pristine --from captures/live builds/metro"
+  },
+  "gpu": {
+    "vendor": "nvidia",
+    "architecture": "ampere",
+    "device": "",
+    "description": "",
+    "key": "nvidia|ampere|",
+    "identified": true,
+    "software": false
+  },
+  "browser": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "drawingBuffer": {
+    "minH": 720,
+    "maxH": 720
+  },
+  "quality": "ultra",
+  "dpr": 1,
+  "headed": false,
+  "driveScript": "title settle -> dismiss story -> prove in-car by W-displacement (>15m/2s; metro spawns on foot so F enters, ampang spawns in-car so F is never pressed) -> hold w 5s -> hold w+a; whenever 2s displacement < 3m, reverse 1.5s and toggle steering (stuck recovery at the spawn connector end wall); camera breadcrumb each second",
+  "captured": {
+    "callsP95": 29,
+    "callsP50": 28,
+    "intervalP95Ms": 33.2,
+    "intervalP50Ms": 16.7,
+    "stuttersPerSecond": 0.1,
+    "trianglesP95": 2174500,
+    "trafficNear150Mean": 7.34,
+    "modalIntervalMs": 16.7
+  },
+  "repeats": 3,
+  "noisePct": {
+    "callsP95": 0,
+    "intervalP95Ms": 49.7,
+    "stuttersPerSecond": 0
+  },
+  "margins": {
+    "drawPct": 15,
+    "framePct": 10
+  },
+  "ceiling": {
+    "callsP95": 34,
+    "intervalP95Ms": 36.52
+  },
+  "justification": "p95 is above the vsync floor (captured intervalP95Ms vs modalIntervalMs differ by >1ms), so the frame-time term can see regressions; no stutter term.",
+  "artifacts": [
+    "builds\\verify-artifacts\\perf\\perf-metro-0.json",
+    "builds\\verify-artifacts\\perf\\perf-metro-1.json",
+    "builds\\verify-artifacts\\perf\\perf-metro-2.json"
+  ],
+  "notes": [
+    "Draw-call term: renderer.info.render.frameCalls sampled once per info.frame (render.calls is cumulative in this three version and never resets per frame; frameCalls is incremented at the same site and reset every frame). drawCalls (backend draws) and triangles are recorded in the run artifacts.",
+    "Adaptive DPR: the probe composition pins adaptiveDpr off (no URL switch exists); the perf scenario still fails closed if the drawing buffer changes size."
+  ]
+}

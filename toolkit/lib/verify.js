@@ -414,6 +414,489 @@ function cameraInitScript() {
   }
 }
 
+// --------------------------------------------------------------------- perf --
+// Phase 13 (DENSITY-05, 13-01): the `perf` scenario. One scripted drive (>=30 s)
+// through the probe seam, measuring draw calls (renderer.info.render) and frame
+// pacing (the game's own rAF loop) against a ceiling recorded from the pristine
+// captured build. Fail-closed: unidentified/software adapter, missing ceiling,
+// GPU mismatch, short window, no drive or an unstable drawing buffer are all
+// `insufficient:` evidence failures, never a PASS.
+const SCENARIOS = ['boot', 'walk', 'drive', 'title', 'select', 'serve', 'perf'];
+const PERF_DRIVE_SCRIPT = 'title settle -> dismiss story -> prove in-car by W-displacement (>15m/2s; metro spawns on foot so F enters, ampang spawns in-car so F is never pressed) -> hold w 5s -> hold w+a; whenever 2s displacement < 3m, reverse 1.5s and toggle steering (stuck recovery at the spawn connector end wall); camera breadcrumb each second';
+
+function isSoftwareAdapter(info) {
+  if (!info) return false;
+  return /swiftshader|llvmpipe|softpipe|cpu/i.test(`${info.architecture || ''} ${info.description || ''}`);
+}
+
+function gpuKeyOf(info) {
+  if (!info) return null;
+  return `${info.vendor || ''}|${info.architecture || ''}|${info.device || ''}`;
+}
+
+// The gpuNotSoftware marker as a pure function (tools/check-perf-gate.js feeds it
+// a synthetic swiftshader adapter without a browser). True only when the adapter
+// is identified and not software, or when software is explicitly allowed.
+function gpuNotSoftwareMarker(info, allowSoftware) {
+  if (!info) return false;
+  if (isSoftwareAdapter(info)) return allowSoftware === true;
+  return true;
+}
+
+// Nearest-rank percentile (no library): rank = ceil(p/100 * N), 1-based.
+function nearestRankPercentile(values, p) {
+  if (!values || !values.length) return null;
+  const s = [...values].sort((a, b) => a - b);
+  const rank = Math.min(s.length, Math.max(1, Math.ceil((p / 100) * s.length)));
+  return s[rank - 1];
+}
+
+function round2(v) { return v == null ? null : Math.round(v * 100) / 100; }
+function meanOf(values) {
+  if (!values || !values.length) return 0;
+  return values.reduce((a, b) => a + b, 0) / values.length;
+}
+
+// Load + validate a perf ceiling file. Returns { data } or { error } where the
+// error always starts `insufficient:` (a ceiling that cannot be trusted is
+// missing evidence, never a silent pass).
+function loadPerfCeiling(file) {
+  if (!fs.existsSync(file)) return { error: `insufficient: ceiling not found: ${file}` };
+  let data;
+  try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return { error: `insufficient: ceiling unreadable: ${e.message}` }; }
+  const c = data && data.ceiling;
+  if (!c || typeof c.callsP95 !== 'number' || typeof c.intervalP95Ms !== 'number' || !data.gpu || typeof data.gpu.key !== 'string') {
+    return { error: `insufficient: ceiling malformed: ${file} (needs ceiling.callsP95, ceiling.intervalP95Ms, gpu.key)` };
+  }
+  const cap = data.captured || {};
+  if (typeof cap.callsP95 === 'number' && c.callsP95 < cap.callsP95) {
+    return { error: `insufficient: ceiling.callsP95 (${c.callsP95}) is below captured.callsP95 (${cap.callsP95}) — refusing a tampered ceiling` };
+  }
+  if (typeof cap.intervalP95Ms === 'number' && c.intervalP95Ms < cap.intervalP95Ms) {
+    return { error: `insufficient: ceiling.intervalP95Ms (${c.intervalP95Ms}) is below captured.intervalP95Ms (${cap.intervalP95Ms}) — refusing a tampered ceiling` };
+  }
+  return { data };
+}
+
+// Page-init perf sampler (self-contained — serialised by Playwright, no closure
+// over module scope). Wraps requestAnimationFrame once: one stamp per distinct
+// frame time, one callback duration, renderer.info sampled once per new
+// info.frame AFTER the callback ran (so the completed frame's totals are read),
+// drawing-buffer height, and a throttled (2 Hz) fleet count within 150 m.
+function perfInitScript() {
+  const P = { stamps: [], callbacks: [], draws: [], bufH: [], traffic: [], lastFrame: -1, lastTrafficAt: -1, names: null };
+  window.__perfProbe = P;
+  const realRAF = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = function (cb) {
+    return realRAF(function (t) {
+      const t0 = performance.now();
+      let r;
+      try { r = cb(t); } finally {
+        P.callbacks.push(performance.now() - t0);
+        if (!P.stamps.length || P.stamps[P.stamps.length - 1] !== t) P.stamps.push(t);
+        const H = window.__lmHook;
+        const rend = H && H.renderer;
+        if (rend && rend.info && rend.info.render) {
+          // three r185 WebGPUInfo: the frame counter is info.frame (render has
+          // none), and render.calls is CUMULATIVE (never reset per frame — only
+          // dispose zeroes it). frameCalls is reset every frame and incremented
+          // at the same site, so it is the per-frame object-call count.
+          const fr = rend.info.frame;
+          if (fr !== P.lastFrame) {
+            P.lastFrame = fr;
+            P.draws.push({ frame: fr, calls: rend.info.render.frameCalls, rawCalls: rend.info.render.calls, drawCalls: rend.info.render.drawCalls, triangles: rend.info.render.triangles });
+            let h = null;
+            try { const el = rend.domElement; if (el && el.height) h = el.height; } catch (e) {}
+            if (h == null) { try { const c = document.querySelector('canvas'); if (c) h = c.height; } catch (e) {} }
+            if (h != null) P.bufH.push(h);
+          }
+        }
+        if (H && H.scene && H.camera && t - P.lastTrafficAt >= 500) {
+          P.lastTrafficAt = t;
+          try {
+            const cp = H.camera.position;
+            let active = 0, near = 0;
+            const names = [];
+            H.scene.traverse((o) => {
+              if (!o.isInstancedMesh || !o.name || !/traffic/i.test(o.name)) return;
+              names.push(o.name);
+              active += o.count;
+              const m = o.instanceMatrix.array;
+              for (let i = 0; i < o.count; i++) {
+                const dx = m[i * 16 + 12] - cp.x, dy = m[i * 16 + 13] - cp.y, dz = m[i * 16 + 14] - cp.z;
+                if (dx * dx + dy * dy + dz * dz <= 150 * 150) near++;
+              }
+            });
+            if (!P.names) P.names = names;
+            P.traffic.push({ t: t, active: active, near150: near });
+          } catch (e) {}
+        }
+      }
+      return r;
+    });
+  };
+}
+
+async function readGpuAdapter(page) {
+  return page.evaluate(async () => {
+    try {
+      if (!navigator.gpu || !navigator.gpu.requestAdapter) return null;
+      const adapter = await navigator.gpu.requestAdapter();
+      if (!adapter) return null;
+      const i = adapter.info || {};
+      return {
+        vendor: i.vendor || '', architecture: i.architecture || '', device: i.device || '', description: i.description || '',
+        identified: adapter.info != null && (i.vendor !== undefined || i.architecture !== undefined || i.device !== undefined),
+      };
+    } catch (e) { return null; }
+  }).catch(() => null);
+}
+
+function emptyPerf(world) {
+  return {
+    gpu: null, software: false, browser: null, viewport: null, drawingBuffer: { minH: null, maxH: null },
+    quality: 'ultra', dpr: 1, headed: false, windowSeconds: 0, frames: 0,
+    drive: { script: PERF_DRIVE_SCRIPT, travelledM: 0, meanSpeedMps: 0, breadcrumb: [], hudToken: null },
+    drawCalls: { callsP50: null, callsP95: null, callsMax: null, drawCallsP95: null, trianglesP95: null },
+    frame: { intervalP50Ms: null, intervalP95Ms: null, intervalP99Ms: null, maxMs: null, loopP50Ms: null, loopP95Ms: null, stutters: 0, stuttersPerSecond: null, modalIntervalMs: null },
+    traffic: { activeMean: 0, near150Mean: 0, samples: 0, names: null },
+    resolution: { minH: null, maxH: null },
+  };
+}
+
+async function runPerfScenario(page, servePort, screenshotDir, opts, collector, startup) {
+  const world = opts.mapName || 'metro';
+  const secondsMs = opts.secondsMs !== undefined ? Number(opts.secondsMs) : 40000;
+  const seconds = secondsMs / 1000;
+  const errors = [];
+  const markers = {};
+  const perf = emptyPerf(world);
+  perf.windowSeconds = seconds;
+  perf.headed = !!opts.headed;
+  let comparison = null;
+
+  const failPerf = () => ({ markers, errors, perf, comparison, screenshots: [] });
+
+  // Window evidence first: under 30 s cannot support a percentile a ceiling can
+  // be compared against — fail closed before spending a boot on it.
+  if (!(secondsMs >= 30000)) {
+    errors.push(`insufficient: window ${seconds}s is below the 30s minimum measurement window`);
+    Object.assign(markers, { booted: false, probeLive: false, rendererFound: false, gpuIdentified: false, gpuNotSoftware: false, inCar: false, windowComplete: false, travelled: false, speedValid: false, resolutionStable: false, noPageErrors: false });
+    return failPerf();
+  }
+
+  // Ceiling evidence: missing/malformed/tampered ceiling fails before the drive.
+  let ceilingData = null;
+  if (opts.ceiling) {
+    const loaded = loadPerfCeiling(opts.ceiling);
+    if (loaded.error) {
+      errors.push(loaded.error);
+      // A ceiling that cannot be trusted cannot be "within ceiling" either:
+      // name both terms false so a tampered/missing ceiling FAILs on the terms.
+      Object.assign(markers, { booted: false, probeLive: false, rendererFound: false, gpuIdentified: false, gpuNotSoftware: false, inCar: false, windowComplete: false, travelled: false, speedValid: false, resolutionStable: false, noPageErrors: false, ceilingPresent: false, sameGpu: false, drawCallsWithinCeiling: false, frameP95WithinCeiling: false });
+      return failPerf();
+    }
+    ceilingData = loaded.data;
+    markers.ceilingPresent = true;
+  }
+
+  if (!startup || !startup.probe || !startup.probe.init) {
+    errors.push('probe missing: serve --probe startup object has no probe.init (renderer/camera seam unavailable)');
+    Object.assign(markers, { booted: false, probeLive: false, rendererFound: false, gpuIdentified: false, gpuNotSoftware: false, inCar: false, windowComplete: false, travelled: false, speedValid: false, resolutionStable: false, noPageErrors: false });
+    return failPerf();
+  }
+
+  let metroLog = false;
+  page.on('console', (m) => { if (m.text().includes('[metro]')) metroLog = true; });
+
+  // GPU identity before the drive (fast-fail on mismatch): try now, re-read after boot if needed.
+  let gpuInfo = await readGpuAdapter(page);
+  const applyGpu = (info) => {
+    gpuInfo = info;
+    perf.software = isSoftwareAdapter(info);
+    perf.gpu = info ? { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description, key: gpuKeyOf(info), identified: info.identified === true } : null;
+  };
+  applyGpu(gpuInfo);
+  if (ceilingData && gpuInfo && gpuInfo.identified && gpuKeyOf(gpuInfo) !== ceilingData.gpu.key) {
+    errors.push(`insufficient: gpu mismatch — run adapter ${gpuKeyOf(gpuInfo)} != ceiling GPU ${ceilingData.gpu.key} (frame pacing is machine-bound; re-record with check-perf-budget --record-baseline)`);
+    Object.assign(markers, { booted: false, probeLive: false, rendererFound: false, gpuIdentified: gpuInfo.identified === true, gpuNotSoftware: gpuNotSoftwareMarker(gpuInfo, opts.allowSoftware), inCar: false, windowComplete: false, travelled: false, speedValid: false, resolutionStable: false, noPageErrors: false, ceilingPresent: true, sameGpu: false });
+    return failPerf();
+  }
+
+  await page.setViewportSize({ width: 1280, height: 720 }).catch(() => {});
+  await page.goto(`http://localhost:${servePort}/?map=${world}&nointro&quality=ultra&dpr=1#lm-probe`, { waitUntil: 'domcontentloaded' });
+
+  // Boot is "live" exactly as capture-landmarks.js judges it: [metro] logged and
+  // the probe hook live with camera + renderer. 240 s deadline, loader-failure text.
+  let hook = null;
+  const deadline = Date.now() + 240000;
+  while (Date.now() < deadline) {
+    await page.waitForTimeout(2000);
+    const body = await page.locator('body').innerText().catch(() => '');
+    if (/LINK FAILED|Failed to load/i.test(body)) break;
+    hook = await page.evaluate(() => {
+      const H = window.__lmHook;
+      return H ? { live: !!H.live, camera: !!H.camera, renderer: !!H.renderer } : null;
+    }).catch(() => null);
+    if (metroLog && hook && hook.live && hook.camera && hook.renderer) break;
+  }
+  const booted = metroLog && !!(hook && hook.live);
+  const probeLive = booted && !!(hook && hook.camera);
+  let rendererFound = !!(hook && hook.renderer);
+  if (!rendererFound) {
+    rendererFound = await page.evaluate(() => !!(window.__lmHook && window.__lmHook.renderer)).catch(() => false);
+  }
+
+  if (!gpuInfo || !gpuInfo.identified) {
+    applyGpu(await readGpuAdapter(page));
+  }
+  perf.browser = await page.evaluate(() => navigator.userAgent || null).catch(() => null);
+  const vp = page.viewportSize ? page.viewportSize() : null;
+  perf.viewport = vp ? { width: vp.width, height: vp.height } : null;
+
+  const gpuIdentified = !!(gpuInfo && gpuInfo.identified);
+  const gpuNotSoftware = gpuNotSoftwareMarker(gpuInfo, opts.allowSoftware);
+
+  if (ceilingData) {
+    markers.sameGpu = gpuIdentified && gpuKeyOf(gpuInfo) === ceilingData.gpu.key;
+    if (!markers.sameGpu) {
+      errors.push(`insufficient: gpu mismatch — run adapter ${gpuKeyOf(gpuInfo)} != ceiling GPU ${ceilingData.gpu.key} (frame pacing is machine-bound; re-record with check-perf-budget --record-baseline)`);
+    }
+  }
+
+  // Story dismissal + car entry. The two builds spawn differently (measured):
+  // pristine metro puts the player on foot (F enters), the Ampang direct URL
+  // boots already in the car (F would EXIT). Entry is therefore proven by
+  // displacement under held W (>15 m in 2 s: a car, not walk-to-car), with the
+  // case-sensitive EXIT CAR / SLOW DOWN TO EXIT prompt as a secondary signal
+  // (the hidden controls help reads "Exit car" and must not match).
+  let inCar = false;
+  let hudToken = null;
+  if (booted) {
+    for (let i = 0; i < 20; i++) {
+      await page.waitForTimeout(2000);
+      const t = await page.locator('body').innerText().catch(() => '');
+      if (!/THROUGH THE GLASS/.test(t)) break;
+    }
+    for (let i = 0; i < 30; i++) {
+      const t = await page.locator('body').innerText().catch(() => '');
+      if (!/COMPILING SHADERS|STREAMING|LINKING|BOOTING/i.test(t)) break;
+      await page.waitForTimeout(2000);
+    }
+    for (let i = 0; i < 15; i++) {
+      const t = await page.locator('body').innerText().catch(() => '');
+      if (!/INCOMING MESSAGE|LET'S RIDE/.test(t)) break;
+      await page.locator('button.story-screen__go').first().click({ timeout: 3000 }).catch(() => {});
+      await page.keyboard.press('Enter').catch(() => {});
+      await page.waitForTimeout(2000);
+    }
+    await page.waitForTimeout(2000);
+    const camPos = async () => page.evaluate(() => {
+      const H = window.__lmHook;
+      return H && H.camera ? [H.camera.position.x, H.camera.position.z] : null;
+    }).catch(() => null);
+    const tryDriveM = async () => {
+      const p0 = await camPos();
+      await page.keyboard.down('w');
+      await page.waitForTimeout(2000);
+      await page.keyboard.up('w');
+      const p1 = await camPos();
+      return p0 && p1 ? Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) : 0;
+    };
+    if ((await tryDriveM()) > 15) inCar = true;
+    for (let i = 0; i < 4 && !inCar; i++) {
+      await page.keyboard.press('f');
+      await page.waitForTimeout(1500);
+      const t = await page.locator('body').innerText().catch(() => '');
+      const m = t.match(/EXIT CAR|SLOW DOWN TO EXIT/);
+      if (m) { inCar = true; hudToken = m[0]; break; }
+      if ((await tryDriveM()) > 15) { inCar = true; hudToken = 'driving-displacement'; }
+    }
+    perf.drive.hudToken = hudToken;
+  }
+
+  // Mismatch already proven: never drive (fast fail), but keep evidence markers honest.
+  if (ceilingData && markers.sameGpu === false && errors.some((e) => /^insufficient: gpu mismatch/.test(e))) {
+    Object.assign(markers, { booted, probeLive, rendererFound, gpuIdentified, gpuNotSoftware, inCar: false, windowComplete: false, travelled: false, speedValid: false, resolutionStable: false, noPageErrors: collector.pageErrors.length === 0, ceilingPresent: true, sameGpu: false });
+    return failPerf();
+  }
+
+  const mark = await page.evaluate(() => {
+    const P = window.__perfProbe;
+    return P ? { stamps: P.stamps.length, callbacks: P.callbacks.length, draws: P.draws.length, bufH: P.bufH.length, traffic: P.traffic.length } : { stamps: 0, callbacks: 0, draws: 0, bufH: 0, traffic: 0 };
+  }).catch(() => ({ stamps: 0, callbacks: 0, draws: 0, bufH: 0, traffic: 0 }));
+
+  const breadcrumb = [];
+  const sampleBreadcrumb = async () => {
+    const p = await page.evaluate(() => {
+      const H = window.__lmHook;
+      return H && H.camera ? [Number(H.camera.position.x.toFixed(2)), Number(H.camera.position.y.toFixed(2)), Number(H.camera.position.z.toFixed(2))] : null;
+    }).catch(() => null);
+    if (p) breadcrumb.push(p);
+    return p;
+  };
+
+  if (inCar) {
+    // A fixed orbit pins the car on the spawn connector's end wall (~180 m
+    // south, measured) and the window then samples a stationary car. Steering
+    // is therefore stuck-aware: hold w, steer a, and toggle to d whenever the
+    // last 2 s of breadcrumb displacement is under 3 m. Same controller on
+    // both builds; the script text above is recorded in every artifact.
+    await page.keyboard.down('w');
+    const driveStart = Date.now();
+    await sampleBreadcrumb();
+    await page.waitForTimeout(5000);
+    let steer = 'a';
+    await page.keyboard.down(steer);
+    let lastRecoverAt = 0;
+    while (Date.now() - driveStart < secondsMs) {
+      await sampleBreadcrumb();
+      await page.waitForTimeout(1000);
+      const n = breadcrumb.length;
+      if (n >= 3 && Date.now() - lastRecoverAt > 4000) {
+        const p0 = breadcrumb[n - 3], p1 = breadcrumb[n - 1];
+        if (Math.hypot(p1[0] - p0[0], p1[2] - p0[2]) < 3) {
+          // Stuck (measured: pinned on the connector end wall). Back out with
+          // the steering still held, then drive off on the opposite lock.
+          await page.keyboard.up('w').catch(() => {});
+          await page.keyboard.down('s').catch(() => {});
+          await page.waitForTimeout(1500);
+          await page.keyboard.up('s').catch(() => {});
+          await page.keyboard.up(steer).catch(() => {});
+          steer = steer === 'a' ? 'd' : 'a';
+          await page.keyboard.down('w').catch(() => {});
+          await page.keyboard.down(steer).catch(() => {});
+          lastRecoverAt = Date.now();
+        }
+      }
+    }
+    await page.keyboard.up(steer).catch(() => {});
+    await page.keyboard.up('w').catch(() => {});
+    perf.drive.breadcrumb = breadcrumb;
+  }
+  const shotPath = path.join(screenshotDir, 'perf.png');
+  await page.screenshot({ path: shotPath }).catch(() => {});
+
+  const data = await page.evaluate((m) => {
+    const P = window.__perfProbe;
+    if (!P) return null;
+    return {
+      stamps: P.stamps.slice(m.stamps), callbacks: P.callbacks.slice(m.callbacks),
+      draws: P.draws.slice(m.draws), bufH: P.bufH.slice(m.bufH),
+      traffic: P.traffic.slice(m.traffic), names: P.names,
+    };
+  }, mark).catch(() => null);
+
+  const stamps = (data && data.stamps) || [];
+  const callbacks = (data && data.callbacks) || [];
+  const draws = (data && data.draws) || [];
+  const bufH = (data && data.bufH) || [];
+  const trafficSamples = (data && data.traffic) || [];
+
+  const intervals = [];
+  for (let i = 1; i < stamps.length; i++) intervals.push(stamps[i] - stamps[i - 1]);
+  const spanS = stamps.length > 1 ? (stamps[stamps.length - 1] - stamps[0]) / 1000 : 0;
+  const stutters = intervals.filter((v) => v > 50).length;
+  const freq = new Map();
+  for (const v of intervals) { const k = Math.round(v * 10) / 10; freq.set(k, (freq.get(k) || 0) + 1); }
+  let modalIntervalMs = null, modalCount = -1;
+  for (const [k, c] of freq) { if (c > modalCount || (c === modalCount && k < modalIntervalMs)) { modalCount = c; modalIntervalMs = k; } }
+
+  let travelledM = 0;
+  for (let i = 1; i < breadcrumb.length; i++) {
+    travelledM += Math.hypot(breadcrumb[i][0] - breadcrumb[i - 1][0], breadcrumb[i][2] - breadcrumb[i - 1][2]);
+  }
+  const meanSpeedMps = spanS > 0 ? travelledM / spanS : 0;
+
+  perf.frames = stamps.length;
+  perf.drive.travelledM = round2(travelledM);
+  perf.drive.meanSpeedMps = round2(meanSpeedMps);
+  perf.drawCalls = {
+    callsP50: nearestRankPercentile(draws.map((d) => d.calls), 50),
+    callsP95: nearestRankPercentile(draws.map((d) => d.calls), 95),
+    callsMax: draws.length ? Math.max(...draws.map((d) => d.calls)) : null,
+    drawCallsP95: nearestRankPercentile(draws.map((d) => d.drawCalls), 95),
+    trianglesP95: nearestRankPercentile(draws.map((d) => d.triangles), 95),
+  };
+  perf.frame = {
+    intervalP50Ms: round2(nearestRankPercentile(intervals, 50)),
+    intervalP95Ms: round2(nearestRankPercentile(intervals, 95)),
+    intervalP99Ms: round2(nearestRankPercentile(intervals, 99)),
+    maxMs: intervals.length ? round2(Math.max(...intervals)) : null,
+    loopP50Ms: round2(nearestRankPercentile(callbacks, 50)),
+    loopP95Ms: round2(nearestRankPercentile(callbacks, 95)),
+    stutters,
+    stuttersPerSecond: spanS > 0 ? round2(stutters / spanS) : null,
+    modalIntervalMs,
+  };
+  perf.traffic = {
+    activeMean: round2(meanOf(trafficSamples.map((s) => s.active))),
+    near150Mean: round2(meanOf(trafficSamples.map((s) => s.near150))),
+    samples: trafficSamples.length,
+    names: (data && data.names) || null,
+  };
+  const minH = bufH.length ? Math.min(...bufH) : null;
+  const maxH = bufH.length ? Math.max(...bufH) : null;
+  perf.resolution = { minH, maxH };
+  perf.drawingBuffer = { minH, maxH };
+
+  const windowComplete = spanS >= seconds && stamps.length >= seconds * 20;
+  const travelled = travelledM >= 150;
+  const speedValid = meanSpeedMps >= 6;
+  const resolutionStable = minH != null && maxH != null && minH > 0 && maxH / minH <= 1.02;
+  const noPageErrors = collector.pageErrors.length === 0;
+
+  Object.assign(markers, {
+    booted, probeLive, rendererFound, gpuIdentified, gpuNotSoftware, inCar,
+    windowComplete, travelled, speedValid, resolutionStable, noPageErrors,
+  });
+  if (ceilingData) {
+    markers.ceilingPresent = true;
+    if (markers.sameGpu === undefined) markers.sameGpu = gpuIdentified && gpuKeyOf(gpuInfo) === ceilingData.gpu.key;
+    markers.drawCallsWithinCeiling = perf.drawCalls.callsP95 != null && perf.drawCalls.callsP95 <= ceilingData.ceiling.callsP95;
+    markers.frameP95WithinCeiling = perf.frame.intervalP95Ms != null && perf.frame.intervalP95Ms <= ceilingData.ceiling.intervalP95Ms;
+    if (typeof ceilingData.ceiling.stuttersPerSecond === 'number') {
+      markers.stuttersWithinCeiling = perf.frame.stuttersPerSecond != null && perf.frame.stuttersPerSecond <= ceilingData.ceiling.stuttersPerSecond;
+    }
+    comparison = {
+      ceiling: opts.ceiling,
+      gpuKey: gpuKeyOf(gpuInfo),
+      gpuMatch: markers.sameGpu === true,
+      callsP95: { measured: perf.drawCalls.callsP95, limit: ceilingData.ceiling.callsP95, ratio: perf.drawCalls.callsP95 != null ? round2(perf.drawCalls.callsP95 / ceilingData.ceiling.callsP95) : null },
+      intervalP95Ms: { measured: perf.frame.intervalP95Ms, limit: ceilingData.ceiling.intervalP95Ms, ratio: perf.frame.intervalP95Ms != null ? round2(perf.frame.intervalP95Ms / ceilingData.ceiling.intervalP95Ms) : null },
+      stuttersPerSecond: typeof ceilingData.ceiling.stuttersPerSecond === 'number'
+        ? { measured: perf.frame.stuttersPerSecond, limit: ceilingData.ceiling.stuttersPerSecond, ratio: perf.frame.stuttersPerSecond != null && ceilingData.ceiling.stuttersPerSecond > 0 ? round2(perf.frame.stuttersPerSecond / ceilingData.ceiling.stuttersPerSecond) : null }
+        : null,
+    };
+  }
+
+  // Evidence failures are `insufficient:` (never a PASS on thin evidence); a
+  // ceiling term that is simply exceeded is a named marker failure.
+  const evidenceWhy = {
+    booted: 'game never went live ([metro] + probe live)',
+    probeLive: 'probe seam never lived (camera missing)',
+    rendererFound: 'renderer never bound by the probe seam (draw calls unobservable)',
+    gpuIdentified: 'WebGPU adapter.info unavailable (GPU unidentified)',
+    gpuNotSoftware: 'software WebGPU adapter (swiftshader/llvmpipe) — frame pacing unmeasurable',
+    inCar: 'car never entered (HUD never flipped in-car)',
+    windowComplete: `sampled window incomplete (span ${round2(spanS)}s, ${stamps.length} frames; need >= ${seconds}s and >= ${seconds * 20} frames)`,
+    travelled: `car travelled only ${round2(travelledM)} m in the window (need >= 150 m)`,
+    speedValid: `mean speed ${round2(meanSpeedMps)} m/s below 6 m/s (drive script invalid on this build)`,
+    resolutionStable: `drawing buffer height changed (min ${minH}, max ${maxH}; adaptive DPR?)`,
+  };
+  for (const [name, why] of Object.entries(evidenceWhy)) {
+    if (markers[name] !== true) errors.push(`insufficient: ${name} — ${why}`);
+  }
+  if (!noPageErrors) errors.push(`page errors: ${collector.pageErrors.slice(0, 3).join(' | ')}`);
+  if (ceilingData) {
+    if (markers.drawCallsWithinCeiling !== true) errors.push(`marker failed: drawCallsWithinCeiling — callsP95 ${perf.drawCalls.callsP95} > limit ${ceilingData.ceiling.callsP95}`);
+    if (markers.frameP95WithinCeiling !== true) errors.push(`marker failed: frameP95WithinCeiling — intervalP95Ms ${perf.frame.intervalP95Ms} > limit ${ceilingData.ceiling.intervalP95Ms}`);
+    if (markers.stuttersWithinCeiling === false) errors.push(`marker failed: stuttersWithinCeiling — stuttersPerSecond ${perf.frame.stuttersPerSecond} > limit ${ceilingData.ceiling.stuttersPerSecond}`);
+  }
+
+  return { markers, errors, perf, comparison, screenshots: [shotPath] };
+}
+
 // ------------------------------------------------------------------ scenario --
 
 // The pre-Phase-11 boot flow (unchanged semantics for shell builds), plus the
@@ -924,6 +1407,8 @@ async function runDirectUrlProbe(ctx, servePort, screenshotDir, world, opts) {
 
 async function verify(dir, opts = {}) {
   const scenario = opts.scenario || 'boot';
+  // Unknown scenarios refuse up front: a typo must never silently run `boot`.
+  if (!SCENARIOS.includes(scenario)) return { ok: false, verb: 'verify', error: `unknown --scenario: ${scenario}` };
   const headed = !!opts.headed;
   const started = Date.now();
   const runId = `run-${Date.now()}`;
@@ -1006,16 +1491,17 @@ async function verify(dir, opts = {}) {
 
   try {
     // 1. Serve the deployed build (stdout piped, never forwarded — stdout purity).
-    serveProc = spawn(process.execPath, ['toolkit/index.js', 'serve', dir, '--port', String(servePort)], {
+    serveProc = spawn(process.execPath, ['toolkit/index.js', 'serve', dir, '--port', String(servePort), ...(scenario === 'perf' ? ['--probe'] : [])], {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let serveUp = false;
+    let startupObj = null;
     const serveBoot = new Promise((resolve) => {
       let buf = '';
       serveProc.stdout.on('data', (d) => {
         if (serveUp) return;
         buf += d;
-        try { if (JSON.parse(buf).ok) { serveUp = true; resolve(true); } } catch {}
+        try { const parsed = JSON.parse(buf); if (parsed.ok) { serveUp = true; startupObj = parsed; resolve(true); } } catch {}
       });
       serveProc.on('error', () => resolve(false));
       setTimeout(() => resolve(serveUp), 10000);
@@ -1038,6 +1524,76 @@ async function verify(dir, opts = {}) {
     // 3. Connect and instrument.
     browser = await chromium.connectOverCDP(`http://localhost:${cdpPort}`);
     const ctx = browser.contexts()[0] || (await browser.newContext());
+
+    if (scenario === 'perf') {
+      const page = await ctx.newPage();
+      await page.addInitScript(gpuInitScript);
+      await page.addInitScript(baseInitScript);
+      await page.addInitScript(perfInitScript);
+      // Same stylesheet seam capture-landmarks.js uses: a shell-less direct URL
+      // on the Ampang build serves the document without its CSS link, leaving
+      // hidden HUD elements visible (unstyled page, polluted innerText).
+      try {
+        const html2 = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+        const cssMatch = html2.match(/\/assets\/index-[A-Za-z0-9_-]+\.css/);
+        if (cssMatch) {
+          await page.addInitScript((href) => {
+            document.addEventListener('DOMContentLoaded', () => {
+              if (document.getElementById('lm-perf-style')) return;
+              const l = document.createElement('link');
+              l.id = 'lm-perf-style';
+              l.rel = 'stylesheet';
+              l.href = href;
+              document.head.appendChild(l);
+            });
+          }, cssMatch[0]);
+        }
+      } catch {}
+      if (startupObj && startupObj.probe && startupObj.probe.init) {
+        // The probe seam (capture-landmarks.js pattern): the hook exists before
+        // the composed entry evaluates, and the served payload binds it.
+        await page.addInitScript(({ src, announce }) => {
+          if (location.hash !== announce) return;
+          window.__lmHook = window.__lmHook || { camera: null, scene: null, renderer: null, loops: 0, armed: false };
+          (0, eval)('(function(){\n' + src + '\n})();');
+        }, { src: startupObj.probe.init, announce: '#lm-probe' });
+      }
+      const collector = attachCollector(page);
+      const r = await runPerfScenario(page, servePort, screenshotDir, opts, collector, startupObj);
+      await page.close().catch(() => {});
+      const profileUsed = fs.existsSync(profileDir) && fs.readdirSync(profileDir).length > 0;
+      const freshProfile = profileExistedBefore === false && profileUsed;
+      const allTrue = Object.values(r.markers || {}).every((v) => v === true);
+      const verdict0 = !(r.errors || []).length && allTrue ? 'PASS' : 'FAIL';
+      const out = {
+        ok: verdict0 === 'PASS',
+        verb: 'verify',
+        scenario: 'perf',
+        verdict: verdict0,
+        dir,
+        buildShell: shellExpected,
+        shellExpected,
+        markers: r.markers,
+        perf: r.perf,
+        comparison: r.comparison || null,
+        errors: r.errors || [],
+        freshProfile,
+        profileUsed,
+        screenshots: r.screenshots || [],
+        durationMs: Date.now() - started,
+      };
+      const outPath = opts.outPath || path.join('builds', 'verify-artifacts', 'perf', `perf-${requestedWorld || 'metro'}-${Date.now()}.json`);
+      try {
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        fs.writeFileSync(outPath, JSON.stringify(out, null, 2));
+        out.artifact = outPath;
+      } catch (e) {
+        out.errors.push(`could not write perf artifact: ${e.message}`);
+        out.ok = false;
+        out.verdict = 'FAIL';
+      }
+      return out;
+    }
 
     if (scenario === 'title' || scenario === 'select') {
       const result = scenario === 'title'
@@ -1344,6 +1900,13 @@ module.exports = {
   cameraInitScript,
   gpuInitScript,
   baseInitScript,
+  perfInitScript,
+  isSoftwareAdapter,
+  gpuNotSoftwareMarker,
+  gpuKeyOf,
+  loadPerfCeiling,
+  nearestRankPercentile,
+  SCENARIOS,
   attachCollector,
   findBrowser,
   freePort,
