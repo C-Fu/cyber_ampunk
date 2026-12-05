@@ -7,7 +7,7 @@
     "manifest": "node tools/capture-manifest.js",
     "check:capture": "node tools/check-capture.js",
     "check:forma": "node tools/check-forma-install.js",
-    "check:landmark-kit": "node tools/check-landmark-kit.js --expect twr_kl_tower",
+    "check:landmark-kit": "node tools/check-landmark-kit.js --expect twr_kl_tower --build builds/ampang",
     "check:landmarks": "node tools/check-landmarks.js --mod mods/ampang --all --build builds/ampang --strict-ground",
     "check:landmark-pack": "node tools/check-landmark-pack.js",
     "check:minimap-landmarks": "node tools/check-minimap-landmarks.js",
