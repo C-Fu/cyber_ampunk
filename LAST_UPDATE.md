@@ -37,10 +37,10 @@ materially, so the top of the file is always current.
   train half unmet), NPC/audio deferred (no data path), Saloma LED = engine-native kind-2 breath,
   perf default-in as row 11 (`--skip-perf` → PARTIAL).
 
-**In flight now:** (1) Batu Caves LANDMARK-05 gap closure (`gsd-executor`) — per-part material
-mapping so the gold Murugan + rainbow stairs render, plus a failing-capable gate and a foot-level
-evidence frame; it must also correct `12-VERIFICATION.md`. (2) UI-checker re-verification of the
-Phase 10 amendments — **done, APPROVED** (see above).
+**In flight now:** Phase 13 execution (`gsd-executor`, all 5 plans waves 1→4, commit-per-plan).
+Batu Caves LANDMARK-05 is **CLOSED** (round-2 re-authored rainbow rows 26/25/43/18/16/17 @1,518
+tris; `check-batu-caves` PASS; `12-VERIFICATION.md` passed) — Phase 13 preconditions satisfied.
+UI-checker re-verification of the Phase 10 amendments: **APPROVED**.
 
 **Next after Batu:** execute Phase 13 waves 1→4, then code review + fix, UI review, milestone
 lifecycle (audit → complete → cleanup). Phase 13 plan 13-04/13-05 preconditions require the Batu
