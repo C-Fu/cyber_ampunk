@@ -104,9 +104,13 @@ const LOD0_MAX_TRIS = 8000;
 // never from the `lods[].tris` declarations in kit.json or in the landmark table.
 //   tris         the triangles the node DRAWS: its index triplets (POSITION corners when it is
 //                unindexed). That is the captured kit.json's own meaning of `lods[].tris`: all
-//                72 captured entries equal their node's index count / 3. It is deliberately NOT
-//                `POSITION.count / 3` — a vertex buffer may carry unreferenced or duplicated
-//                corners, and only the index decides what the GPU is handed.
+//                72 captured entries equal their node's index count / 3, and the engine's own
+//                LOD selection counts a geometry the same way (`index.count / 3`). It is
+//                deliberately NOT `POSITION.count / 3` — a vertex buffer may carry unreferenced
+//                or duplicated corners, and only the index decides what the GPU is handed.
+//   verts / referenced   size of the vertex buffer, and how many of its entries the index ever
+//                cites. INFORMATIONAL: they expose a bloated buffer (`verts` >> `referenced`),
+//                but the budget is on `tris`.
 //   minY / maxY  decoded local Y. `getElement` already dequantizes int16 to [-1, 1]; the
 //                node's own scale (the twins', the forma landmarks' unit height) makes metres.
 async function readKit(glbPath) {
@@ -124,19 +128,30 @@ async function readKit(glbPath) {
     let out = null;
     if (n && n.getMesh()) {
       let tris = 0;
+      let verts = 0;
+      let referenced = 0;
       let minY = Infinity;
       let maxY = -Infinity;
       for (const p of n.getMesh().listPrimitives()) {
         const a = p.getAttribute('POSITION');
         const idx = p.getIndices();
-        tris += Math.floor((idx ? idx.getCount() : a.getCount()) / 3);
+        verts += a.getCount();
+        if (idx) {
+          tris += Math.floor(idx.getCount() / 3);
+          const seen = new Set();
+          for (let i = 0; i < idx.getCount(); i++) seen.add(idx.getScalar(i));
+          referenced += seen.size;
+        } else {
+          tris += Math.floor(a.getCount() / 3);
+          referenced += a.getCount();
+        }
         for (let i = 0; i < a.getCount(); i++) {
           const y = a.getElement(i, [])[1];
           if (y < minY) minY = y;
           if (y > maxY) maxY = y;
         }
       }
-      out = Number.isFinite(minY) && Number.isFinite(maxY) ? { tris, minY, maxY } : null;
+      out = Number.isFinite(minY) && Number.isFinite(maxY) ? { tris, verts, referenced, minY, maxY } : null;
     }
     cache.set(nodeName, out);
     return out;
@@ -241,7 +256,16 @@ async function mainAsync() {
       // that is a failure, never a pass: a declared number is not gateable.
       const measured = lods.map((lod) => kitGlb.node(lod.node));
       const drawn = measured.map((m) => (m ? m.tris : null));
-      tris = { lod0: drawn.length ? drawn[0] : null, lod1: drawn[1] === undefined ? null : drawn[1], measured: drawn, declared: lods.map((l) => l.tris) };
+      // `vertexCorners` (POSITION.count / 3) and `unreferencedVertices` are REPORTED, never
+      // gated: they show a bloated vertex buffer for what it is without being a triangle count.
+      tris = {
+        lod0: drawn.length ? drawn[0] : null,
+        lod1: drawn[1] === undefined ? null : drawn[1],
+        measured: drawn,
+        declared: lods.map((l) => l.tris),
+        vertexCorners: measured.map((m) => (m ? Math.floor(m.verts / 3) : null)),
+        unreferencedVertices: measured.map((m) => (m ? m.verts - m.referenced : null)),
+      };
       measured.forEach((m, i) => {
         if (!m) failures.push({ name, check: 'tris', message: `lods[${i}].node "${lods[i].node}" could not be decoded from kit.glb — its triangle count is unmeasured` });
       });
