@@ -70,17 +70,17 @@ function check(dir, manifestPath) {
   if (mutated.length) console.log(`MUTATED (${mutated.length}):\n  ` + mutated.join('\n  '));
   if (missing.length) console.log(`MISSING (${missing.length}):\n  ` + missing.join('\n  '));
   if (extra.length) console.log(`EXTRA (${extra.length}):\n  ` + extra.join('\n  '));
-  if (pass) {
-    console.log('RESULT: unmutated');
-    // Machine-readable verdict on the LAST line (node tools/inspect-verdict.js --run "…").
-    if (process.argv.includes('--json')) console.log(JSON.stringify({ ok: true, verdict: 'PASS', check: 'capture', checked: manifest.size, matched }));
-    return 0;
-  }
-  console.log('RESULT: DIVERGED');
+  console.log(pass ? 'RESULT: unmutated' : 'RESULT: DIVERGED');
+  // Machine-readable verdict: ONE emission point, always the LAST line of stdout, in the pass
+  // AND the fail branch (node tools/inspect-verdict.js --run "…" reads the last line). It
+  // used to be emitted in two separate branches, so a later console.log in either could have
+  // pushed it off the last line.
   if (process.argv.includes('--json')) {
-    console.log(JSON.stringify({ ok: false, verdict: 'FAIL', check: 'capture', checked: manifest.size, matched, mutated: mutated.length, missing: missing.length, extra: extra.length }));
+    console.log(JSON.stringify(pass
+      ? { ok: true, verdict: 'PASS', check: 'capture', checked: manifest.size, matched }
+      : { ok: false, verdict: 'FAIL', check: 'capture', checked: manifest.size, matched, mutated: mutated.length, missing: missing.length, extra: extra.length }));
   }
-  return 1;
+  return pass ? 0 : 1;
 }
 
 async function selftest() {
