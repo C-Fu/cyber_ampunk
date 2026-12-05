@@ -102,7 +102,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | LANDMARK-04 | Phase 12 | Complete |
 | LANDMARK-05 | Phase 12 | Complete |
 | LANDMARK-06 | Phase 12 | Complete |
-| DENSITY-01 | Phase 13 | Complete — gate: `node tools/check-sign-rows.js` PASS (473 signs) + live probe PASS |
+| DENSITY-01 | Phase 13 | Complete - gate: `node tools/check-sign-rows.js` PASS (493 signs after WR-04 facade fix; was 473) + live probe PASS |
 | DENSITY-02 | Phase 13 | Complete — gate: `node tools/check-density.js --buildings` PASS (886 buildings) |
 | DENSITY-03 | Phase 13 | Partial — statics PASS (`check-lrt-statics`); motion clause unmet, blocked by 13-04 decision: accept-static (D-12) |
 | DENSITY-04 | Phase 13 | Complete — gate: `node tools/check-density.js` PASS (props/cables/trees; rain deferred per requirement) |
