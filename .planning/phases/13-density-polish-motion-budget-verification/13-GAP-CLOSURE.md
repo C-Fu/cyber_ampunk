@@ -83,3 +83,16 @@ Phase status stays `gaps_found` in 13-VERIFICATION for the two remaining
 honest rows: accepted-unmet train motion (D-12) and the environment-bound
 perf row. VER-03 is ticked complete in REQUIREMENTS.md; VER-04 remains
 partial (LED met, train unmet).
+
+## Follow-up addendum (2026-12-06): per-adapter perf ceiling
+
+The environment-bound perf row is now resolved structurally (schema 2): the
+ceiling file holds one entry per GPU key (`intel|gen-9|` migrated verbatim;
+`nvidia|ampere|` recorded by `--record-baseline`: captured 29 calls /
+16.8 ms → limits 34 / 18.48 ms + stutters ≤0.7/s at the vsync floor). The
+loader validates every entry and selects by the run's adapter; unknown
+adapter → `insufficient:` naming recorded keys. Self-check extended to 8
+cases (tampered-entry refusal; per-adapter selection proven at pure-function
+level). Final gate **11/11 PASS on NVIDIA**; capture unmutated. The sole
+remaining unmet row is the D-12 train clause. Detail: per-adapter addendum
+in `13-VERIFICATION.md`; evidence `assets-src/evidence/phase-13/*peradapter*.json`.

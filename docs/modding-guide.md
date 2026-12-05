@@ -214,9 +214,15 @@ indices; building window families are concentrated by district through row order
 
 Perf is gated against a ceiling recorded from the pristine captured build
 (`assets-src/perf/perf-ceiling.json`; draw calls ≤ captured +15%, p95 frame
-interval ≤ captured +10%, same GPU or `insufficient:`). Re-baselining on a new
-machine is an explicit recorded action (`npm run perf:baseline`) — never delete the
-perf row or compare across GPUs. `npm run verify:gate -- --skip-perf` exists for
+interval ≤ captured +10%). The file is **per-adapter (schema 2)**:
+`{ schema: 2, adapters: { "<gpuKey>": { gpu, captured, ceiling, … } } }` — the
+run compares only against the entry for its own GPU key (a legacy schema-1
+single-entry file still loads), and a run adapter with no entry fails closed
+as `insufficient: gpu mismatch` naming the recorded keys.
+Re-baselining on a new machine is an explicit recorded action
+(`npm run perf:baseline`) that upserts only that adapter's entry and preserves
+the others — never delete an adapter entry or compare across GPUs (frame
+pacing is machine-bound). `npm run verify:gate -- --skip-perf` exists for
 diagnostics and can only ever report `PARTIAL`.
 
 Evidence views are catalogued in `tools/shots.js` (one pose list for landmark and

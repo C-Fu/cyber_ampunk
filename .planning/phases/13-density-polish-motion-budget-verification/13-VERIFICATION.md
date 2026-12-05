@@ -7,6 +7,9 @@ gap_closure: 13-GAP-CLOSURE.md (2026-12-06) — VER-03 features and the VER-04 L
   half now PASS; train half remains accepted-unmet (D-12) and the perf row
   reports insufficient: (adapter flipped back to NVIDIA vs the Intel-recorded
   ceiling; not re-baselined). Status stays gaps_found for those two rows.
+per_adapter_perf: schema-2 per-adapter ceiling (2026-12-06 follow-up) — both
+  intel|gen-9| and nvidia|ampere| entries recorded; gate 11/11 on NVIDIA.
+  Sole remaining unmet row is the D-12 train clause (accepted).
 verifier: gsd executor (13-05)
 gate: node tools/run-verify-gate.js (two-world, 11/11 PASS)
 capture: npm run check:capture (333/333 unmutated)
@@ -142,3 +145,42 @@ close frame it actually reads), LRT statics 5/5, sign rows 5/5, density 6/6.
 Status therefore stays **gaps_found**: VER-03 and the VER-04 LED half are now
 met, but the train half is accepted-unmet (D-12) and the perf row cannot be
 measured against the committed ceiling on the currently-presenting adapter.
+
+## Per-adapter perf follow-up (2026-12-06, same day)
+
+The perf ceiling is now **per-adapter (schema 2)** so the gate is robust to
+this machine's headless adapter flipping: `assets-src/perf/perf-ceiling.json`
+is `{ schema: 2, adapters: { "<gpuKey>": entry } }`; the loader accepts schema
+2 and legacy schema-1 files, validates every entry (numeric terms,
+ceiling ≥ captured — tamper refusal), and selects by the run's own GPU key.
+No entry for the run adapter → `insufficient: gpu mismatch` naming the
+recorded keys (fail closed, never a cross-GPU comparison — D-15's invariant
+is per-adapter selection, not one GPU per file). `--record-baseline` upserts
+only the repeats' adapter entry and preserves all others (mixed-GPU repeats
+still refuse). The Intel entry migrated verbatim (verified field-for-field);
+the NVIDIA entry was recorded by the command (3 pristine-metro repeats):
+
+| Adapter | Captured callsP95 / intervalP95Ms | Ceiling (+15% / +10%) | Notes |
+|---|---|---|---|
+| intel\|gen-9\| | 21 / 62.5 ms | **25 / 68.75 ms** | Dec-05 recording, migrated verbatim |
+| nvidia\|ampere\| | 29 / 16.8 ms | **34 / 18.48 ms** (+ stutters ≤0.7/s, vsync-floor term) | recorded 2026-12-06 |
+
+Self-check (`tools/check-perf-gate.js`) now proves 8 cases: the original six
+(draw/frame ceiling exceeded, gpu-mismatch, ceiling-missing,
+window-too-short, software-adapter) plus **tampered-entry refused** (browser
+run) and **per-adapter-selection (pure-function)**: two entries with different
+limits select correctly per key, an unknown key is refused naming both
+recorded keys, and a legacy schema-1 file loads/selects as its sole entry.
+All 8 PASS.
+
+Final gate on this follow-up: `run-verify-gate` **11/11 PASS** — the perf row
+ran on **nvidia|ampere|** against its own entry (ampang callsP95 29/34,
+intervalP95 16.8/18.48 ms); `check-perf-budget` check mode PASS;
+`npm run check:capture` unmutated (333/333). Evidence:
+`assets-src/evidence/phase-13/*peradapter*.json`.
+
+Status: still **gaps_found**, and now for exactly one reason — the D-12 train
+clause (DENSITY-03 motion half / VER-04 train half) is accepted-unmet by
+recorded user decision. Every runnable gate passes; VER-04 is **not** claimed
+fully met (its train half remains unmet, stated plainly above and in
+REQUIREMENTS traceability).

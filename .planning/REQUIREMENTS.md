@@ -106,7 +106,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | DENSITY-02 | Phase 13 | Complete — gate: `node tools/check-density.js --buildings` PASS (886 buildings) |
 | DENSITY-03 | Phase 13 | Partial — statics PASS (`check-lrt-statics`); motion clause unmet, blocked by 13-04 decision: accept-static (D-12) |
 | DENSITY-04 | Phase 13 | Complete — gate: `node tools/check-density.js` PASS (props/cables/trees; rain deferred per requirement) |
-| DENSITY-05 | Phase 13 | Complete - gate: 11-row gate `ampang/perf` PASS vs committed ceiling (re-baselined intel\|gen-9\|, see 13-VERIFICATION). Gap-closure re-run (2026-12-06): `insufficient:` — adapter flipped back to nvidia\|ampere\|, not re-baselined (see 13-VERIFICATION addendum) |
+| DENSITY-05 | Phase 13 | Complete - gate: 11-row gate `ampang/perf` PASS vs committed ceiling. Per-adapter schema 2 (2026-12-06 follow-up): intel\|gen-9\| + nvidia\|ampere\| entries recorded; gate 11/11 PASS on NVIDIA (see 13-VERIFICATION per-adapter addendum) |
 | VER-01 | Phase 11 | Complete — gate: `npm run verify:gate` |
 | VER-02 | Phase 11 | Complete — gate: `npm run verify:gate` |
 | VER-03 | Phase 13 | Complete - gap closure 2026-12-06: `check-landmark-features` PASS (all 5 landmarks + 3 stations define-feature assertions), see 13-VERIFICATION addendum / 13-GAP-CLOSURE |
