@@ -1,66 +1,135 @@
 {
-  "schema": 1,
-  "recordedAt": "2026-12-05T14:43:01.586Z",
-  "source": {
-    "build": "builds/metro",
-    "deploy": "node toolkit/index.js deploy --pristine --from captures/live builds/metro"
-  },
-  "gpu": {
-    "vendor": "intel",
-    "architecture": "gen-9",
-    "device": "",
-    "description": "",
-    "key": "intel|gen-9|",
-    "identified": true,
-    "software": false
-  },
-  "browser": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
-  "viewport": {
-    "width": 1280,
-    "height": 720
-  },
-  "drawingBuffer": {
-    "minH": 720,
-    "maxH": 720
-  },
-  "quality": "ultra",
-  "dpr": 1,
-  "headed": false,
-  "driveScript": "title settle -> dismiss story -> prove in-car by W-displacement (>15m/2s; metro spawns on foot so F enters, ampang spawns in-car so F is never pressed) -> hold w 5s -> hold w+a; whenever 2s displacement < 3m, reverse 1.5s and toggle steering (stuck recovery at the spawn connector end wall); camera breadcrumb each second",
-  "captured": {
-    "callsP95": 21,
-    "callsP50": 20,
-    "intervalP95Ms": 62.5,
-    "intervalP50Ms": 31.3,
-    "stuttersPerSecond": 2.54,
-    "trianglesP95": 1060243,
-    "trafficNear150Mean": 3.19,
-    "modalIntervalMs": 31.2
-  },
-  "repeats": 3,
-  "noisePct": {
-    "callsP95": 0,
-    "intervalP95Ms": 49.12,
-    "stuttersPerSecond": 79.92
-  },
-  "margins": {
-    "drawPct": 15,
-    "framePct": 10
-  },
-  "ceiling": {
-    "callsP95": 25,
-    "intervalP95Ms": 68.75
-  },
-  "justification": "p95 is above the vsync floor (captured intervalP95Ms vs modalIntervalMs differ by >1ms), so the frame-time term can see regressions; no stutter term.",
-  "artifacts": [
-    "builds\\verify-artifacts\\perf\\perf-metro-0.json",
-    "builds\\verify-artifacts\\perf\\perf-metro-1.json",
-    "builds\\verify-artifacts\\perf\\perf-metro-2.json"
-  ],
-  "notes": [
-    "Draw-call term: renderer.info.render.frameCalls sampled once per info.frame (render.calls is cumulative in this three version and never resets per frame; frameCalls is incremented at the same site and reset every frame). drawCalls (backend draws) and triangles are recorded in the run artifacts.",
-    "Adaptive DPR: the probe composition pins adaptiveDpr off (no URL switch exists); the perf scenario still fails closed if the drawing buffer changes size.",
-    "Re-baseline 2026-12-05 (13-04): adapter flipped NVIDIA->Intel in headless Chrome; ceiling re-recorded on intel|gen-9|. If the discrete GPU returns, re-record again — never compare across GPUs."
-  ],
-  "rebasedFrom": "nvidia|ampere| (13-01 recording); headless Chrome stopped presenting the discrete GPU mid-session (verified: default/high-performance/d3d11 all select intel|gen-9|, vulkan null adapter) — re-baselined on intel|gen-9| per D-15 recorded re-baseline action"
+  "schema": 2,
+  "adapters": {
+    "intel|gen-9|": {
+      "recordedAt": "2026-12-05T14:43:01.586Z",
+      "source": {
+        "build": "builds/metro",
+        "deploy": "node toolkit/index.js deploy --pristine --from captures/live builds/metro"
+      },
+      "gpu": {
+        "vendor": "intel",
+        "architecture": "gen-9",
+        "device": "",
+        "description": "",
+        "key": "intel|gen-9|",
+        "identified": true,
+        "software": false
+      },
+      "browser": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+      "viewport": {
+        "width": 1280,
+        "height": 720
+      },
+      "drawingBuffer": {
+        "minH": 720,
+        "maxH": 720
+      },
+      "quality": "ultra",
+      "dpr": 1,
+      "headed": false,
+      "driveScript": "title settle -> dismiss story -> prove in-car by W-displacement (>15m/2s; metro spawns on foot so F enters, ampang spawns in-car so F is never pressed) -> hold w 5s -> hold w+a; whenever 2s displacement < 3m, reverse 1.5s and toggle steering (stuck recovery at the spawn connector end wall); camera breadcrumb each second",
+      "captured": {
+        "callsP95": 21,
+        "callsP50": 20,
+        "intervalP95Ms": 62.5,
+        "intervalP50Ms": 31.3,
+        "stuttersPerSecond": 2.54,
+        "trianglesP95": 1060243,
+        "trafficNear150Mean": 3.19,
+        "modalIntervalMs": 31.2
+      },
+      "repeats": 3,
+      "noisePct": {
+        "callsP95": 0,
+        "intervalP95Ms": 49.12,
+        "stuttersPerSecond": 79.92
+      },
+      "margins": {
+        "drawPct": 15,
+        "framePct": 10
+      },
+      "ceiling": {
+        "callsP95": 25,
+        "intervalP95Ms": 68.75
+      },
+      "justification": "p95 is above the vsync floor (captured intervalP95Ms vs modalIntervalMs differ by >1ms), so the frame-time term can see regressions; no stutter term.",
+      "artifacts": [
+        "builds\\verify-artifacts\\perf\\perf-metro-0.json",
+        "builds\\verify-artifacts\\perf\\perf-metro-1.json",
+        "builds\\verify-artifacts\\perf\\perf-metro-2.json"
+      ],
+      "notes": [
+        "Draw-call term: renderer.info.render.frameCalls sampled once per info.frame (render.calls is cumulative in this three version and never resets per frame; frameCalls is incremented at the same site and reset every frame). drawCalls (backend draws) and triangles are recorded in the run artifacts.",
+        "Adaptive DPR: the probe composition pins adaptiveDpr off (no URL switch exists); the perf scenario still fails closed if the drawing buffer changes size.",
+        "Re-baseline 2026-12-05 (13-04): adapter flipped NVIDIA->Intel in headless Chrome; ceiling re-recorded on intel|gen-9|. If the discrete GPU returns, re-record again — never compare across GPUs."
+      ],
+      "rebasedFrom": "nvidia|ampere| (13-01 recording); headless Chrome stopped presenting the discrete GPU mid-session (verified: default/high-performance/d3d11 all select intel|gen-9|, vulkan null adapter) — re-baselined on intel|gen-9| per D-15 recorded re-baseline action"
+    },
+    "nvidia|ampere|": {
+      "recordedAt": "2026-12-05T19:25:54.230Z",
+      "source": {
+        "build": "builds/metro",
+        "deploy": "node toolkit/index.js deploy --pristine --from captures/live builds/metro"
+      },
+      "gpu": {
+        "vendor": "nvidia",
+        "architecture": "ampere",
+        "device": "",
+        "description": "",
+        "key": "nvidia|ampere|",
+        "identified": true,
+        "software": false
+      },
+      "browser": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+      "viewport": {
+        "width": 1280,
+        "height": 720
+      },
+      "drawingBuffer": {
+        "minH": 720,
+        "maxH": 720
+      },
+      "quality": "ultra",
+      "dpr": 1,
+      "headed": false,
+      "driveScript": "title settle -> dismiss story -> prove in-car by W-displacement (>15m/2s; metro spawns on foot so F enters, ampang spawns in-car so F is never pressed) -> hold w 5s -> hold w+a; whenever 2s displacement < 3m, reverse 1.5s and toggle steering (stuck recovery at the spawn connector end wall); camera breadcrumb each second",
+      "captured": {
+        "callsP95": 29,
+        "callsP50": 28,
+        "intervalP95Ms": 16.8,
+        "intervalP50Ms": 16.7,
+        "stuttersPerSecond": 0.1,
+        "trianglesP95": 2163811,
+        "trafficNear150Mean": 6.74,
+        "modalIntervalMs": 16.7
+      },
+      "repeats": 3,
+      "noisePct": {
+        "callsP95": 0,
+        "intervalP95Ms": 0,
+        "stuttersPerSecond": 30
+      },
+      "margins": {
+        "drawPct": 15,
+        "framePct": 10
+      },
+      "ceiling": {
+        "callsP95": 34,
+        "intervalP95Ms": 18.48,
+        "stuttersPerSecond": 0.7
+      },
+      "justification": "p95 frame interval sits at the vsync floor (captured intervalP95Ms 16.8 vs modal 16.7), where the frame-time term cannot see a regression; stutter term added: ceiling.stuttersPerSecond = captured x2 + 0.5.",
+      "artifacts": [
+        "builds\\verify-artifacts\\perf\\perf-metro-0.json",
+        "builds\\verify-artifacts\\perf\\perf-metro-1.json",
+        "builds\\verify-artifacts\\perf\\perf-metro-2.json"
+      ],
+      "notes": [
+        "Draw-call term: renderer.info.render.frameCalls sampled once per info.frame (render.calls is cumulative in this three version and never resets per frame; frameCalls is incremented at the same site and reset every frame). drawCalls (backend draws) and triangles are recorded in the run artifacts.",
+        "Adaptive DPR: the probe composition pins adaptiveDpr off (no URL switch exists); the perf scenario still fails closed if the drawing buffer changes size.",
+        "Per-adapter ceiling (schema 2): this entry is compared only against runs on the same GPU key — never across adapters (D-15). Recording upserts this adapter only; other adapters' entries are preserved untouched."
+      ]
+    }
+  }
 }
