@@ -85,7 +85,7 @@ Declared values (multiples of 4 only):
 | 2xl | 48px | Card grid top margin, shell vertical rhythm |
 | 3xl | 64px | Page/shell outer padding at ≥768px |
 
-Exceptions: interactive buttons use `min-height: 44px` (touch target floor, even though the 44px value is not on the 4-grid by itself — it is `24px` padding block + label line). Card still `border-radius: 4px` (xs). No other off-scale values.
+Exceptions: interactive buttons use `min-height: 44px` (touch target floor, even though the 44px value is not on the 4-grid by itself — it is `24px` padding block + label line). Card still `border-radius: 4px` (xs). Error-state scroll-range floors `padding-bottom: 88px` (single-line docked alert) and `192px` (stacked alert) (A2, 2026-12-05) — structural values that extend the scroll range so every ENTER button can scroll clear of the viewport-docked alert; multiples of 4, not spacing-rhythm tokens. No other off-scale values.
 
 ---
 
