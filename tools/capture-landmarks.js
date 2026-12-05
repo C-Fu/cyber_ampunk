@@ -538,7 +538,12 @@ async function main() {
         // taller than its depth needs a farther stand, and a 60 m stand for it put the camera
         // against its wall. `--close <0>:{height}:{look}:{bearing}` keeps the requested aim and
         // bearing while the distance is derived.
-        const [cd, ch, cl, cb] = close ? close.split(':').map(Number) : [110, 18, -8, 0.3];
+        // batu-foot defaults, tuned 2026-12-05: 55 m due south of the foot aim, camera
+        // 25 m above it looking 5 m below it — far enough to hold statue + gopuram +
+        // piers, close and high enough that the foreground city (the 70 m clearance
+        // ends ~26 m south of the foot) does not swallow the shot. A 110 m stand put
+        // the camera inside a generated tower east of the approach.
+        const [cd, ch, cl, cb] = close ? close.split(':').map(Number) : [55, 25, -5, 0];
         const lb = sized.box;
         const across = lb ? Math.max(lb.size[0], lb.size[2]) : Math.max(spanX, h);
         const cdEff = Number.isFinite(cd) && cd > 0 ? cd : Math.max(h * 1.05, across * 1.2, 45);
