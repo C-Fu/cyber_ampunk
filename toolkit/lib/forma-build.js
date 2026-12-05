@@ -211,9 +211,11 @@ async function formaBuild(flags, pos) {
     let norm;
     try {
       // A station's material plan is authored: forma's per-face material wins where it names
-      // a kit row, and the table bands place whatever is un-matted.
+      // a kit row, and the table bands place whatever is un-matted. A landmark may instead
+      // declare `materialRows` (forma material name -> kit row, applied before the bands);
+      // stations declare `faces`, not `materialRows`, so their path is unchanged.
       const matNames = entry.faces ? entry.faces : null;
-      norm = await normalize({ sources, bands, out: normalizedGlb, matNames });
+      norm = await normalize({ sources, bands, out: normalizedGlb, matNames, materialRows: entry.materialRows || null });
     } catch (e) {
       return fail('normalize', String(e && e.message ? e.message : e));
     }

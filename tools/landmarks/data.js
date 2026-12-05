@@ -27,6 +27,15 @@ const PALETTE = {
   35: 'bag',
   51: 'Material.009',
   22: 'Meshpart26Mtl',
+  // Batu Caves feature rows (LANDMARK-05 gap closure, 2026-12-05), verified against the
+  // overlay kit.json palette: 43 amber-gold emissive (kind 2), 48 green neon (kind 5),
+  // 49 blue sign (kind 5), 53 orange sign (kind 5), 54 purple sign (kind 5), 60 red (kind 5).
+  43: 'truck lights',
+  48: 'Green_Neon',
+  49: 'text1',
+  53: 'text3',
+  54: 'text2',
+  60: 'Material.013',
 };
 
 // STATION_BANDS is the fallback only: the station template names every part's kit row with
@@ -309,9 +318,24 @@ const LANDMARKS = [
     // material primitive's whole corner buffer; unreferenced corners are not triangles.
     lods: [{ node: 'twr_batu_caves', tris: 1150 }],
     placement: { x: -60, z: -830, yOff: 0, scale: 2.2, rotY: 0 },
-    // AUTHORED-model bands, cut in the gaps between the pieces that share the face:
-    //   0..59    rock (plaster): the terraced ridge and cave mouth (faces top at 54), then the
-    //            gold stair ribbon, Murugan, gopuram and rainbow stringers at the foot
+    // Per-part material plan (LANDMARK-05 gap closure): the normalizer assigns a face's kit
+    // row from its forma material name BEFORE the height bands below, so the gold Murugan /
+    // stair piers / gopuram and the rainbow stringers at the foot keep their colours instead
+    // of falling into the foot band (row 0 plaster). Height bands remain the fallback for
+    // everything unmapped (BatuRock ridge/cave, TownLit slabs). Source census of the forma
+    // export (2026-12-05): StairGold 447 tris, StairGreen 112, StairBlue 40, StairPurple 14
+    // exist as primitives; StairRed/StairOrange are declared here but their boxes sit inside
+    // the cave/ridge solid, so the CSG union emits no faces for them (see 12-BATU-CLOSURE.md).
+    materialRows: {
+      StairGold: 43,
+      StairRed: 60,
+      StairOrange: 53,
+      StairGreen: 48,
+      StairBlue: 49,
+      StairPurple: 54,
+    },
+    // AUTHORED-model bands (fallback for unmapped materials only):
+    //   0..59    rock (plaster): the terraced ridge and cave mouth (faces top at 54)
     //   59..60   a 1 m seam between the rock tops and the first lit block
     //   60..110  the hill town: the lit-room blocks standing on the terraces, tops 56..78 m
     // NOT one of the neon bands: a large emissive face owns the frame's bloom and washes out

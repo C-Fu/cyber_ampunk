@@ -67,8 +67,15 @@ async function main() {
   }
 
   const normalized = path.join(BUILD, `${name}.normalized.glb`);
-  const n = await normalize({ sources, bands: l.palette, out: normalized });
+  const n = await normalize({ sources, bands: l.palette, out: normalized, materialRows: l.materialRows || null });
   steps.push({ step: 'normalize', ok: true, nodes: n.report.nodes.map((x) => ({ name: x.name, tris: x.tris })), matid: n.report.matid });
+  if (l.materialRows) {
+    // A declared feature material with no faces in the forma source must be loud here, not
+    // silently plastered in the kit (the deployed-kit gate, tools/check-batu-caves.js, is
+    // the fail-closed authority; this step names the same gap at build time).
+    const mr = n.report.matid.materialRows || { declared: l.materialRows, seen: {}, missing: Object.keys(l.materialRows) };
+    steps.push({ step: 'material-rows', ok: mr.missing.length === 0, declared: mr.declared, seen: mr.seen, missing: mr.missing });
+  }
 
   const optDir = l.source === name ? path.join('assets-src', 'landmarks') : path.join('assets-src', 'klcc');
   const opt = path.join(optDir, `${l.source}.opt.glb`);

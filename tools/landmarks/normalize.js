@@ -1,13 +1,16 @@
 // forma GLB → kit node normalizer. Reads one or more forma exports, keeps their
 // primitives, drops every material, renames the nodes to `<name>` / `<name>_lod1`, and
-// writes `_MATID` from the palette-band partition (band = [minY, maxY, kitPaletteIndex],
-// matched on each TRIANGLE's centroid y in MODEL space). Output is one scene, one mesh per
-// LOD, one buffer, byte-deterministic (dedup only — meshopt/quantize stay in merge).
-// Uses @gltf-transform only; NEVER imports forma.
+// writes `_MATID` per TRIANGLE, in this precedence: an explicit source face row, then a
+// per-landmark `materialRows` entry for the primitive's forma material name, then the
+// palette-band partition (band = [minY, maxY, kitPaletteIndex], matched on each triangle's
+// centroid y in MODEL space) as the fallback for unmapped materials. Output is one scene,
+// one mesh per LOD, one buffer, byte-deterministic (dedup only — meshopt/quantize stay
+// in merge). Uses @gltf-transform only; NEVER imports forma.
 //
 //   node tools/landmarks/normalize.js --manifest
 //   node tools/landmarks/normalize.js --src builds/landmarks/x.raw.glb --name twr_x
 //        [--lod1 builds/landmarks/x-lod1.raw.glb] --bands "0,166,0;166,197,1" --out ...
+//        [--material-rows "StairGold:43;StairGreen:48"]
 //   node tools/landmarks/normalize.js --selftest
 // Exit codes: 0 ok, 1 a check failed, 2 harness error.
 const fs = require('node:fs');
@@ -21,6 +24,17 @@ const { LANDMARKS } = require('./data.js');
 const { exportStrict } = require('./forma.js');
 
 const io = () => new NodeIO();
+
+function parseMaterialRows(s) {
+  const out = {};
+  for (const part of String(s || '').split(';').map((x) => x.trim()).filter(Boolean)) {
+    const i = part.lastIndexOf(':');
+    const row = Number(part.slice(i + 1));
+    if (i <= 0 || !Number.isFinite(row)) throw new Error(`bad material row "${part}" (want Name:row)`);
+    out[part.slice(0, i)] = row;
+  }
+  return out;
+}
 
 function parseBands(s) {
   return String(s || '')
@@ -72,12 +86,21 @@ function triCount(doc, primitive) {
 // `matNames`: optional { name: kitPaletteIndex } map - when given, every SOURCE NODE takes the
 // kit row its `nodeName` names (a per-row root: `S_name` -> 22) instead of the y-band of its
 // centroid. This is the only way to place two materials at the same height.
+// `materialRows`: optional { formaMaterialName: kitPaletteIndex } map (a landmark's
+// `materialRows` table entry). A primitive whose material name is mapped takes that kit row
+// for every one of its triangles, before the height-band fallback; unmapped materials keep
+// the band. Unlike `matNames` this does NOT widen `_MATID` to VEC4 (the deployed scalar
+// form is preserved). The report lists declared-vs-seen mapped materials
+// (`report.matid.materialRows.missing`) so a declared feature material with no faces in the
+// source is visible in the build output instead of silently plastering.
 // `sources[i].materialMark`: optional material name whose primitive is the source's own geometry
 // (a per-row root export; primitives of the other material names are skipped).
-async function normalize({ sources, bands, out, matNames }) {
+async function normalize({ sources, bands, out, matNames, materialRows }) {
   // Row table lookup: first by the source NODE name, then by the forma material name.
   const rowOfNode = (nodeName) => (matNames ? matNames[nodeName] : undefined);
   const rowOf = (name) => (matNames ? matNames[name] : undefined);
+  const materialRowOf = (name) => (materialRows && name ? materialRows[name] : undefined);
+  const seenMaterialRows = {};
   const doc = new Document();
   const scene = doc.createScene('kit');
   const buffer = doc.createBuffer('landmarks');
@@ -104,6 +127,9 @@ async function normalize({ sources, bands, out, matNames }) {
   const baseByNode = new Map();
   let firstByMark = false;
   let trisWritten = 0;
+  // Per-node triangle count for the sequential (non-shared) index stream: a second LOD
+  // node must restart its corner offsets at 0, which the global `trisWritten` did not.
+  const nodeTrisWritten = new Map();
   const comps = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
   for (const src of sources) {
     const rowFace = src.row ? rowOfNode(src.row) : undefined;
@@ -173,9 +199,15 @@ async function normalize({ sources, bands, out, matNames }) {
       if (process.env.LM_DEBUG) process.stderr.write(`SRC ${src.row} anchor=${anchorTris} limit=${srcTriLimit} all=${triAll}\n`);
       const triCountP = srcTriLimit !== null ? Math.min(triAll, srcTriLimit) : (anchorTris > 0 && triAll >= anchorTris ? triAll - anchorTris : triAll);
       // Classify each primitive: the source NODE's row when the row table names it (a per-row
-      // root export), else the forma material name, else the y-band of each triangle's centroid
-      // (the table band plan places anything un-matted, e.g. a part inside an add() chain).
-      const face = src.face !== undefined ? Number(src.face) : (rowFace !== undefined ? rowFace : faceMatid(p, rowOf));
+      // root export), else the landmark's materialRows entry for this primitive's forma
+      // material name, else the matNames material lookup, else the y-band of each triangle's
+      // centroid (the table band plan places anything un-matted, e.g. a part inside an add()
+      // chain, and unmapped materials of a materialRows landmark).
+      const primMaterial = p.getMaterial();
+      const primMaterialName = primMaterial ? primMaterial.getName() : null;
+      const matRow = materialRowOf(primMaterialName);
+      if (matRow !== undefined) seenMaterialRows[primMaterialName] = (seenMaterialRows[primMaterialName] || 0) + triCountP;
+      const face = src.face !== undefined ? Number(src.face) : (rowFace !== undefined ? rowFace : (matRow !== undefined ? matRow : faceMatid(p, rowOf)));
       const matids = new Float32Array(n);
       for (let v = 0; v < n; v++) matids[v] = -1;
       for (let t = 0; t < triCountP; t++) {
@@ -191,9 +223,12 @@ async function normalize({ sources, bands, out, matNames }) {
         }
         matids[ia] = matid; matids[ib] = matid; matids[ic] = matid;
         // Shared-name sources (a station's row roots) concatenate into one primitive with one
-        // index stream offset by `vertexBase`; a single source keeps the exact input indices.
+        // index stream offset by `vertexBase`. A non-shared source gets ONLY the sequential
+        // stream below: pushing the input indices here as well drew every triangle twice and
+        // scrambled the first copy against the prim-grouped corner stream (the non-station
+        // rebuild corruption recorded in 12-VERIFICATION.md §3). The shared/station path is
+        // unchanged by design (its duplicate stream is a separate, out-of-scope defect).
         if (shared) merged.index.push(vertexBase + ia, vertexBase + ib, vertexBase + ic);
-        else merged.index.push(ia, ib, ic);
       }
       // A vertex no (indexed) triangle uses still needs a defined band.
       for (let v = 0; v < n; v++) if (matids[v] < 0) matids[v] = bandFor(bands, p.getAttribute('POSITION').getElement(v, [])[1]);
@@ -211,12 +246,15 @@ async function normalize({ sources, bands, out, matNames }) {
           merged._MATID.push(matids[v]);
         }
       }
-      // Sequential re-index over the de-duplicated corner stream.
-      const corners = trisWritten * 3;
+      // Sequential re-index over the de-duplicated corner stream. Shared (station row)
+      // sources keep the historical global offset; every other source offsets within its
+      // OWN node's corner stream, so a lod1 node does not inherit lod0's offset.
+      const corners = (shared ? trisWritten : (nodeTrisWritten.get(src.nodeName) || 0)) * 3;
       for (let k = 0; k < triCountP * 3; k++) merged.index.push(corners + k);
       vertexBase += n;
       baseByNode.set(src.nodeName, vertexBase);
       trisWritten += triCountP;
+      nodeTrisWritten.set(src.nodeName, (nodeTrisWritten.get(src.nodeName) || 0) + triCountP);
       const dist = new Map();
       for (let t = 0; t < triCountP; t++) {
         const ia = idxArr ? idxArr[t * 3] : t * 3;
@@ -279,6 +317,13 @@ async function normalize({ sources, bands, out, matNames }) {
 
   await doc.transform(dedup());
   report.materials = doc.getRoot().listMaterials().length;
+  if (materialRows) {
+    report.matid.materialRows = {
+      declared: { ...materialRows },
+      seen: { ...seenMaterialRows },
+      missing: Object.keys(materialRows).filter((k) => !seenMaterialRows[k]),
+    };
+  }
 
   fs.mkdirSync(path.dirname(out), { recursive: true });
   await io().write(out, doc);
@@ -322,6 +367,16 @@ async function selftest() {
   const banded = Object.keys(r1.report.matid.distribution).includes('46');
   results.push(assert('band partition produced a non-zero matid', banded));
   results.push(assert('byte-identical on second run', fs.readFileSync(out1).equals(fs.readFileSync(out2))));
+  // Per-material rows beat the height bands (the Batu Caves foot case: a mapped material
+  // below the first band boundary must not fall back to plaster), and a declared material
+  // with no faces in the source is REPORTED missing, never silently dropped.
+  const out3 = path.join(dir, 'n3.glb');
+  const r3 = await normalize({ sources: [{ file: ra.outGlb, nodeName: 'twr_selftest' }], bands, out: out3, materialRows: { x: 43, nope: 48 } });
+  const dist3 = r3.report.matid.distribution;
+  results.push(assert('materialRows maps material x to row 43 (not its band)', dist3['43'] > 0 && dist3['0'] === undefined));
+  results.push(assert('materialRows reports a declared-but-absent material as missing',
+    JSON.stringify(r3.report.matid.materialRows.missing) === JSON.stringify(['nope'])
+    && r3.report.matid.materialRows.seen.x > 0));
   fs.rmSync(dir, { recursive: true, force: true });
   return results.every(Boolean);
 }
@@ -340,12 +395,13 @@ async function main() {
   const lod1 = arg('--lod1', l.lod1Script ? `builds/landmarks/${path.basename(l.lod1Script, '.forma')}.raw.glb` : null);
   const out = arg('--out', `builds/landmarks/${name}.normalized.glb`);
   const bands = parseBands(arg('--bands', (l.palette || []).map((b) => b.join(',')).join(';')));
+  const materialRows = arg('--material-rows', null) ? parseMaterialRows(arg('--material-rows', null)) : (l.materialRows || null);
   const sources = [{ file: src, nodeName: name }];
   if (lod1 && fs.existsSync(lod1)) sources.push({ file: lod1, nodeName: `${name}_lod1` });
-  const r = await normalize({ sources, bands, out });
+  const r = await normalize({ sources, bands, out, materialRows });
   console.log(JSON.stringify({ ok: true, verdict: 'PASS', out, ...r.report }));
 }
 
-module.exports = { normalize, parseBands, bandFor, faceMatid };
+module.exports = { normalize, parseBands, parseMaterialRows, bandFor, faceMatid };
 
 if (require.main === module) main().catch((e) => { console.error('HARNESS ERROR:', e); process.exit(2); });
