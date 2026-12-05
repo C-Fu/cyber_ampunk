@@ -12,7 +12,7 @@
 // `-context.png` instead — it never invents a view.
 //
 // Usage: node tools/capture-landmarks.js --build builds/ampang --expect twr_kl_tower
-//          [--map ampang] [--out builds/verify-artifacts/landmarks]
+//          [--map ampang] [--out builds/verify-artifacts/landmarks] [--pose batu-foot]
 // Exit codes: 0 every expected landmark has a PNG and the boot markers passed,
 //             1 a landmark is missing a PNG / the boot failed, 2 harness error.
 const fs = require('node:fs');
@@ -223,6 +223,13 @@ async function main() {
   // `--close-look` metres. The wide shot proves the whole landmark in the live frame; the close
   // shot proves the detail (a sign, a flight of stairs) reads at the scale a driver meets it.
   const close = String(arg('--close', ''));
+  // Named evidence poses. `batu-foot` (LANDMARK-05): a foot-level shot on Batu Caves' south
+  // approach, aimed at the authored foot pieces (Murugan statue, stair piers, gopuram,
+  // rainbow stringers — model x≈5, height≈12, z≈20 in deployed kit units, scaled by the
+  // placement) instead of the placement centre, so the gold/rainbow rows are judged at the
+  // scale a driver meets them. Reuses the close-shot machinery below; writes
+  // `landmark-<name>-foot.png`. Explicit --close/--aim still win over the pose defaults.
+  const pose = String(arg('--pose', ''));
   if (!expect.length) { console.error('usage: node tools/capture-landmarks.js --build <dir> --expect a,b,c'); return 2; }
   if (!fs.existsSync(build)) { console.error(`HARNESS ERROR: build dir not found: ${build}`); return 2; }
   fs.mkdirSync(outDir, { recursive: true });
@@ -524,13 +531,14 @@ async function main() {
       shots[shots.length - 1].hudHidden = hid;
       // Close approach (opt-in per run): the same live camera, moved in along the landmark's
       // viewing bearing, aimed at the stated height — the detail a driver actually meets.
-      if (close) {
+      const batuFoot = pose === 'batu-foot' && name === 'twr_batu_caves';
+      if (close || batuFoot) {
         // The close approach is framed from the landmark's REAL placed extents (its world box
         // from the live lod0 geometry × the instance), not from a fixed metre count: a mall
         // taller than its depth needs a farther stand, and a 60 m stand for it put the camera
         // against its wall. `--close <0>:{height}:{look}:{bearing}` keeps the requested aim and
         // bearing while the distance is derived.
-        const [cd, ch, cl, cb] = close.split(':').map(Number);
+        const [cd, ch, cl, cb] = close ? close.split(':').map(Number) : [110, 18, -8, 0.3];
         const lb = sized.box;
         const across = lb ? Math.max(lb.size[0], lb.size[2]) : Math.max(spanX, h);
         const cdEff = Number.isFinite(cd) && cd > 0 ? cd : Math.max(h * 1.05, across * 1.2, 45);
@@ -541,6 +549,14 @@ async function main() {
         if (aim) {
           const [ax, ay, az] = String(aim).split(':').map(Number);
           if ([ax, ay, az].every(Number.isFinite)) { target2.x = ax; target2.y = ay; target2.z = az; }
+        } else if (batuFoot) {
+          // Foot centre in world units: placement + the deployed-model foot box centre
+          // (x 5, height 12, z 20) at the placement scale — between the gopuram (z 20..24)
+          // and the piers/statue (z 14..20), at stringer height.
+          const s = p.scale || 1;
+          target2.x = p.x + 5 * s;
+          target2.y = groundY + 12 * s;
+          target2.z = p.z + 20 * s;
         }
         let near = { camera: null, reason: 'close not attempted' };
         try {
@@ -551,9 +567,9 @@ async function main() {
             bearing: Number.isFinite(cb) ? cb : wideBearing,
           });
         } catch (e) { near = { camera: null, reason: String(e && e.message ? e.message : e) }; }
-        const closeFile = path.join(outDir, `landmark-${name}-close.png`);
+        const closeFile = path.join(outDir, batuFoot ? `landmark-${name}-foot.png` : `landmark-${name}-close.png`);
         await page.screenshot({ path: closeFile, animations: 'disabled' });
-        shots[shots.length - 1].close = { file: closeFile, camera: near.camera, frame: near };
+        shots[shots.length - 1].close = { file: closeFile, camera: near.camera, frame: near, ...(pose ? { pose } : {}) };
       }
       // Liveness proof, read AFTER the shot: the live render loop has drawn N frames since boot and
       // the scene it drew has M objects. A shot with frames=0 is not a frame of this app.
