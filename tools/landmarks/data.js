@@ -239,6 +239,12 @@ const LANDMARKS = [
       [10.1, 12.1, 46],
       [12.1, 13, 47],
     ],
+    // Phase 13 (D-14): kind-5 rows 46/47 render CONSTANT (the white slab in
+    // led-breath/before.png). Recolour the lit materials onto kind-2 rows so
+    // the LED carries cyan/magenta colour plus the engine breath (instance 3
+    // period 6.73s). Per-material rows beat the height bands (normalizer
+    // precedence); structure stays on the bands (plaster 0).
+    materialRows: { structure: 0, neon_blue: 15, neon_cyan: 15, neon_pink: 17 },
     // The deck spans x -192..-108 at z -230 (84 m long, 15 m wide), so the plaza that keeps the
     // generated city off it must be wider than the deck, not a point: `clearance: 55` cut the
     // footprint down to 55 m around the centre and left generated towers standing on the deck
@@ -392,8 +398,14 @@ const KIT_EXTRAS = [
   },
 ];
 
+// Landmarks only, deliberately: pack's landmark-class test is byName() truthiness
+// (check-landmarks resolveLandmarks), so KIT_EXTRAS must NOT be searchable here —
+// they are kit towers, not landmarks. build.js looks extras up itself.
 function byName(name) {
-  return LANDMARKS.find((l) => l.name === name) || KLCC_TOWERS.find((t) => t.name === name) || KIT_EXTRAS.find((t) => t.name === name) || null;
+  return LANDMARKS.find((l) => l.name === name) || KLCC_TOWERS.find((t) => t.name === name) || null;
+}
+function extraByName(name) {
+  return KIT_EXTRAS.find((t) => t.name === name) || null;
 }
 
 // Every landmark the table is responsible for, in table order (the twins first: they are
@@ -438,9 +450,8 @@ function placements() {
 // Every entry's persisted model-unit GLB (assets-src). Landmarks live under `landmarks/`;
 // the KLCC twins share ONE GLB under `klcc/`.
 function sourceFiles() {
-  const files = LANDMARKS.map((l) => path.posix.join('assets-src', 'landmarks', `${l.source}.opt.glb`));
-  // KIT_EXTRAS sources are dormant (D-10b): the pack landmark gate rejects a
-  // non-landmark twr_ tower, so twr_tree is built/measured but not merged.
+  const files = LANDMARKS.map((l) => path.posix.join('assets-src', 'landmarks', `${l.source}.opt.glb`))
+    .concat(KIT_EXTRAS.map((l) => path.posix.join('assets-src', 'landmarks', `${l.source}.opt.glb`)));
   const twins = [...new Set(KLCC_TOWERS.map((t) => t.model))]
     .map((s) => path.posix.join('assets-src', 'klcc', `${s}.opt.glb`))
     .filter((f) => fs.existsSync(f));
@@ -482,6 +493,7 @@ module.exports = {
   allNames,
   kitEntry,
   entryNames,
+  extraByName,
   placements,
   assets,
   sourceFiles,

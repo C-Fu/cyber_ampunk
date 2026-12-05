@@ -12,7 +12,7 @@ const { KHRMeshQuantization, EXTMeshoptCompression } = require('@gltf-transform/
 const { weld, dedup } = require('@gltf-transform/functions');
 const { MeshoptEncoder, MeshoptDecoder } = require('meshoptimizer');
 
-const { LANDMARKS, byName } = require('./data.js');
+const { LANDMARKS, byName, extraByName } = require('./data.js');
 const { exportStrict } = require('./forma.js');
 const { normalize } = require('./normalize.js');
 // The landmark triangle budget has ONE definition, shared with the admission gate, and so has
@@ -48,7 +48,7 @@ async function main() {
     console.error(`usage: node tools/landmarks/build.js --name <${LANDMARKS.map((l) => l.name).join('|')}>`);
     process.exit(2);
   }
-  const l = byName(name);
+  const l = byName(name) || extraByName(name);
   if (!l || !l.script) { console.error(`ERROR: "${name}" is not a forma-authored landmark in tools/landmarks/data.js`); process.exit(1); }
 
   fs.mkdirSync(BUILD, { recursive: true });

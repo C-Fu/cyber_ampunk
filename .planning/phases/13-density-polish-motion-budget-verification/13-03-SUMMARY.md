@@ -56,6 +56,14 @@
 - **D-10b tree gap** (above): no trees ship; slot stays empty with the measured cost on record.
 - **D-09/D-05 audio:** deferred per D-13 (measured traffic only).
 
+> **Correction (13-04, Rule 1):** the D-10b outcome above was caused by this plan's own
+> `byName()` extension to KIT_EXTRAS — pack's landmark-class test is `byName()` truthiness,
+> so extras became "landmarks" and failed resolution. Reverting `byName` to landmarks-only
+> (build.js uses its own `extraByName`) restores pack semantics with the tree merged:
+> `TREES=true` again, 197 trees placed, pack/landmarks/perf all PASS. The D-10b record
+> above is retained as the history of that (self-inflicted) gate failure; the shipped
+> state is the tree present. See 13-04-SUMMARY.
+
 ## Verification
 
 - `node tools/check-density.js` → PASS (buildings/districts/adjacency, prop exclusions/bands/caps, wires); `--buildings --build builds/ampang` PASS on deployed copy; `--self-check` PASS 6/6

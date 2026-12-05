@@ -44,7 +44,7 @@ function entrySet() {
   }
   // Entry names plus their LOD node names (`<name>_lod1`, `<name>_lod2`, ...) — the
   // normalized GLB carries both nodes, and both are legal kit names.
-  const base = KLCC_TOWERS.map((t) => t.name).concat(LANDMARKS.map((l) => l.name)); // KIT_EXTRAS dormant (D-10b, see data.js)
+  const base = KLCC_TOWERS.map((t) => t.name).concat(LANDMARKS.map((l) => l.name)).concat(KIT_EXTRAS.map((l) => l.name));
   const out = [];
   for (const n of base) out.push(n, `${n}_lod1`, `${n}_lod2`);
   return out;
@@ -96,7 +96,7 @@ async function main() {
           hull: [[-15, 0, -15, 15, 15, 15]],
           lods: [{ node: 'twr_cube', tris: 12 }, { node: 'twr_cube_lod1', tris: 12 }, { node: 'twr_cube_lod2', tris: 12 }],
         }]
-      : KLCC_TOWERS.concat(LANDMARKS).map(kitEntry); // KIT_EXTRAS dormant (D-10b)
+      : KLCC_TOWERS.concat(LANDMARKS).concat(KIT_EXTRAS).map(kitEntry);
   const names = entrySet();
   const byName = new Map(entries.map((e) => [e.name, e]));
 

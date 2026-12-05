@@ -715,7 +715,7 @@ function buildPlacements(map, roadGraph) {
   // Trees (D-10a): reserved BEFORE props (props keep 2.5m clear). One tree per
   // 30m alternating sides on avenue/boulevard roads, kerb band. TREES=false is
   // the D-10b fallback when the budget proof fails (see 13-03 Task 3).
-  const TREES = false; // D-10b: tree measured budget-viable (116 tris, perf PASS) but the pack landmark gate rejects a non-landmark twr_ tower; see 13-03-SUMMARY
+  const TREES = true; // restored 13-04: D-10b was caused by a byName() extension bug (pack landmark test), fixed in data.js
   const treeIdx = TREES ? kitOverlaySigns.towers.findIndex((t) => t.name === 'twr_tree') : -1;
   if (TREES && treeIdx < 0) throw new Error('twr_tree missing from overlay kit.json towers[] — build it first: node tools/landmarks/build.js --name twr_tree');
   if (TREES) {
