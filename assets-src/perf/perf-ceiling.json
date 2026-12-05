@@ -2,6 +2,7 @@
   "schema": 2,
   "adapters": {
     "intel|gen-9|": {
+      "keyGranularity": "legacy-keyed: device and description were empty at record time in this Chromium, so this key (intel|gen-9|) cannot distinguish two same-architecture Intel parts (e.g. HD 530 vs 630 would share it). Selection is exact string equality; re-record on a browser reporting device/description to tighten the key. Never compare across keys (D-15).",
       "recordedAt": "2026-12-05T14:43:01.586Z",
       "source": {
         "build": "builds/metro",
@@ -67,6 +68,7 @@
       "rebasedFrom": "nvidia|ampere| (13-01 recording); headless Chrome stopped presenting the discrete GPU mid-session (verified: default/high-performance/d3d11 all select intel|gen-9|, vulkan null adapter) — re-baselined on intel|gen-9| per D-15 recorded re-baseline action"
     },
     "nvidia|ampere|": {
+      "keyGranularity": "legacy-keyed: device and description were empty at record time in this Chromium, so this key (nvidia|ampere|) cannot distinguish two Ampere parts (e.g. RTX 3070 vs 3090 would share it). Selection is exact string equality; re-record on a browser reporting device/description to tighten the key (new keys append a non-empty description). Never compare across keys (D-15).",
       "recordedAt": "2026-12-05T19:25:54.230Z",
       "source": {
         "build": "builds/metro",

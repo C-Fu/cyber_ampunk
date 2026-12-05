@@ -426,12 +426,29 @@ const PERF_DRIVE_SCRIPT = 'title settle -> dismiss story -> prove in-car by W-di
 
 function isSoftwareAdapter(info) {
   if (!info) return false;
-  return /swiftshader|llvmpipe|softpipe|cpu/i.test(`${info.architecture || ''} ${info.description || ''}`);
+  // CR-03: test ALL FOUR adapter.info fields. A SwiftShader-class adapter
+  // reporting through `device` or `vendor` (previously untested) must not
+  // pass the gpuNotSoftware marker and be compared against hardware pacing.
+  return /swiftshader|llvmpipe|softpipe|cpu adapter|software/i.test(
+    `${info.vendor || ''} ${info.architecture || ''} ${info.device || ''} ${info.description || ''}`);
+}
+
+function gpuIdentifiedOf(info) {
+  // CR-04: empty strings satisfy `!== undefined`, so "||" was a legal key.
+  // vendor + architecture must be non-empty for the adapter to be identified.
+  return !!(info && String(info.vendor || '').trim() && String(info.architecture || '').trim());
 }
 
 function gpuKeyOf(info) {
   if (!info) return null;
-  return `${info.vendor || ''}|${info.architecture || ''}|${info.device || ''}`;
+  // CR-04: the key is vendor|architecture|device, extended with description
+  // WHEN the adapter reports one. Recorded entries whose description was
+  // empty at record time keep their legacy key exactly (no invented field);
+  // adapters that do report a description key apart from same-arch parts
+  // that report none. The residual ambiguity (same vendor+architecture,
+  // empty device+description in this Chromium) is recorded per entry.
+  const base = `${info.vendor || ''}|${info.architecture || ''}|${info.device || ''}`;
+  return info.description ? `${base}|${info.description}` : base;
 }
 
 // The gpuNotSoftware marker as a pure function (tools/check-perf-gate.js feeds it
@@ -464,8 +481,8 @@ function meanOf(values) {
 // Schema 2 is per-adapter: { schema: 2, adapters: { "<gpuKey>": entry } }.
 // A legacy schema-1 file (top level is the sole entry) is still accepted and
 // normalised to the same shape — callers never know the difference. Every
-// entry is validated at load (numeric ceiling terms, ceiling >= captured per
-// term — tamper refusal, adapter key matches its contract key); selection
+// entry is validated at load (ceiling recomputed from captured + margins —
+// derivation tamper refusal, adapter key matches its contract key); selection
 // against the run's own GPU key happens in selectPerfCeiling, so a run is
 // only ever compared against the ceiling recorded on ITS adapter (D-15:
 // never compare across GPUs).
@@ -485,12 +502,39 @@ function validatePerfCeilingEntry(entry, label) {
   if (!c || typeof c.callsP95 !== 'number' || typeof c.intervalP95Ms !== 'number' || !entry.gpu || typeof entry.gpu.key !== 'string') {
     return `insufficient: ceiling malformed: ${label} (needs ceiling.callsP95, ceiling.intervalP95Ms, gpu.key)`;
   }
-  const cap = entry.captured || {};
-  if (typeof cap.callsP95 === 'number' && c.callsP95 < cap.callsP95) {
-    return `insufficient: ceiling.callsP95 (${c.callsP95}) is below captured.callsP95 (${cap.callsP95}) for adapter ${entry.gpu.key} — refusing a tampered ceiling`;
+  // CR-01: recompute the expected ceiling from captured + margins and refuse
+  // any entry whose ceiling differs. The old check only refused a ceiling
+  // BELOW captured, so raising limits x10, deleting `captured`, or deleting
+  // the stutter term all validated. The derivation (mirrors the recorder in
+  // tools/check-perf-budget.js): calls = ceil(captured x 1.15), frame =
+  // round2(captured x 1.10), margins exactly {drawPct:15, framePct:10}, and
+  // the stutter term present iff the p95 sits at the vsync floor
+  // (|intervalP95 - modal| <= 1), valued round2(captured x 2 + 0.5).
+  const cap = entry.captured;
+  const m = entry.margins;
+  const num = (v) => typeof v === 'number' && Number.isFinite(v);
+  if (!cap || !num(cap.callsP95) || !num(cap.intervalP95Ms) || !num(cap.stuttersPerSecond) || !num(cap.modalIntervalMs)) {
+    return `insufficient: ceiling ${entry.gpu.key} does not match its recorded derivation — captured.callsP95/intervalP95Ms/stuttersPerSecond/modalIntervalMs must all be numeric (refusing a tampered ceiling)`;
   }
-  if (typeof cap.intervalP95Ms === 'number' && c.intervalP95Ms < cap.intervalP95Ms) {
-    return `insufficient: ceiling.intervalP95Ms (${c.intervalP95Ms}) is below captured.intervalP95Ms (${cap.intervalP95Ms}) for adapter ${entry.gpu.key} — refusing a tampered ceiling`;
+  if (!m || m.drawPct !== 15 || m.framePct !== 10) {
+    return `insufficient: ceiling ${entry.gpu.key} does not match its recorded derivation — margins must be exactly {drawPct:15, framePct:10}, got ${JSON.stringify(m)} (refusing a tampered ceiling)`;
+  }
+  const expectCalls = Math.ceil(cap.callsP95 * 1.15);
+  if (c.callsP95 !== expectCalls) {
+    return `insufficient: ceiling ${entry.gpu.key} does not match its recorded derivation — ceiling.callsP95 ${c.callsP95} != ceil(captured.callsP95 ${cap.callsP95} x 1.15) = ${expectCalls} (refusing a tampered ceiling)`;
+  }
+  const expectInterval = round2(cap.intervalP95Ms * 1.10);
+  if (round2(c.intervalP95Ms) !== expectInterval) {
+    return `insufficient: ceiling ${entry.gpu.key} does not match its recorded derivation — ceiling.intervalP95Ms ${c.intervalP95Ms} != round2(captured.intervalP95Ms ${cap.intervalP95Ms} x 1.10) = ${expectInterval} (refusing a tampered ceiling)`;
+  }
+  const atVsyncFloor = Math.abs(cap.intervalP95Ms - cap.modalIntervalMs) <= 1;
+  if (atVsyncFloor) {
+    const expectStutter = round2(cap.stuttersPerSecond * 2 + 0.5);
+    if (!num(c.stuttersPerSecond) || round2(c.stuttersPerSecond) !== expectStutter) {
+      return `insufficient: ceiling ${entry.gpu.key} does not match its recorded derivation — captured p95 sits at the vsync floor so ceiling.stuttersPerSecond must be round2(captured.stuttersPerSecond ${cap.stuttersPerSecond} x 2 + 0.5) = ${expectStutter}, got ${c.stuttersPerSecond} (refusing a tampered ceiling)`;
+    }
+  } else if (c.stuttersPerSecond !== undefined) {
+    return `insufficient: ceiling ${entry.gpu.key} does not match its recorded derivation — captured p95 is above the vsync floor so no stutter term may be recorded, got ceiling.stuttersPerSecond ${c.stuttersPerSecond} (refusing a tampered ceiling)`;
   }
   return null;
 }
@@ -593,7 +637,9 @@ async function readGpuAdapter(page) {
       const i = adapter.info || {};
       return {
         vendor: i.vendor || '', architecture: i.architecture || '', device: i.device || '', description: i.description || '',
-        identified: adapter.info != null && (i.vendor !== undefined || i.architecture !== undefined || i.device !== undefined),
+        // CR-04: empty vendor/architecture is unidentified ("" !== undefined
+        // used to make "||" a legal identified adapter).
+        identified: !!(String(i.vendor || '').trim() && String(i.architecture || '').trim()),
       };
     } catch (e) { return null; }
   }).catch(() => null);
@@ -635,9 +681,19 @@ async function runPerfScenario(page, servePort, screenshotDir, opts, collector, 
   // Ceiling evidence: missing/malformed/tampered ceiling fails before the drive.
   // The file is per-adapter (schema 2); the entry for THIS run's GPU is
   // selected once the adapter is known — never compared across GPUs (D-15).
+  // CR-02: the perf scenario's contract is comparison against a ceiling, so
+  // no ceiling means `insufficient:` FAIL — never a PASS on evidence markers
+  // alone. The ONLY ceiling-less mode is the explicit baseline recorder
+  // (opts.recordBaseline === true), which verify() verdicts MEASUREMENT,
+  // never PASS.
   let ceilingData = null;
   let ceilingDoc = null;
   let selectedAdapterKey = null;
+  if (!opts.ceiling && opts.recordBaseline !== true) {
+    errors.push('insufficient: no ceiling supplied — the perf scenario compares against a recorded ceiling; a ceiling-less run is measurement-only and can never PASS (pass opts.ceiling, or opts.recordBaseline for the baseline recorder)');
+    Object.assign(markers, { booted: false, probeLive: false, rendererFound: false, gpuIdentified: false, gpuNotSoftware: false, inCar: false, windowComplete: false, travelled: false, speedValid: false, resolutionStable: false, noPageErrors: false, ceilingPresent: false, sameGpu: false, drawCallsWithinCeiling: false, frameP95WithinCeiling: false });
+    return failPerf();
+  }
   if (opts.ceiling) {
     const loaded = loadPerfCeiling(opts.ceiling);
     if (loaded.error) {
@@ -665,7 +721,7 @@ async function runPerfScenario(page, servePort, screenshotDir, opts, collector, 
   const applyGpu = (info) => {
     gpuInfo = info;
     perf.software = isSoftwareAdapter(info);
-    perf.gpu = info ? { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description, key: gpuKeyOf(info), identified: info.identified === true } : null;
+    perf.gpu = info ? { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description, key: gpuKeyOf(info), identified: gpuIdentifiedOf(info) } : null;
   };
   applyGpu(gpuInfo);
   if (ceilingDoc && gpuInfo && gpuInfo.identified) {
@@ -708,7 +764,7 @@ async function runPerfScenario(page, servePort, screenshotDir, opts, collector, 
   const vp = page.viewportSize ? page.viewportSize() : null;
   perf.viewport = vp ? { width: vp.width, height: vp.height } : null;
 
-  const gpuIdentified = !!(gpuInfo && gpuInfo.identified);
+  const gpuIdentified = gpuIdentifiedOf(gpuInfo);
   const gpuNotSoftware = gpuNotSoftwareMarker(gpuInfo, opts.allowSoftware);
 
   if (ceilingDoc) {
@@ -905,7 +961,13 @@ async function runPerfScenario(page, servePort, screenshotDir, opts, collector, 
   const windowComplete = spanS >= seconds && stamps.length >= seconds * 20;
   const travelled = travelledM >= 150;
   const speedValid = meanSpeedMps >= 6;
-  const resolutionStable = minH != null && maxH != null && minH > 0 && maxH / minH <= 1.02;
+  // WR-06(a): absolute buffer dims, not ratio-only — a stable 480p buffer
+  // must not pass against a ceiling recorded at 720p. When a ceiling entry
+  // is selected its recorded drawingBuffer is the expectation; the recorder
+  // (no ceiling) pins the 720p viewport, so 720 is the expectation there.
+  const expectBufH = ceilingData && ceilingData.drawingBuffer && typeof ceilingData.drawingBuffer.minH === 'number'
+    ? ceilingData.drawingBuffer.minH : 720;
+  const resolutionStable = minH === expectBufH && maxH === expectBufH;
   const noPageErrors = collector.pageErrors.length === 0;
 
   Object.assign(markers, {
@@ -955,6 +1017,11 @@ async function runPerfScenario(page, servePort, screenshotDir, opts, collector, 
     if (markers.drawCallsWithinCeiling !== true) errors.push(`marker failed: drawCallsWithinCeiling — callsP95 ${perf.drawCalls.callsP95} > limit ${ceilingData.ceiling.callsP95}`);
     if (markers.frameP95WithinCeiling !== true) errors.push(`marker failed: frameP95WithinCeiling — intervalP95Ms ${perf.frame.intervalP95Ms} > limit ${ceilingData.ceiling.intervalP95Ms}`);
     if (markers.stuttersWithinCeiling === false) errors.push(`marker failed: stuttersWithinCeiling — stuttersPerSecond ${perf.frame.stuttersPerSecond} > limit ${ceilingData.ceiling.stuttersPerSecond}`);
+  } else if (opts.recordBaseline === true) {
+    // CR-02 measurement mode: recorded honestly as ceiling-less; verify()
+    // verdicts this MEASUREMENT, never PASS.
+    markers.ceilingPresent = false;
+    markers.sameGpu = false;
   }
 
   return { markers, errors, perf, comparison, screenshots: [shotPath] };
@@ -1627,7 +1694,10 @@ async function verify(dir, opts = {}) {
       const profileUsed = fs.existsSync(profileDir) && fs.readdirSync(profileDir).length > 0;
       const freshProfile = profileExistedBefore === false && profileUsed;
       const allTrue = Object.values(r.markers || {}).every((v) => v === true);
-      const verdict0 = !(r.errors || []).length && allTrue ? 'PASS' : 'FAIL';
+      // CR-02: a measurement (baseline-recording) run can never verdict PASS.
+      const verdict0 = opts.recordBaseline === true
+        ? 'MEASUREMENT'
+        : (!(r.errors || []).length && allTrue ? 'PASS' : 'FAIL');
       const out = {
         ok: verdict0 === 'PASS',
         verb: 'verify',
@@ -1967,6 +2037,8 @@ module.exports = {
   isSoftwareAdapter,
   gpuNotSoftwareMarker,
   gpuKeyOf,
+  gpuIdentifiedOf,
+  validatePerfCeilingEntry,
   loadPerfCeiling,
   perfCeilingEntries,
   selectPerfCeiling,

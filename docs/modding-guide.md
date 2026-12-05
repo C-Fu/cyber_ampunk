@@ -218,7 +218,18 @@ interval ≤ captured +10%). The file is **per-adapter (schema 2)**:
 `{ schema: 2, adapters: { "<gpuKey>": { gpu, captured, ceiling, … } } }` — the
 run compares only against the entry for its own GPU key (a legacy schema-1
 single-entry file still loads), and a run adapter with no entry fails closed
-as `insufficient: gpu mismatch` naming the recorded keys.
+as `insufficient: gpu mismatch` naming the recorded keys. The key is
+`vendor|architecture|device`, extended with `description` when the adapter
+reports one; at load the loader recomputes every ceiling from its recorded
+`captured` + `margins` (calls ceil×1.15, frame round2×1.10, margins exactly
+{15,10}, stutter term only at the vsync floor) and refuses any entry that
+does not match its own derivation — raising a limit or deleting a term is a
+tampered ceiling, not a re-baseline. Honest limitation (CR-04): this
+Chromium reports empty `device`/`description`, so the recorded keys
+(`intel|gen-9|`, `nvidia|ampere|`) are **legacy-keyed** — they cannot
+distinguish two same-architecture parts (RTX 3070 vs 3090). Selection is
+exact string equality and never crosses keys, but the finer claim needs a
+re-record on a browser that reports device/description.
 Re-baselining on a new machine is an explicit recorded action
 (`npm run perf:baseline`) that upserts only that adapter's entry and preserves
 the others — never delete an adapter entry or compare across GPUs (frame

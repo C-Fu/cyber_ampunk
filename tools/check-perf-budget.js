@@ -42,12 +42,15 @@ async function recordBaseline(repeats, allowSoftware) {
   for (let i = 0; i < repeats; i++) {
     const outPath = path.join(ART, `perf-metro-${i}.json`);
     console.error(`[perf] baseline repeat ${i + 1}/${repeats} (builds/metro, 40s) -> ${outPath}`);
-    const r = await verify('builds/metro', { scenario: 'perf', mapName: 'metro', secondsMs: 40000, outPath, allowSoftware });
+    const r = await verify('builds/metro', { scenario: 'perf', mapName: 'metro', secondsMs: 40000, outPath, allowSoftware, recordBaseline: true });
     artifacts.push(outPath);
     runs.push(r);
     console.error(`[perf] repeat ${i + 1}: verdict=${r.verdict} callsP95=${r.perf && r.perf.drawCalls.callsP95} intervalP95Ms=${r.perf && r.perf.frame.intervalP95Ms}`);
   }
-  const failed = runs.filter((r) => r.verdict !== 'PASS');
+  // CR-02: measurement runs verdict MEASUREMENT, never PASS — a repeat is
+  // usable evidence iff it produced no errors and a complete perf reading.
+  const failed = runs.filter((r) => r.verdict !== 'MEASUREMENT' || (r.errors || []).length > 0
+    || !(r.perf && r.perf.drawCalls && typeof r.perf.drawCalls.callsP95 === 'number' && r.perf.frame && typeof r.perf.frame.intervalP95Ms === 'number'));
   if (failed.length) {
     console.log(JSON.stringify({ ok: false, verdict: 'FAIL', errors: [`insufficient: ${failed.length}/${repeats} baseline repeats FAILed (see ${artifacts.join(', ')})`], repeats: runs.map((r) => ({ verdict: r.verdict, errors: r.errors })) }));
     return 1;
@@ -89,7 +92,24 @@ async function recordBaseline(repeats, allowSoftware) {
     justification = 'p95 is above the vsync floor (captured intervalP95Ms vs modalIntervalMs differ by >1ms), so the frame-time term can see regressions; no stutter term.';
   }
   const first = runs[0];
+  // WR-10: commit the repeat artifacts alongside the ceiling so a reviewer
+  // can recompute captured/ceiling from the repo alone (the builds/ copies
+  // are gitignored and a later re-record overwrites the same filenames).
+  const keySlug = String(first.perf.gpu.key).replace(/[^A-Za-z0-9]+/g, '-');
+  const committedArtifacts = [];
+  artifacts.forEach((src, i) => {
+    const dst = path.join('assets-src', 'evidence', 'phase-13', `baseline-${keySlug}-${i}.json`);
+    try {
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.copyFileSync(src, dst);
+      committedArtifacts.push(dst.split(path.sep).join('/'));
+    } catch (e) {
+      committedArtifacts.push(src);
+    }
+  });
+  const legacyKeyed = !first.perf.gpu.device && !first.perf.gpu.description;
   const entry = {
+    ...(legacyKeyed ? { keyGranularity: `legacy-keyed: device and description were empty at record time, so key ${first.perf.gpu.key} cannot distinguish same vendor+architecture parts. Selection is exact string equality; re-record on a browser reporting device/description to tighten.` } : {}),
     recordedAt: new Date().toISOString(),
     source: { build: 'builds/metro', deploy: METRO_DEPLOY },
     gpu: { ...first.perf.gpu, software: first.perf.software === true },
@@ -106,7 +126,7 @@ async function recordBaseline(repeats, allowSoftware) {
     margins: { drawPct: 15, framePct: 10 },
     ceiling,
     justification,
-    artifacts,
+    artifacts: committedArtifacts,
     notes: [
       'Draw-call term: renderer.info.render.frameCalls sampled once per info.frame (render.calls is cumulative in this three version and never resets per frame; frameCalls is incremented at the same site and reset every frame). drawCalls (backend draws) and triangles are recorded in the run artifacts.',
       'Adaptive DPR: the probe composition pins adaptiveDpr off (no URL switch exists); the perf scenario still fails closed if the drawing buffer changes size.',
@@ -144,7 +164,15 @@ async function checkAmpang(allowSoftware) {
     console.log(JSON.stringify({ ok: false, verdict: 'FAIL', ceiling: CEILING, rows: [], errors: [`insufficient: ceiling not found: ${CEILING} (record it: node tools/check-perf-budget.js --record-baseline)`] }));
     return 1;
   }
-  const doc = JSON.parse(fs.readFileSync(CEILING, 'utf8'));
+  // WR-06(c): a malformed ceiling is a FAIL row (insufficient:), exit 1 —
+  // never a HARNESS ERROR from a bare JSON.parse.
+  let doc;
+  try {
+    doc = JSON.parse(fs.readFileSync(CEILING, 'utf8'));
+  } catch (e) {
+    console.log(JSON.stringify({ ok: false, verdict: 'FAIL', ceiling: CEILING, rows: [], errors: [`insufficient: ceiling unreadable: ${e.message} (record it: node tools/check-perf-budget.js --record-baseline)`] }));
+    return 1;
+  }
   const outPath = path.join(ART, 'perf-ampang.json');
   console.error(`[perf] measuring builds/ampang against ${CEILING} -> ${outPath}`);
   const r = await verify('builds/ampang', { scenario: 'perf', mapName: 'ampang', ceiling: CEILING, secondsMs: 40000, outPath, allowSoftware });
@@ -162,7 +190,8 @@ async function checkAmpang(allowSoftware) {
     stuttersPerSecond: sps ?? null, verdict,
   });
   const rows = [
-    row('metro (captured)', cap.callsP95, cap.intervalP95Ms, cap.stuttersPerSecond, 'PASS'),
+    // WR-06(d): the captured row is PASS only when its entry actually exists.
+    row('metro (captured)', cap.callsP95, cap.intervalP95Ms, cap.stuttersPerSecond, entry ? 'PASS' : 'FAIL'),
     row('ampang', amp.drawCalls && amp.drawCalls.callsP95, amp.frame && amp.frame.intervalP95Ms, amp.frame && amp.frame.stuttersPerSecond, r.verdict || 'FAIL'),
   ];
   console.error('build            callsP95 ratio  limit | frameP95ms ratio limit | stutters/s verdict');
@@ -185,7 +214,13 @@ async function checkAmpang(allowSoftware) {
   const allowSoftware = process.argv.includes('--allow-software');
   if (process.argv.includes('--record-baseline')) {
     const repeats = argNum('--repeats', 3);
-    if (!(repeats >= 1)) { console.error('HARNESS ERROR: --repeats must be a positive number'); spaExit(2); return; }
+    // WR-06(b): a one-shot baseline (median of one, noise 0) can never gain
+    // ceiling authority — recording requires at least 3 repeats.
+    if (!(repeats >= 3)) {
+      console.log(JSON.stringify({ ok: false, verdict: 'FAIL', errors: [`insufficient: --repeats ${repeats} refused for recording (minimum 3 enforced; a median of one run proves nothing)`] }));
+      spaExit(1);
+      return;
+    }
     spaExit(await recordBaseline(repeats, allowSoftware));
   } else {
     spaExit(await checkAmpang(allowSoftware));

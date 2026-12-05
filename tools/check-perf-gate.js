@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const process = require('node:process');
-const { verify, isSoftwareAdapter, gpuNotSoftwareMarker, selectPerfCeiling, loadPerfCeiling } = require('../toolkit/lib/verify.js');
+const { verify, isSoftwareAdapter, gpuNotSoftwareMarker, gpuKeyOf, gpuIdentifiedOf, selectPerfCeiling, loadPerfCeiling } = require('../toolkit/lib/verify.js');
 
 const CEILING = path.join('assets-src', 'perf', 'perf-ceiling.json');
 const ART = path.join('builds', 'verify-artifacts', 'perf');
@@ -48,8 +48,10 @@ async function runCase(name, opts, expect) {
   const cases = [];
   try {
     console.error('[perf-gate] fresh ceiling-less Ampang measurement (40s)…');
-    const measuredRun = await verify('builds/ampang', { scenario: 'perf', mapName: 'ampang', secondsMs: 40000, outPath: path.join(ART, 'perf-gate-measured.json') });
-    if (measuredRun.verdict !== 'PASS') {
+    // CR-02: the measurement run is the explicit recorder mode — it verdicts
+    // MEASUREMENT, never PASS, and mutant cases below still need its numbers.
+    const measuredRun = await verify('builds/ampang', { scenario: 'perf', mapName: 'ampang', secondsMs: 40000, recordBaseline: true, outPath: path.join(ART, 'perf-gate-measured.json') });
+    if (measuredRun.verdict !== 'MEASUREMENT' || (measuredRun.errors || []).length) {
       console.log(JSON.stringify({ ok: false, verdict: 'FAIL', cases, errors: [`insufficient: fresh Ampang measurement FAILed (${(measuredRun.errors || []).join(' | ')}) — mutant cases would prove nothing`] }));
       process.exitCode = 1;
       const guard = setTimeout(() => process.exit(1), 2000); guard.unref();
@@ -70,19 +72,32 @@ async function runCase(name, opts, expect) {
       const es = d.adapters && typeof d.adapters === 'object' ? Object.values(d.adapters) : [d];
       es.forEach(fn);
     };
+    // CR-01: after lowering a captured term, recompute its ceiling (and the
+    // stutter rule) from captured+margins so the entry still derives cleanly
+    // and the COMPARISON itself must fail — a derivation refusal would prove
+    // the loader, not the ceiling term.
+    const rederive = (e) => {
+      e.margins = { drawPct: 15, framePct: 10 };
+      e.ceiling.callsP95 = Math.ceil(e.captured.callsP95 * 1.15);
+      e.ceiling.intervalP95Ms = round2(e.captured.intervalP95Ms * 1.10);
+      if (Math.abs(e.captured.intervalP95Ms - e.captured.modalIntervalMs) <= 1) {
+        e.ceiling.stuttersPerSecond = round2(e.captured.stuttersPerSecond * 2 + 0.5);
+      } else {
+        delete e.ceiling.stuttersPerSecond;
+      }
+    };
 
-    // The mutant's captured is lowered with its limit so the tamper guard
-    // (limit >= captured) passes and the COMPARISON itself must fail — a
-    // guard rejection would prove the loader, not the ceiling term. Applied
-    // to every entry: whichever adapter the run presents is the one compared.
+    // The mutant's captured is lowered (then the ceiling re-derived from it)
+    // so the derivation check passes and the COMPARISON itself must fail.
+    // Applied to every entry: whichever adapter the run presents is compared.
     cases.push(await runCase('draw-ceiling-exceeded', {
       scenario: 'perf', secondsMs: 40000,
-      ceiling: mutant('draw-ceiling-exceeded', (d) => eachEntry(d, (e) => { e.ceiling.callsP95 = Math.round(measured.callsP95 * 0.5); e.captured.callsP95 = e.ceiling.callsP95; })),
+      ceiling: mutant('draw-ceiling-exceeded', (d) => eachEntry(d, (e) => { e.captured.callsP95 = Math.max(1, Math.floor(measured.callsP95 * 0.25)); rederive(e); })),
     }, (r, failed) => r.verdict === 'FAIL' && failed.includes('drawCallsWithinCeiling')));
 
     cases.push(await runCase('frame-ceiling-exceeded', {
       scenario: 'perf', secondsMs: 40000,
-      ceiling: mutant('frame-ceiling-exceeded', (d) => eachEntry(d, (e) => { e.ceiling.intervalP95Ms = round2(measured.intervalP95Ms * 0.5); e.captured.intervalP95Ms = e.ceiling.intervalP95Ms; })),
+      ceiling: mutant('frame-ceiling-exceeded', (d) => eachEntry(d, (e) => { e.captured.intervalP95Ms = round2(Math.max(1, measured.intervalP95Ms * 0.25)); e.captured.modalIntervalMs = e.captured.intervalP95Ms; rederive(e); })),
     }, (r, failed) => r.verdict === 'FAIL' && failed.includes('frameP95WithinCeiling')));
 
     // Schema-2 doc with a single FOREIGN adapter: the run's adapter has no
@@ -101,7 +116,28 @@ async function runCase(name, opts, expect) {
     cases.push(await runCase('tampered-entry', {
       scenario: 'perf', secondsMs: 40000,
       ceiling: mutant('tampered-entry', (d) => eachEntry(d, (e) => { e.ceiling.callsP95 = e.captured.callsP95 - 1; })),
-    }, (r, failed, errors) => r.verdict === 'FAIL' && errors.some((e) => /^insufficient:.*(tampered|below captured)/.test(e))));
+    }, (r, failed, errors) => r.verdict === 'FAIL' && errors.some((e) => /^insufficient:.*(tampered|derivation|below captured)/.test(e))));
+
+    // CR-01 mutants: raising limits, deleting captured, or deleting the
+    // stutter term must EACH be refused at load (derivation mismatch).
+    const tamperExpect = (r, failed, errors) => r.verdict === 'FAIL' && errors.some((e) => /^insufficient:.*derivation/.test(e));
+    cases.push(await runCase('tampered-raised', {
+      scenario: 'perf', secondsMs: 40000,
+      ceiling: mutant('tampered-raised', (d) => eachEntry(d, (e) => { e.ceiling.callsP95 *= 10; e.ceiling.intervalP95Ms *= 10; if (e.ceiling.stuttersPerSecond !== undefined) e.ceiling.stuttersPerSecond *= 10; })),
+    }, tamperExpect));
+    cases.push(await runCase('tampered-deleted-stutter', {
+      scenario: 'perf', secondsMs: 40000,
+      ceiling: mutant('tampered-deleted-stutter', (d) => eachEntry(d, (e) => { delete e.ceiling.stuttersPerSecond; })),
+    }, tamperExpect));
+    cases.push(await runCase('tampered-deleted-captured', {
+      scenario: 'perf', secondsMs: 40000,
+      ceiling: mutant('tampered-deleted-captured', (d) => eachEntry(d, (e) => { delete e.captured; e.ceiling.callsP95 = 9999; })),
+    }, tamperExpect));
+
+    // CR-02: perf with no ceiling at all must FAIL insufficient: (fast fail).
+    cases.push(await runCase('no-ceiling', {
+      scenario: 'perf', secondsMs: 40000,
+    }, (r, failed, errors) => r.verdict === 'FAIL' && errors.some((e) => /^insufficient: no ceiling supplied/.test(e))));
 
     cases.push(await runCase('ceiling-missing', {
       scenario: 'perf', secondsMs: 40000,
@@ -114,12 +150,34 @@ async function runCase(name, opts, expect) {
 
     // Pure-function software-adapter case (no browser): the classifier and the
     // marker helper must agree that swiftshader is software, blocked without
-    // allowSoftware and admitted with it.
-    const swInfo = { vendor: 'google', architecture: 'swiftshader', device: 'swiftshader', description: '' };
-    const swPass = isSoftwareAdapter(swInfo) === true
+    // allowSoftware and admitted with it. CR-03: the marker in EACH single
+    // field (vendor / architecture / device / description) must classify.
+    const swInfos = [
+      { vendor: 'google', architecture: 'swiftshader', device: 'swiftshader', description: '' },
+      { vendor: 'google', architecture: '', device: 'SwiftShader Device', description: '' },
+      { vendor: 'SwiftShader', architecture: '', device: '', description: '' },
+      { vendor: '', architecture: 'llvmpipe', device: '', description: '' },
+      { vendor: '', architecture: '', device: '', description: 'llvmpipe (LLVM)' },
+      { vendor: '', architecture: '', device: 'Software Adapter', description: '' },
+    ];
+    const swPass = swInfos.every((swInfo) => isSoftwareAdapter(swInfo) === true
       && gpuNotSoftwareMarker(swInfo, false) === false
-      && gpuNotSoftwareMarker(swInfo, true) === true;
-    cases.push({ name: 'software-adapter', pass: swPass, exitCode: swPass ? 0 : 1, failedMarkers: swPass ? [] : ['gpuNotSoftware'], errors: swPass ? [] : ['isSoftwareAdapter/gpuNotSoftwareMarker disagreed on a swiftshader adapter'] });
+      && gpuNotSoftwareMarker(swInfo, true) === true)
+      && isSoftwareAdapter({ vendor: 'nvidia', architecture: 'ampere', device: '', description: '' }) === false;
+    cases.push({ name: 'software-adapter', pass: swPass, exitCode: swPass ? 0 : 1, failedMarkers: swPass ? [] : ['gpuNotSoftware'], errors: swPass ? [] : ['isSoftwareAdapter/gpuNotSoftwareMarker missed a software marker in some field (or flagged hardware)'] });
+
+    // CR-04 pure-function key case: adapters differing only in description
+    // key apart; empty vendor/architecture is unidentified; a run whose key
+    // carries a description refuses an entry recorded without one.
+    const kPlain = gpuKeyOf({ vendor: 'nvidia', architecture: 'ampere', device: '', description: '' });
+    const kDesc = gpuKeyOf({ vendor: 'nvidia', architecture: 'ampere', device: '', description: 'RTX 3070' });
+    const kDevice = gpuKeyOf({ vendor: 'nvidia', architecture: 'ampere', device: 'RTX 3070', description: '' });
+    const keyPass = kPlain === 'nvidia|ampere|' && kDesc === 'nvidia|ampere||RTX 3070' && kDevice === 'nvidia|ampere|RTX 3070'
+      && gpuIdentifiedOf({ vendor: '', architecture: 'ampere' }) === false
+      && gpuIdentifiedOf({ vendor: 'nvidia', architecture: '' }) === false
+      && gpuIdentifiedOf({ vendor: 'nvidia', architecture: 'ampere' }) === true
+      && !selectPerfCeiling({ schema: 2, adapters: { [kPlain]: { gpu: { key: kPlain } } } }, kDesc).entry;
+    cases.push({ name: 'gpu-key-granularity (pure)', level: 'pure-function', pass: !!keyPass, exitCode: keyPass ? 0 : 1, failedMarkers: keyPass ? [] : ['gpuKey'], errors: keyPass ? [] : [`plain=${kPlain} desc=${kDesc} device=${kDevice}`] });
 
     // Pure-function per-adapter selection (no browser): two entries with
     // different limits — a run selects ONLY its own adapter's entry, an
@@ -131,7 +189,7 @@ async function runCase(name, opts, expect) {
     const sRun = selectPerfCeiling(doc2, runKey);
     const sOther = selectPerfCeiling(doc2, 'other|gpu|0');
     const sMissing = selectPerfCeiling(doc2, 'missing|gpu|');
-    const legacy = { gpu: { key: 'legacy|gpu|', identified: true }, captured: { callsP95: 5, intervalP95Ms: 5 }, ceiling: { callsP95: 7, intervalP95Ms: 7 } };
+    const legacy = { gpu: { key: 'legacy|gpu|', identified: true }, margins: { drawPct: 15, framePct: 10 }, captured: { callsP95: 5, intervalP95Ms: 5, stuttersPerSecond: 0.1, modalIntervalMs: 20 }, ceiling: { callsP95: 6, intervalP95Ms: 5.5 } };
     const sLegacy = selectPerfCeiling(legacy, 'legacy|gpu|');
     const legacyFile = path.join(tmp, 'legacy-schema1.json');
     fs.writeFileSync(legacyFile, JSON.stringify(legacy, null, 2));
@@ -139,8 +197,8 @@ async function runCase(name, opts, expect) {
     const selPass = sRun.entry && sRun.entry.ceiling.callsP95 === 10
       && sOther.entry && sOther.entry.ceiling.callsP95 === 99
       && !sMissing.entry && /missing\|gpu\|/.test(sMissing.error || '') && (sMissing.error || '').includes(runKey) && (sMissing.error || '').includes('other|gpu|0')
-      && sLegacy.entry && sLegacy.entry.ceiling.callsP95 === 7
-      && loadedLegacy.entries && loadedLegacy.entries['legacy|gpu|'];
+      && sLegacy.entry && sLegacy.entry.ceiling.callsP95 === 6
+      && loadedLegacy.entries && loadedLegacy.entries['legacy|gpu|'] && !loadedLegacy.error;
     cases.push({ name: 'per-adapter-selection (pure)', level: 'pure-function', pass: !!selPass, exitCode: selPass ? 0 : 1, failedMarkers: selPass ? [] : ['adapterSelection'], errors: selPass ? [] : [`run=${JSON.stringify(sRun.entry && sRun.entry.ceiling)} other=${JSON.stringify(sOther.entry && sOther.entry.ceiling)} missingErr=${sMissing.error} legacy=${JSON.stringify(sLegacy.entry && sLegacy.entry.ceiling)} loadedLegacy=${JSON.stringify(Object.keys(loadedLegacy.entries || {}))}`] });
   } finally {
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
