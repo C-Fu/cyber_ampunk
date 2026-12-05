@@ -642,12 +642,250 @@ function buildPlacements(map, roadGraph) {
     );
   }
 
+  // 4b. STREET PROPS + CABLES (Phase 13, 13-03 Task 2). Own streams.
+  // Trees (Task 3) reserve positions BEFORE props: treePositions is filled by
+  // the tree pass inserted above this section (empty until then), and every
+  // prop keeps 2.5m clear of a tree.
+  const propRand = mulberry32(20261124 ^ 0x50524f50);
+  const kitOverlaySigns = JSON.parse(fs.readFileSync(path.join(MOD, 'overlay', 'models', 'game', 'city', 'kit.json'), 'utf8').replace(/^\uFEFF/, ''));
+  const wires = [];
+  const treePositions = [];
+  const mod2pi = (v) => ((v % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  const sideOf = (x0, z0, x1, z1, px, pz) => Math.sign((x1 - x0) * (pz - z0) - (z1 - z0) * (px - x0)) || 1;
+  const propIdxOf = (name) => kitOverlaySigns.props.findIndex((p) => p.name === name);
+  const lampPositions = [];
+  for (let i = 0; i < lamps.length; i += 4) lampPositions.push([lamps[i], lamps[i + 1]]);
+  const propRadOf = (idx) => {
+    const p = kitOverlaySigns.props[idx];
+    return p ? Math.hypot(p.width / 2, p.depth / 2) : 1;
+  };
+  // Object-returning segment distance (the shared distToSegment returns a bare number).
+  const segDist = (px, pz, x0, z0, x1, z1) => {
+    const dx = x1 - x0, dz = z1 - z0;
+    const l2 = dx * dx + dz * dz;
+    const t = l2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - x0) * dx + (pz - z0) * dz) / l2));
+    return { d: Math.hypot(px - (x0 + t * dx), pz - (z0 + t * dz)), along: t * Math.hypot(dx, dz) };
+  };
+  function propOk(px, pz, idx) {
+    const rad = propRadOf(idx);
+    for (const road of map.roads) {
+      const [x0, z0] = road.points[0], [x1, z1] = road.points[1];
+      const d = distToSegment(px, pz, x0, z0, x1, z1);
+      if (d < road.width / 2 + 0.6 + rad + 0.1) return false; // +0.1 margin for output rounding
+    }
+    if (Math.hypot(px - map.spawn.position[0], pz - map.spawn.position[1]) < 40) return false;
+    if (inClearing(px, pz)) return false;
+    for (const [lx, lz] of lampPositions) {
+      if (Math.hypot(lx - px, lz - pz) < 1.5) return false;
+    }
+    for (const [tx, tz] of treePositions) {
+      if (Math.hypot(tx - px, tz - pz) < 2.5) return false;
+    }
+    return true;
+  }
+  function nearestRoadOf2(px, pz) {
+    let best = null;
+    map.roads.forEach((road, ri) => {
+      const [x0, z0] = road.points[0], [x1, z1] = road.points[1];
+      const { d, along } = segDist(px, pz, x0, z0, x1, z1);
+      const side = Math.sign((x1 - x0) * (pz - z0) - (z1 - z0) * (px - x0)) || 1;
+      if (!best || d < best.d) best = { d, along, road: ri, side, type: road.type, width: road.width, x0, z0, x1, z1 };
+    });
+    return best;
+  }
+  const finalBuildings = [];
+  for (let i = 0; i < buildings.length; i += 5) {
+    const idx = buildings[i];
+    const asset = kitOverlaySigns.buildings[idx];
+    finalBuildings.push({
+      idx, x: buildings[i + 1], z: buildings[i + 2], rotY: buildings[i + 3], scale: buildings[i + 4],
+      width: asset ? asset.width : 10, depth: asset ? asset.depth : 10,
+      rad: asset ? Math.hypot(asset.width / 2, asset.depth / 2) * buildings[i + 4] : 10,
+    });
+  }
+  function flankingRotY(px, pz, side, x0, z0, x1, z1, roadFacadeRotY) {
+    let best = null;
+    for (const b of finalBuildings) {
+      if (sideOf(x0, z0, x1, z1, b.x, b.z) !== side) continue;
+      const d = Math.hypot(b.x - px, b.z - pz);
+      if (d <= 30 && (!best || d < best.d)) best = { d, rotY: b.rotY };
+    }
+    return best ? best.rotY : roadFacadeRotY;
+  }
+  const KERB_VARIANTS = ['trash_cart', 'trash_cart_big', 'dumpster', 'barrel', 'bag'].map(propIdxOf);
+  const WALL_VARIANTS = ['crate', 'crate_big', 'bag'].map(propIdxOf);
+  const BLOCK_VARIANTS = ['crate_big', 'dumpster', 'truck'].map(propIdxOf);
+  // Kerb band: 15m cells per side, 25% empty.
+  map.roads.forEach((road) => {
+    for (let i = 0; i < road.points.length - 1; i++) {
+      const [x0, z0] = road.points[i];
+      const [x1, z1] = road.points[i + 1];
+      const len = Math.hypot(x1 - x0, z1 - z0);
+      const ang = Math.atan2(z1 - z0, x1 - x0);
+      const roadFacadeRotY = mod2pi(-ang + Math.PI / 2);
+      const cells = Math.max(1, Math.floor(len / 15));
+      for (let c = 0; c < cells; c++) {
+        const along = Math.min((c + 0.5) * 15, len - 1);
+        const cx = x0 + Math.cos(ang) * along;
+        const cz = z0 + Math.sin(ang) * along;
+        for (const side of [-1, 1]) {
+          if (propRand() < 0.25) continue;
+          for (let attempt = 0; attempt < 6; attempt++) {
+            const idx = KERB_VARIANTS[Math.floor(propRand() * KERB_VARIANTS.length)];
+            const off = road.width / 2 + 1.2 + propRand() * 1.2;
+            // Deterministic escape shifts: inward from the nearer segment end,
+            // stepping along past lamp posts (random jitter rarely escapes both).
+            const inward = along <= len / 2 ? 1 : -1;
+            const shift = [0, 3, -3, 6, -6, 9][attempt] * inward;
+            const jx = Math.cos(ang) * shift;
+            const jz = Math.sin(ang) * shift;
+            const px = cx + jx + Math.sin(ang) * off * side;
+            const pz = cz + jz - Math.cos(ang) * off * side;
+            if (!propOk(px, pz, idx)) continue;
+            props.push(idx, r2(px), r2(pz), r2(flankingRotY(px, pz, side, x0, z0, x1, z1, roadFacadeRotY)), 1);
+            break;
+          }
+        }
+      }
+      // stop_sign once at the B end of the segment, 3m before the junction.
+      {
+        const side = (map.roads.indexOf(road) % 2 === 0) ? 1 : -1;
+        const idx = propIdxOf('stop_sign');
+        const along = Math.max(0, len - 3);
+        const cx = x0 + Math.cos(ang) * along;
+        const cz = z0 + Math.sin(ang) * along;
+        const off = road.width / 2 + 1.2;
+        const px = cx + Math.sin(ang) * off * side;
+        const pz = cz - Math.cos(ang) * off * side;
+        if (propOk(px, pz, idx)) props.push(idx, r2(px), r2(pz), r2(roadFacadeRotY), 1);
+      }
+    }
+  });
+  // Wall band: only where a facade stands; 40% of facade cells empty.
+  {
+    const cells = new Map(); // "road:side:cell" -> {buildings:[], along}
+    for (const b of finalBuildings) {
+      const a = nearestRoadOf2(b.x, b.z);
+      const key = `${a.road}:${a.side}:${Math.floor(a.along / 15)}`;
+      if (!cells.has(key)) cells.set(key, { buildings: [], road: a.road, side: a.side, along: a.along });
+      cells.get(key).buildings.push(b);
+    }
+    const lastHatchAlong = new Map();
+    for (const [key, cell] of [...cells.entries()].sort()) {
+      if (propRand() < 0.4) continue;
+      const b = cell.buildings[0];
+      const a = nearestRoadOf2(b.x, b.z);
+      let dirx = a.x0 - b.x, dirz = a.z0 - b.z;
+      // direction from building centre toward its nearest road point
+      const dx = a.x1 - a.x0, dz = a.z1 - a.z0;
+      const l2 = dx * dx + dz * dz;
+      const t = l2 === 0 ? 0 : Math.max(0, Math.min(1, ((b.x - a.x0) * dx + (b.z - a.z0) * dz) / l2));
+      dirx = a.x0 + t * dx - b.x;
+      dirz = a.z0 + t * dz - b.z;
+      const dl = Math.hypot(dirx, dirz) || 1;
+      dirx /= dl; dirz /= dl;
+      const px = b.x + dirx * (b.rad + 0.8);
+      const pz = b.z + dirz * (b.rad + 0.8);
+      const hatchKey = `${cell.road}:${cell.side}`;
+      const lastHatch = lastHatchAlong.get(hatchKey) ?? -Infinity;
+      let idx;
+      if (cell.along - lastHatch >= 60 && propRand() < 0.5) {
+        idx = propIdxOf('hatch');
+        lastHatchAlong.set(hatchKey, cell.along);
+      } else {
+        idx = WALL_VARIANTS[Math.floor(propRand() * WALL_VARIANTS.length)];
+      }
+      if (propOk(px, pz, idx)) props.push(idx, r2(px), r2(pz), r2(b.rotY), 1);
+    }
+    // lamp_wall on filled facades wider than 12m: centred, 0.4m proud.
+    for (const b of finalBuildings) {
+      if (b.width * b.scale <= 12) continue;
+      const a = nearestRoadOf2(b.x, b.z);
+      const dx = a.x1 - a.x0, dz = a.z1 - a.z0;
+      const l2 = dx * dx + dz * dz;
+      const t = l2 === 0 ? 0 : Math.max(0, Math.min(1, ((b.x - a.x0) * dx + (b.z - a.z0) * dz) / l2));
+      let dirx = a.x0 + t * dx - b.x, dirz = a.z0 + t * dz - b.z;
+      const dl = Math.hypot(dirx, dirz) || 1;
+      dirx /= dl; dirz /= dl;
+      const px = b.x + dirx * (b.rad + 0.4);
+      const pz = b.z + dirz * (b.rad + 0.4);
+      const idx = propIdxOf('lamp_wall');
+      if (propOk(px, pz, idx)) props.push(idx, r2(px), r2(pz), r2(b.rotY), 1);
+    }
+  }
+  // Block band: around each filler block; 30% of blocks empty.
+  {
+    const truckPositions = [];
+    const perimeterPoint = (f, u) => {
+      // u in [0,1) around the rect perimeter; returns world point + outward normal.
+      const w = f.w, d = f.d;
+      const per = 2 * (w + d);
+      let s = ((u % 1) + 1) % 1 * per;
+      let lx, lz, nx, nz;
+      if (s < w) { lx = -w / 2 + s; lz = -d / 2; nx = 0; nz = -1; }
+      else if ((s -= w) < d) { lx = w / 2; lz = -d / 2 + s; nx = 1; nz = 0; }
+      else if ((s -= d) < w) { lx = w / 2 - s; lz = d / 2; nx = 0; nz = 1; }
+      else { s -= w; lx = -w / 2; lz = d / 2 - s; nx = -1; nz = 0; }
+      const c = Math.cos(f.yaw), sn = Math.sin(f.yaw);
+      return {
+        x: f.x + lx * c + lz * sn, z: f.z - lx * sn + lz * c,
+        nx: nx * c + nz * sn, nz: -nx * sn + nz * c,
+      };
+    };
+    for (let i = 0; i < fillers.length; i += 7) {
+      const f = { x: fillers[i], z: fillers[i + 1], yaw: fillers[i + 2], w: fillers[i + 3], d: fillers[i + 4] };
+      if (propRand() < 0.3) continue;
+      const count = propRand() < 0.7 ? 2 : 1;
+      for (let k = 0; k < count; k++) {
+        const pt = perimeterPoint(f, propRand() + k * 0.37);
+        const px = pt.x + pt.nx * 1.5;
+        const pz = pt.z + pt.nz * 1.5;
+        let idx = BLOCK_VARIANTS[Math.floor(propRand() * BLOCK_VARIANTS.length)];
+        if (idx === propIdxOf('truck') && truckPositions.some(([tx, tz]) => Math.hypot(tx - px, tz - pz) < 120)) {
+          idx = propIdxOf('crate_big');
+        }
+        if (!propOk(px, pz, idx)) continue;
+        props.push(idx, r2(px), r2(pz), r2(propRand() * Math.PI * 2), 1);
+        if (idx === propIdxOf('truck')) truckPositions.push([px, pz]);
+      }
+    }
+  }
+  // Cables: one wire between consecutive lamp posts on street/avenue roads.
+  {
+    const wireRand = mulberry32(20261124 ^ 0x57495245);
+    map.roads.forEach((road) => {
+      if (road.type !== 'street' && road.type !== 'avenue') return;
+      const spacing = road.width >= 16 ? 40 : 50;
+      for (let i = 0; i < road.points.length - 1; i++) {
+        const [x0, z0] = road.points[i];
+        const [x1, z1] = road.points[i + 1];
+        const len = Math.hypot(x1 - x0, z1 - z0);
+        const steps = Math.max(1, Math.floor(len / spacing));
+        const ang = Math.atan2(z1 - z0, x1 - x0);
+        for (const side of [-1, 1]) {
+          let prev = null;
+          for (let s = 0; s < steps; s++) {
+            const t = (s + 0.5) / steps;
+            const cx = x0 + (x1 - x0) * t;
+            const cz = z0 + (z1 - z0) * t;
+            const off = road.width / 2 + 2.2;
+            const lx = r2(cx + Math.sin(ang) * off * side);
+            const lz = r2(cz - Math.cos(ang) * off * side);
+            if (prev && Math.hypot(lx - prev[0], lz - prev[1]) <= 55) {
+              wires.push(prev[0], 7.0, prev[1], lx, 7.0, lz, r2(0.6 + wireRand() * 0.6));
+            }
+            prev = [lx, lz];
+          }
+        }
+      }
+    });
+  }
+
   // 5. CYBERPUNK NEON SIGNS (Phase 13, 13-02: tiered, mount-pinned,
   // street-facing, index-ordered). Own RNG stream so signs/screens never
   // re-roll the earlier sections; the main rand() stream ends at §4.
   // Stride 6 rows are [assetIdx, x, yOff, z, rotY, scale] (engine Dd, live-proven).
   const signRand = mulberry32(20261124 ^ 0x5249474e);
-  const kitOverlaySigns = JSON.parse(fs.readFileSync(path.join(MOD, 'overlay', 'models', 'game', 'city', 'kit.json'), 'utf8').replace(/^\uFEFF/, ''));
   const SIGN_TIERS = {
     2: [8, 15],
     3: [0, 1, 2, 3, 5, 6, 10, 11, 13, 18, 19, 20, 21, 22],
@@ -675,7 +913,6 @@ function buildPlacements(map, roadGraph) {
     const s = evHash(i + 300000);
     return fract(s * 13.7) > 0.06 && fract(s * 29.3) <= 0.9 && fract(s * 5.9) * 0.6 + 0.55 >= 0.7;
   };
-  const mod2pi = (v) => ((v % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
   const placedBuildings = [];
   for (let i = 0; i < buildings.length; i += 5) {
     const bIdx = buildings[i];
@@ -687,7 +924,6 @@ function buildPlacements(map, roadGraph) {
   const signCandidates = [];
   let signSkipped = 0;
   const lastTier2At = new Map(); // variant -> {x,z} for the 200m big-board rule
-  const sideOf = (x0, z0, x1, z1, px, pz) => Math.sign((x1 - x0) * (pz - z0) - (z1 - z0) * (px - x0)) || 1;
   function facadeFor(px, pz, x0, z0, x1, z1, side, roadFacadeRotY) {
     let best = null;
     for (const b of placedBuildings) {
@@ -937,6 +1173,7 @@ function buildPlacements(map, roadGraph) {
   map.fillers = fillers;
   map.signs = signs;
   map.screens = screens;
+  map.wires = wires;
   map.guardrails = guardrails;
   return { signMeta };
 }

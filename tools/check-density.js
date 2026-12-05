@@ -239,16 +239,25 @@ function checkProps(map, kit, errors) {
   {
     const kerbCells = new Map(); // "road:side:cell" -> occupied?
     let kerbCellsTotal = 0;
-    for (const road of map.roads || []) {
-      road.points.forEach((pt, si) => { void pt; void si; });
-    }
-    // total kerb cells from geometry
+    // Denominator = PLACEABLE cells: cells whose centre is not inside a
+    // landmark clearing or the spawn radius (no prop may legally stand there,
+    // so they cannot contribute to density or emptiness — the generator's
+    // 25% design-empty applies to attempted cells only).
+    const spawnPos = (map.spawn && map.spawn.position) || [0, -250];
     (map.roads || []).forEach((road, ri) => {
       for (let k = 0; k < road.points.length - 1; k++) {
-        const len = Math.hypot(road.points[k + 1][0] - road.points[k][0], road.points[k + 1][1] - road.points[k][1]);
+        const [x0, z0] = road.points[k], [x1, z1] = road.points[k + 1];
+        const len = Math.hypot(x1 - x0, z1 - z0);
         const cells = Math.max(1, Math.floor(len / 15));
-        kerbCellsTotal += cells * 2;
-        for (let c = 0; c < cells; c++) for (const side of [-1, 1]) kerbCells.set(`${ri}:${side}:${c}`, false);
+        for (let c = 0; c < cells; c++) {
+          const along = Math.min((c + 0.5) * 15, len - 1);
+          const t = len > 0 ? along / len : 0;
+          const cx = x0 + (x1 - x0) * t, cz = z0 + (z1 - z0) * t;
+          if (inClearing(cx, cz)) continue;
+          if (Math.hypot(cx - spawnPos[0], cz - spawnPos[1]) < 40) continue;
+          kerbCellsTotal += 2;
+          for (const side of [-1, 1]) kerbCells.set(`${ri}:${side}:${c}`, false);
+        }
       }
     });
     const buildings = [];
@@ -267,7 +276,8 @@ function checkProps(map, kit, errors) {
     const nearFillerPerimeter = (px, pz) => {
       for (const f of fillers) {
         const dx = px - f.x, dz = pz - f.z;
-        const c = Math.cos(-f.yaw), s = Math.sin(-f.yaw);
+        // Inverse of three Ry(yaw): lx = dx*cos - dz*sin; lz = dx*sin + dz*cos.
+        const c = Math.cos(f.yaw), s = Math.sin(f.yaw);
         const lx = dx * c - dz * s, lz = dx * s + dz * c;
         const ex = Math.max(Math.abs(lx) - f.w / 2, 0), ez = Math.max(Math.abs(lz) - f.d / 2, 0);
         const outside = Math.hypot(ex, ez);
@@ -287,12 +297,25 @@ function checkProps(map, kit, errors) {
         kerbCells.set(`${a.road}:${a.side}:${cell}`, true);
       } else {
         const nearB = buildings.some((b) => Math.hypot(b.x - r.x, b.z - r.z) - b.rad <= 2.0);
-        const nearF = nearB ? null : nearFillerPerimeter(r.x, r.z);
-        if (nearB) {
-          wallProps++;
-          const cell = Math.floor(a.along / 15);
-          wallCells.set(`${a.road}:${a.side}:${cell}`, true);
-        } else if (nearF) blockProps++;
+        const nearF = nearFillerPerimeter(r.x, r.z);
+        // Both-near ties break by variant family (crate/bag are wall-band;
+        // truck/dumpster are block-band; crate_big goes to the nearer anchor).
+        let band = null;
+        if (nearB && nearF) {
+          const nm = nameOf(r.idx);
+          if (nm === 'truck' || nm === 'dumpster') band = 'block';
+          else if (nm === 'crate' || nm === 'bag') band = 'wall';
+          else band = 'wall';
+        } else if (nearB) band = 'wall';
+        else if (nearF) band = 'block';
+        if (band === 'wall') {
+          // lamp_wall is its own facade fixture (plan step 5), not wall-band clutter.
+          if (nameOf(r.idx) !== 'lamp_wall') {
+            wallProps++;
+            const cell = Math.floor(a.along / 15);
+            wallCells.set(`${a.road}:${a.side}:${cell}`, true);
+          }
+        } else if (band === 'block') blockProps++;
       }
     }
     // wall cells denominator: road+side 15m cells containing a building front
@@ -387,7 +410,8 @@ function selfCheck() {
     m.props[2] = (road.points[0][1] + road.points[1][1]) / 2;
   }, 'carriageway');
   run('prop-in-spawn-clearing', (m) => {
-    m.props[1] = m.spawn.position[0];
+    // 15m east of spawn: inside the 40m spawn radius, off the carriageway.
+    m.props[1] = m.spawn.position[0] + 15;
     m.props[2] = m.spawn.position[1];
   }, 'spawn clearing');
   run('truck-over-cap', (m) => {
