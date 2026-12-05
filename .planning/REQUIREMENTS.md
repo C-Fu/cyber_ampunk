@@ -42,7 +42,7 @@
 
 - [x] **VER-01**: Automated title-first test asserts no map/kit/GPU activity before the world pick.
 - [x] **VER-02**: Automated selection test asserts exactly one `/maps/ampang/map.json` fetch, zero metro fetches, observed name AND path match, title not re-mounted, and audio `running`.
-- [ ] **VER-03**: Screenshots prove each of the five landmarks exists in-world.
+- [x] **VER-03**: Screenshots prove each of the five landmarks exists in-world.
 - [ ] **VER-04**: Two-frame screenshots prove trains and the Saloma LED cycle animate.
 - [x] **VER-05**: Existing boot/walk/drive scenarios still pass on both metro and Ampang after the boot refactor.
 - [x] **VER-06**: Minimap and landuse are regenerated from the same generator seed/road graph and verified consistent with new geometry.
@@ -106,11 +106,11 @@ Which phases cover which requirements. Updated during roadmap creation.
 | DENSITY-02 | Phase 13 | Complete — gate: `node tools/check-density.js --buildings` PASS (886 buildings) |
 | DENSITY-03 | Phase 13 | Partial — statics PASS (`check-lrt-statics`); motion clause unmet, blocked by 13-04 decision: accept-static (D-12) |
 | DENSITY-04 | Phase 13 | Complete — gate: `node tools/check-density.js` PASS (props/cables/trees; rain deferred per requirement) |
-| DENSITY-05 | Phase 13 | Complete — gate: 11-row gate `ampang/perf` PASS vs committed ceiling (re-baselined intel\|gen-9\|, see 13-VERIFICATION) |
+| DENSITY-05 | Phase 13 | Complete - gate: 11-row gate `ampang/perf` PASS vs committed ceiling (re-baselined intel\|gen-9\|, see 13-VERIFICATION). Gap-closure re-run (2026-12-06): `insufficient:` — adapter flipped back to nvidia\|ampere\|, not re-baselined (see 13-VERIFICATION addendum) |
 | VER-01 | Phase 11 | Complete — gate: `npm run verify:gate` |
 | VER-02 | Phase 11 | Complete — gate: `npm run verify:gate` |
-| VER-03 | Phase 13 | Partial — shots captured (11 poses + derived); feature assertions partially unmet, see 13-VERIFICATION Not met |
-| VER-04 | Phase 13 | Partial — LED below plan threshold + train_static, see 13-VERIFICATION Not met |
+| VER-03 | Phase 13 | Complete - gap closure 2026-12-06: `check-landmark-features` PASS (all 5 landmarks + 3 stations define-feature assertions), see 13-VERIFICATION addendum / 13-GAP-CLOSURE |
+| VER-04 | Phase 13 | Partial - LED half PASS (--motion ledMotion 8.33%, probe PASS); train half unmet `train_static` (D-12 accepted), see 13-VERIFICATION addendum |
 | VER-05 | Phase 11 | Complete — gate: `npm run verify:gate` |
 | VER-06 | Phase 12 | Complete |
 | TOOL-01 | Phase 12 | Complete |

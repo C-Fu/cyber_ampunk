@@ -3,6 +3,10 @@ phase: 13
 name: Density Polish, Motion & Budget Verification
 status: gaps_found
 verified: 2026-12-05
+gap_closure: 13-GAP-CLOSURE.md (2026-12-06) — VER-03 features and the VER-04 LED
+  half now PASS; train half remains accepted-unmet (D-12) and the perf row
+  reports insufficient: (adapter flipped back to NVIDIA vs the Intel-recorded
+  ceiling; not re-baselined). Status stays gaps_found for those two rows.
 verifier: gsd executor (13-05)
 gate: node tools/run-verify-gate.js (two-world, 11/11 PASS)
 capture: npm run check:capture (333/333 unmutated)
@@ -110,3 +114,31 @@ serve-contract — all PASS. `npm run check:capture` → `RESULT: unmutated`.
 Negative self-checks proving gates can fail: perf gate 6/6, sign rows 5/5,
 density 6/6, LRT statics 5/5, landmark features 6/6, motion gate 6/6 — all
 recorded in the plan summaries / evidence dir.
+
+## Gap closure addendum (2026-12-06)
+
+One fixup attempt for the fixable VER-03/VER-04 misses (units 13-06; detail in
+`13-GAP-CLOSURE.md`). No threshold was lowered, widened or deleted anywhere
+(T-13-21); fixes are poses, geometry, palette rows and capture fidelity only.
+Evidence: `assets-src/evidence/phase-13/*-gapclosure.json`.
+
+| Target | Before (first verdict) | After (gap closure) | Verdict |
+|---|---|---|---|
+| KL Tower | wBase 0 (occluded base) | north-elevated pose + luminance-edge widths: wBase 84, wMid 27, podW 91, podFrac 0.64, abovePod 1, crownLit 666 | **PASS** |
+| Batu Caves | green 0 px | green row 48 measured blown white at the band face → row 18 kind-2 + band re-centred/raised, frontal 45 m stand, actual-pose region: green 297–7,435 across runs (variance recorded), amber/red/classes pass | **PASS** |
+| Saloma LED | near-white 1.25%, motion 3.46% | low stand (sky replaces wet ground in band): near-white 0.74–0.91%; motion pair phase-targeted at fitted peak: **8.33%** vs 5% floor (control 1.34%, camera diff 0); probe PASS (cyan 4.6%, magenta 5.9%, period 4.0 s) | **PASS** |
+| Ampang Point | bands 1 | cornice light rings on LOD0 **and LOD1** (frames draw LOD1 — the root cause), dim row 15: bands **4**, cyan 9.6% on the default framing | **PASS** |
+| Stations | Cempaka/Cahaya letters 1 | name on row 15 kind-2 + gap-5 thin strokes: Cempaka 9, Cahaya 9, Pandan 11 letter shapes ≥25px | **PASS** |
+| Train motion | `train_static` | unchanged (D-12 accepted) | **UNMET (accepted)** |
+| Perf row | PASS (Intel ceiling) | `insufficient:` — headless adapter flipped back to nvidia\|ampere\| vs the Intel-recorded ceiling; **not re-baselined silently** per instruction | **FAIL (environment)** |
+
+Final feature run: `check-landmark-features` **PASS** (all five landmarks +
+all three stations). Final gate: `run-verify-gate` **10/11** — only
+`ampang/perf` FAILs, on the `insufficient:` adapter mismatch above;
+`npm run check:capture` → `RESULT: unmutated` (333/333). Negative self-checks
+re-proven: landmark features 6/6 (grey-station mutant fixed to target the
+close frame it actually reads), LRT statics 5/5, sign rows 5/5, density 6/6.
+
+Status therefore stays **gaps_found**: VER-03 and the VER-04 LED half are now
+met, but the train half is accepted-unmet (D-12) and the perf row cannot be
+measured against the committed ceiling on the currently-presenting adapter.

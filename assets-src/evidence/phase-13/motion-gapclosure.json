@@ -1,0 +1,56 @@
+{
+  "verdict": "FAIL",
+  "markers": {
+    "ledMotion": true,
+    "ledControl": true,
+    "cameraStable": true,
+    "trainMoved": false
+  },
+  "pairs": [
+    {
+      "prefix": "saloma-led",
+      "t": 1796497527466,
+      "t2": 1796497529465,
+      "deltaS": 1.999,
+      "changedPx": 65881,
+      "changedPct": 8.328,
+      "centroidDx": 38,
+      "centroidDy": 104.1,
+      "failMode": null,
+      "cameraMatrixDiff": 0,
+      "controlChangedPct": 1.34,
+      "periodS": 4,
+      "fitR2": 0.967
+    },
+    {
+      "prefix": "train-cempaka",
+      "t": 1796497536065,
+      "t2": 1796497538067,
+      "deltaS": 2.002,
+      "changedPx": 21270,
+      "changedPct": 2.308,
+      "centroidDx": 3.3,
+      "centroidDy": 1.7,
+      "failMode": "train_static",
+      "at": [
+        190,
+        -5.400000095367432,
+        -130.5
+      ],
+      "draw": "city:towers:34:lod0"
+    }
+  ],
+  "ambient": {
+    "controlPct": 1.34,
+    "controlNonTargetPct": 0.895,
+    "motionNonTargetPct": 0.711
+  },
+  "thresholds": {
+    "ledPct": 5,
+    "nonTargetPct": 2.6861213235294112,
+    "ledMargin": 3.328
+  },
+  "periodS": 4,
+  "fitR2": 0.967,
+  "errors": []
+}

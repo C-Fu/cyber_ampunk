@@ -71,7 +71,7 @@
   3. Screenshots prove each of the five landmarks exists in-world, and two-frame screenshots prove trains and the Saloma LED cycle animate.
   4. After all density additions, the measured draw-call count and frame pacing stay within the captured build's conventions (an explicit ceiling gates the phase), and drive verification still passes with the new detail present.
 **Plans:** `13-01-PLAN.md` (perf scenario + ceiling), `13-02-PLAN.md` (sign probe + denser signage), `13-03-PLAN.md` (buildings/props/cables/tree ladder), `13-04-PLAN.md` (station statics, LED breath, static consists), `13-05-PLAN.md` (evidence views, motion proof, 11-row gate, close-out)
-**Status:** Executed 2026-12-05 — `13-VERIFICATION.md` (gaps_found: DENSITY-01/02/04/05 complete; DENSITY-03/VER-04 partial by D-12/D-14 decisions; VER-03 partial on measured feature misses). Gate `node tools/run-verify-gate.js` 11/11 PASS; capture unmutated.
+**Status:** Executed 2026-12-05 - `13-VERIFICATION.md` (gaps_found: DENSITY-01/02/04/05 complete; DENSITY-03/VER-04 partial by D-12/D-14 decisions; VER-03 partial on measured feature misses). Gate `node tools/run-verify-gate.js` 11/11 PASS; capture unmutated. **Gap closure 2026-12-06** (`13-GAP-CLOSURE.md`): VER-03 features and VER-04 LED half now PASS; train motion remains D-12 unmet and the perf row reports `insufficient:` (adapter flip) — gate 10/11, capture unmutated.
 **UI hint**: yes
 
 ---

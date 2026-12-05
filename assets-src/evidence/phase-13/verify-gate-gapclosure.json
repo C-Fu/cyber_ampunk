@@ -1,0 +1,89 @@
+{
+ "gate": "two-world",
+ "verdict": "FAIL",
+ "rows": [
+  {
+   "build": "ampang",
+   "scenario": "title",
+   "verdict": "PASS",
+   "failedMarkers": [],
+   "durationMs": 5443
+  },
+  {
+   "build": "ampang",
+   "scenario": "select",
+   "verdict": "PASS",
+   "failedMarkers": [],
+   "durationMs": 6930
+  },
+  {
+   "build": "ampang",
+   "scenario": "direct-url",
+   "verdict": "PASS",
+   "failedMarkers": [],
+   "durationMs": 11206
+  },
+  {
+   "build": "ampang",
+   "scenario": "walk",
+   "verdict": "PASS",
+   "failedMarkers": [],
+   "durationMs": 16925
+  },
+  {
+   "build": "ampang",
+   "scenario": "drive",
+   "verdict": "PASS",
+   "failedMarkers": [],
+   "durationMs": 26064
+  },
+  {
+   "build": "ampang",
+   "scenario": "perf",
+   "verdict": "FAIL",
+   "failedMarkers": [
+    "insufficient: gpu mismatch ΓÇö run adapter nvidia|ampere| != ceiling GPU intel|gen"
+   ],
+   "errors": [
+    "insufficient: gpu mismatch ΓÇö run adapter nvidia|ampere| != ceiling GPU intel|gen-9| (frame pacing is machine-bound; re-record with check-perf-budget --record-baseline)"
+   ],
+   "durationMs": 17809
+  },
+  {
+   "build": "metro",
+   "scenario": "boot",
+   "verdict": "PASS",
+   "failedMarkers": [],
+   "durationMs": 3919
+  },
+  {
+   "build": "metro",
+   "scenario": "walk",
+   "verdict": "PASS",
+   "failedMarkers": [],
+   "durationMs": 15563
+  },
+  {
+   "build": "metro",
+   "scenario": "drive",
+   "verdict": "PASS",
+   "failedMarkers": [],
+   "durationMs": 25383
+  },
+  {
+   "build": "metro",
+   "scenario": "direct-url",
+   "verdict": "PASS",
+   "failedMarkers": [],
+   "durationMs": 5969
+  },
+  {
+   "build": "serve-contract",
+   "scenario": "serve-contract",
+   "verdict": "PASS",
+   "failedMarkers": [],
+   "durationMs": 110
+  }
+ ],
+ "durationMs": 136639
+}
