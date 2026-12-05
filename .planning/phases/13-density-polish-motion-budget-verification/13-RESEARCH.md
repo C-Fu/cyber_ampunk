@@ -217,11 +217,13 @@ executor to record the measured positive values.
 `13-UI-SPEC.md` §In-World 3 called the sign rows "swapped". They are not: the generator
 writes `[idx, x, yOff, z, rotY, scale]` (`generate-map.js:485`) and `Dd` reads exactly that
 (§1.1; the UI-SPEC's own measurement "0.00–6.28 / 0.70–1.30" is an angle and a scale). The
-claim came from a wrong comment. The wrong order still lives in:
-`tools/schemas/map-schema.js:62–63` (being fixed by the concurrent work),
-`docs/engine/map-city-kit.md:81, 84, 89–93` (stride 5 is also reversed there; lamps 94,
-wires 95 and screens 96 are mis-documented), `12-RESEARCH.md:39`, `12-VERIFICATION.md` §4.3,
-and the STATE.md "Map stride is 6" bullet. No migration is planned. What is kept, as a
+claim came from a wrong comment. As of HEAD the concurrent work (commit `18c7012`) has
+already corrected the order in `tools/schemas/map-schema.js:58–63`, `docs/engine/map-city-kit.md`
+§4 (strides 5 and 6), `12-RESEARCH.md`, `12-VERIFICATION.md` and STATE.md; the only record
+still carrying it is the UI-SPEC's own defect note. Still mis-documented at HEAD and owned by
+plan 13-02: the `lamps` row (`[x, z, rotY, glowFlag]`, not `[x, y, z, glowFlag]`), the `wires`
+row (7th value is the sag in metres; glow is index-derived), and `screens` (undocumented —
+`[shape, x, yOff, z, rotY, width, height]`). No migration is planned. What is kept, as a
 regression guard: one live-instancer probe (a sign with `rotY = 0.7`, `scale = 1.3`, read
 back from `city:signs`), and a static check over every emitted row with a swapped-field
 negative fixture. If the live probe contradicts §1.1, the engine wins — stop and report.
