@@ -36,9 +36,13 @@ Consequences locked into every plan:
    per-name and hard (`tools/check-landmarks.js`), not "it booted".
 2. `landmarks.assets[i]` must be a **`kit.json` `towers[]` entry name**; geometry must
    live in `kit.glb`. Standalone GLB files are not loadable.
-3. Placement stride 6: `[assetIdx, x, yOff, z, scale, rotY]`, world y = `groundY + yOff`
+3. Placement stride 6: `[assetIdx, x, yOff, z, rotY, scale]`, world y = `groundY + yOff`
    (`groundY` = map `groundY` = `-5.4` for ampang). Ground contact therefore means the
    model's local **min y == 0** (the kit's hull boxes also start at y = 0).
+   *(Corrected 2026-12-05, review fix ORCH-01: this line originally transcribed the tuple as
+   `[…, scale, rotY]`. The instancer `Dd` reads `A = c===6?3:2, g=A+1, b=A+2`, passes
+   `t[U*c+g]` to `setFromAxisAngle` and multiplies width/depth/height by `t[U*c+b]`: rotation
+   is at +4, scale at +5. Stride 5 is `[assetIdx, x, z, rotY, scale]`.)*
 4. LOD selection is by **node name** (`<name>`, `<name>_lod1`, `<name>_lod2`); the kit
    loader (`vj`) traverses the GLB scene and keys meshes by the **nearest named
    ancestor**, then `kit.json lods[].node` selects geometry.
@@ -231,7 +235,7 @@ landmark inside another's hull) passes and the minimap/landuse diff is reviewed.
 ### 4.5 Generator integration (D-09)
 
 - `buildPlacements` gains §7 "REAL-WORLD LANDMARKS": `landmarks.assets = LANDMARKS.map(l => l.name)`,
-  `placements` built stride-6 from `data.js` (asset index, x, yOff, z, scale, rotY). KLCC
+  `placements` built stride-6 from `data.js` (asset index, x, yOff, z, rotY, scale). KLCC
   entries stay first (index 0, 1) so existing minimap colours (`includes('klcc')` → gold)
   remain.
 - A clearing step for fillers: `for (const l of LANDMARKS) if (dist < clearance) continue;`

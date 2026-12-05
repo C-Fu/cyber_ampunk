@@ -59,8 +59,11 @@ const mapSchema = z.object({
   buildings: flatFloats(5),
   towers: flatFloats(5),
   props: flatFloats(5),
-  // stride 6: [assetIdx, x, yOff, z, scale, rotY] - the engine's `Dd` stride-6 layout (D-11):
-  // z is at index 3, scale at 4, rotY (radians) at 5, and y = groundY + yOff (index 2).
+  // stride 6: [assetIdx, x, yOff, z, rotY, scale] - the engine's `Dd` stride-6 layout (D-11):
+  // z is at index 3, rotY (radians) at 4, scale at 5, and y = groundY + yOff (index 2).
+  // Read from the instancer itself (bundle `Dd`, "const m=c===6?2:-1,A=c===6?3:2,g=A+1,b=A+2"):
+  // t[U*c+g] (+4) is passed to setFromAxisAngle and t[U*c+b] (+5) multiplies width/depth/height.
+  // (An earlier comment had the last two swapped; that was wrong - ORCH-01.)
   signs: flatFloats(6),
   landmarks: z.object({
     assets: z.array(z.string()),

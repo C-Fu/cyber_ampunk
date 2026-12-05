@@ -38,7 +38,8 @@ function kitHeights(mod) {
 }
 
 
-// Placed landmarks from the overlay map: name → {x, yOff, z, scale, rotY}.
+// Placed landmarks from the overlay map: name → {x, yOff, z, rotY, scale} (the engine's
+// stride-6 field order: rotY at +4, scale at +5).
 function landmarksOf(mapJson) {
   const map = JSON.parse(fs.readFileSync(mapJson, 'utf8').replace(/^\uFEFF/, ''));
   const lm = map.landmarks || {};

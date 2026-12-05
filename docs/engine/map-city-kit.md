@@ -78,18 +78,20 @@ const m = c === 6 ? 2 : -1;   // y-offset index (stride 6) or none (stride 5)
 const A = c === 6 ? 3 : 2;    // z index
 ```
 
-- **Stride 5** (default — buildings, towers, props): `[assetIdx, x, z, scale, rotY]`.
+- **Stride 5** (default — buildings, towers, props): `[assetIdx, x, z, rotY, scale]`.
   Y is always `groundY` (`QR.set(Q, n + x(U), ue)` with `x(U) = 0` when `m < 0`).
-  Rotation `VR.setFromAxisAngle(Cj, K)` is a yaw around Y; scale is uniform (`hA.setScalar(V)`).
-- **Stride 6** (signs, landmarks): `[assetIdx, x, yOff, z, scale, rotY]` —
-  position = `(x, groundY + yOff, z)`.
+  Rotation `VR.setFromAxisAngle(Cj, K)` is a yaw around Y (radians, read at `A + 1`); scale
+  is uniform (`hA.setScalar(V)`, read at `A + 2`).
+- **Stride 6** (signs, landmarks): `[assetIdx, x, yOff, z, rotY, scale]` —
+  position = `(x, groundY + yOff, z)`; `K = t[U*c+4]` is the angle, `V = t[U*c+5]` the scale.
+  (Corrected 2026-12-05: this line and the table below had the last two fields swapped.)
 
 | Collection | Stride | Layout | Consumer |
 |---|---|---|---|
-| `buildings` | 5 | `[assetIdx, x, z, scale, rotY]` | `Dd` call :69600 (`city:buildings`) |
+| `buildings` | 5 | `[assetIdx, x, z, rotY, scale]` | `Dd` call :69600 (`city:buildings`) |
 | `towers` | 5 | same | `Dd` call :69612 (`city:towers`, cellSize 240, seedOffset 100000) |
 | `props` | 5 | same | `RX` :68753 → `Dd` (`city:props`); `RX.staticColliders()` builds physics boxes `[x, groundY+height*scale/2, z, w/2, h/2, d/2, rot]` |
-| `signs` | 6 | `[assetIdx, x, yOff, z, scale, rotY]` | `Dd` :69629 (`city:signs`); impostor capacity = `signs.length / 6` |
+| `signs` | 6 | `[assetIdx, x, yOff, z, rotY, scale]` | `Dd` :69629 (`city:signs`); impostor capacity = `signs.length / 6` |
 | `landmarks.placements` | 6 | same, assetIdx indexes into `landmarks.assets` | `Dd` :69641 (`city:landmarks`, cellSize 240, seedOffset 400000) |
 | `lamps` | 4 | `[x, y, z, glowFlag]` | `MX` :68656 — repacked to stride-5 internally; glow flag → `seedOf` |
 | `wires` | 7 | `[x0,y0,z0, x1,y1,z1, flags]` | `BX` :68803 — sagging catenary wires between endpoints; 7th value seeds glow |
@@ -215,11 +217,15 @@ overpainted by a later block that does not redraw it.
 **Registration (D-10, D-12).** Every landmark is `twr_`-prefixed and appears in all four
 places with the SAME name: the GLB node, `kit.json towers[].lods[].node`,
 `map.json landmarks.assets`, and `kit.json towers[].name`. Map placements are stride 6
-`[assetIdx, x, yOff, z, scale, rotY]` (z at index 3, scale at 4, rotY at 5 — see
+`[assetIdx, x, yOff, z, rotY, scale]` (z at index 3, rotY at 4, scale at 5 — see
 `tools/schemas/map-schema.js`), and each landmark's footprint must touch the ground.
 
-**Verification.** `npm run check:landmarks` proves the name chain and ground contact;
-`npm run check:landmark-pack` proves pack-time name resolution (including negative
+**Verification.** `npm run check:landmarks` proves the name chain, ground contact and the
+triangle budget — counted from the DECODED `kit.glb` (index triplets), with `kit.json`'s and
+the table's declared `lods[].tris` only compared against it; `npm run check:landmark-kit`
+is a two-way closure over `kit.json` / `kit.glb` / every map tree, run on the overlay AND on
+the deployed build (which must be byte-identical to it); `npm run check:landmark-pack`
+proves pack-time name resolution (including negative
 cases); `tools/capture-landmarks.js --close W:H:D:x --bearing 0 --aim x:y:z` frames a
 landmark from the game's real chase camera (an `--aim` point is required for `--close`);
 `npm run check:minimap-landmarks` and `tools/check-map-bounds.js` prove the minimap,

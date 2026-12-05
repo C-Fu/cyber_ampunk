@@ -43,6 +43,12 @@ eye, and the optional `gltf-validator`).**
   - `tools/schemas/map-schema.js` comment corrected (D-11): the landmark stride is 6
     `[assetIdx, x, yOff, z, scale, rotY]` — verified against `Dd` (z index 3, scale 4,
     rotY 5). The generator was not touched.
+    - **Correction (2026-12-05, review fix ORCH-01):** the order stated above is WRONG and
+      was not verified. The instancer `Dd` reads `A = c===6?3:2, g=A+1, b=A+2`, passes
+      `t[U*c+g]` to `setFromAxisAngle` and multiplies width/depth/height by `t[U*c+b]`, so
+      stride 6 is `[assetIdx, x, yOff, z, rotY, scale]` — rotation at +4, scale at +5 — and
+      stride 5 is `[assetIdx, x, z, rotY, scale]`. The schema comment and the docs now say so;
+      the generator always emitted the right order and is still untouched.
   - `tools/check-requirements-12.js` written and wired as `check:requirements-12`; it
     requires each owned requirement ticked **and** Complete in the Traceability table, plus
     all five plans listed in the ROADMAP Phase 12 block. `REQUIREMENTS.md`, `ROADMAP.md`

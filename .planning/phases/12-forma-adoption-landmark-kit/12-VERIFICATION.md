@@ -90,9 +90,12 @@ Manifest: `builds/verify-artifacts/landmarks/capture-final-12.json`; PNGs
 2. **Rows are parts.** `forma-build` assigns each named part its kit row from
    `tools/landmarks/data.js faces` and writes `_MATID` as a VEC4 (`x` = row, `y..w` = 0);
    row counts are exact per part. `STATION_BANDS` is only the unmatted fallback.
-3. **Stride 6 (D-11).** `landmarks.placements` is `[assetIdx, x, yOff, z, scale, rotY]`
-   (z at index 3, scale 4, rotY 5, radians) — matching `Dd`'s stride-6 decode; the schema
-   comment was corrected to match the generator and the engine.
+3. **Stride 6 (D-11).** `landmarks.placements` is `[assetIdx, x, yOff, z, rotY, scale]`
+   (z at index 3, rotY at 4, scale at 5; the angle is radians) — read from `Dd` itself
+   (`A = c===6?3:2, g=A+1, b=A+2`; `t[U*c+g]` → `setFromAxisAngle`, `t[U*c+b]` ×
+   width/depth/height). The generator always emitted this order. *(Corrected 2026-12-05,
+   review fix ORCH-01: this item, the schema comment and `map-city-kit.md` had the last two
+   fields swapped; stride 5 is `[assetIdx, x, z, rotY, scale]`.)*
 4. **Naming (D-10, D-12).** All nine landmarks are `twr_`-prefixed, in table order
    `klcc_1 … batu_caves`, with the three stations at indices 5/6/7 in AG order
    CEMPAKA → CAHAYA → PANDAN INDAH.
