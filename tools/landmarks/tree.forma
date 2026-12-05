@@ -1,0 +1,9 @@
+# Street tree (Phase 13, D-10a) — willow-oak silhouette for the Ampang kerbs.
+# One root part, ONE forma material (T_tree -> kit row 21, dark matte kind 0),
+# trunk + drooping three-tier crown, 7.2 m tall, 5.2 m crown width. forma is
+# Z-up metres; cyl(radius, height, segs, z0=base). Budget: measured <= 150 drawn
+# triangles in tools/landmarks/data.js KIT_EXTRAS (twr_tree lods.tris).
+trunk = cyl(0.35, 3.0, segs=6, z0=0) | mat("T_tree", color=(0.02, 0.023, 0.024), metallic=0.0, roughness=1.0)
+crown = cyl(2.6, 1.7, segs=8, z0=2.9) | add(cyl(2.0, 1.7, segs=8, z0=4.3) | add(cyl(1.15, 1.6, segs=8, z0=5.6)))
+crown = crown | mat("T_tree", color=(0.02, 0.023, 0.024), metallic=0.0, roughness=1.0)
+tree = trunk | add(crown)

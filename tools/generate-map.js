@@ -712,6 +712,46 @@ function buildPlacements(map, roadGraph) {
     }
     return best ? best.rotY : roadFacadeRotY;
   }
+  // Trees (D-10a): reserved BEFORE props (props keep 2.5m clear). One tree per
+  // 30m alternating sides on avenue/boulevard roads, kerb band. TREES=false is
+  // the D-10b fallback when the budget proof fails (see 13-03 Task 3).
+  const TREES = false; // D-10b: tree measured budget-viable (116 tris, perf PASS) but the pack landmark gate rejects a non-landmark twr_ tower; see 13-03-SUMMARY
+  const treeIdx = TREES ? kitOverlaySigns.towers.findIndex((t) => t.name === 'twr_tree') : -1;
+  if (TREES && treeIdx < 0) throw new Error('twr_tree missing from overlay kit.json towers[] — build it first: node tools/landmarks/build.js --name twr_tree');
+  if (TREES) {
+    const treeOk = (px, pz) => {
+      for (const road of map.roads) {
+        const [x0, z0] = road.points[0], [x1, z1] = road.points[1];
+        if (distToSegment(px, pz, x0, z0, x1, z1) < road.width / 2 + 0.6 + 0.4 + 0.1) return false;
+      }
+      if (Math.hypot(px - map.spawn.position[0], pz - map.spawn.position[1]) < 40) return false;
+      if (inClearing(px, pz)) return false;
+      for (const [lx, lz] of lampPositions) {
+        if (Math.hypot(lx - px, lz - pz) < 1.5) return false;
+      }
+      return true;
+    };
+    map.roads.forEach((road) => {
+      if (road.type !== 'avenue' && road.type !== 'boulevard') return;
+      for (let i = 0; i < road.points.length - 1; i++) {
+        const [x0, z0] = road.points[i];
+        const [x1, z1] = road.points[i + 1];
+        const len = Math.hypot(x1 - x0, z1 - z0);
+        const ang = Math.atan2(z1 - z0, x1 - x0);
+        const roadFacadeRotY = mod2pi(-ang + Math.PI / 2);
+        let seq = 0;
+        for (let along = 15; along <= len - 15; along += 30, seq++) {
+          const side = seq % 2 === 0 ? 1 : -1;
+          const off = road.width / 2 + 1.6;
+          const px = x0 + Math.cos(ang) * along + Math.sin(ang) * off * side;
+          const pz = z0 + Math.sin(ang) * along - Math.cos(ang) * off * side;
+          if (!treeOk(px, pz)) continue;
+          treePositions.push([px, pz]);
+          towers.push(treeIdx, r2(px), r2(pz), r2(roadFacadeRotY), 1);
+        }
+      }
+    });
+  }
   const KERB_VARIANTS = ['trash_cart', 'trash_cart_big', 'dumpster', 'barrel', 'bag'].map(propIdxOf);
   const WALL_VARIANTS = ['crate', 'crate_big', 'bag'].map(propIdxOf);
   const BLOCK_VARIANTS = ['crate_big', 'dumpster', 'truck'].map(propIdxOf);

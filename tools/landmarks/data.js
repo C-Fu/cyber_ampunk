@@ -369,8 +369,31 @@ const LANDMARKS = [
   },
 ];
 
+// Non-landmark kit entries (Phase 13): authored through the same forma ->
+// normalize -> merge pipeline, shipped as kit towers[] entries, but NOT
+// landmarks: no landmarks.assets placement, no minimap dot, no landmark gate.
+// Hull is two boxes (trunk + crown above 2.9m) so the union width equals the
+// model width (merge fit scale = hullWidth/modelWidth = 1) while the ground
+// collider stays a trunk box.
+const KIT_EXTRAS = [
+  {
+    name: 'twr_tree',
+    source: 'twr_tree',
+    script: 'tools/landmarks/tree.forma',
+    lod1Script: null,
+    part: 'tree',
+    width: 5.2,
+    depth: 5.2,
+    height: 7.2,
+    hull: [[-0.4, 0, -0.4, 0.4, 2.9, 0.4], [-2.6, 2.9, -2.6, 2.6, 7.2, 2.6]],
+    lods: [{ node: 'twr_tree', tris: 116 }],
+    palette: [[0, 100, 21]],
+    materialRows: { T_tree: 21 },
+  },
+];
+
 function byName(name) {
-  return LANDMARKS.find((l) => l.name === name) || KLCC_TOWERS.find((t) => t.name === name) || null;
+  return LANDMARKS.find((l) => l.name === name) || KLCC_TOWERS.find((t) => t.name === name) || KIT_EXTRAS.find((t) => t.name === name) || null;
 }
 
 // Every landmark the table is responsible for, in table order (the twins first: they are
@@ -416,6 +439,8 @@ function placements() {
 // the KLCC twins share ONE GLB under `klcc/`.
 function sourceFiles() {
   const files = LANDMARKS.map((l) => path.posix.join('assets-src', 'landmarks', `${l.source}.opt.glb`));
+  // KIT_EXTRAS sources are dormant (D-10b): the pack landmark gate rejects a
+  // non-landmark twr_ tower, so twr_tree is built/measured but not merged.
   const twins = [...new Set(KLCC_TOWERS.map((t) => t.model))]
     .map((s) => path.posix.join('assets-src', 'klcc', `${s}.opt.glb`))
     .filter((f) => fs.existsSync(f));
@@ -448,6 +473,7 @@ const PROBE = {
 module.exports = {
   LANDMARKS,
   KLCC_TOWERS,
+  KIT_EXTRAS,
   PALETTE,
   STATION_BANDS,
   OVERLAY_KIT,
