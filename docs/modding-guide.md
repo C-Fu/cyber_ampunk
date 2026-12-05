@@ -86,7 +86,10 @@ Landmark geometry is authored in **Forma-Pipe** (`tools/landmarks/<name>.forma`)
 declared in `FLAGS_WITH_VALUE`, so `--out builds/x` can never be read as the `<script>` positional.
 The stages run in order — strict forma eval → normalize → lintglb → optional validator — and
 nothing is written into `--out` until all of them pass (the write is tmp + rename). Failures
-report `stage: args|eval|normalize|lintglb|validator`.
+report `stage: args|eval|normalize|lintglb|validator`. `--out` must resolve to a directory
+**inside the repository**: a `..` escape or an absolute path on another drive is refused at
+the `args` stage before anything is built. The verb may be run from any working directory —
+`<script>` and `--lod1` are resolved against the repository root, not the current directory.
 
 Rules the pipeline enforces: names must be `<twr_|sign_|bld_>…` and must already exist in
 `tools/landmarks/data.js` (or in the file passed to `--entries`); strict eval must leave every

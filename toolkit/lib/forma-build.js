@@ -102,6 +102,16 @@ async function formaBuild(flags, pos) {
   const script = pos[0];
   if (!script) return fail('args', USAGE);
   if (!flags.out) return fail('args', `missing --out (${USAGE})`);
+  // `--out` is CONTAINED to the repo (WR-01). `path.join(REPO, '../../../../Windows/System32')`
+  // normalises to a directory outside it, and the verb used to write the kit there. Resolve,
+  // then prove the result is inside REPO: a `..` escape and an absolute path on another
+  // drive both fail HERE, at the `args` stage, before anything is evaluated or written.
+  // (`path.relative` returns an absolute path when the target is on another drive.)
+  const outDir = path.resolve(REPO, flags.out);
+  const outRel = path.relative(REPO, outDir);
+  if (outRel.startsWith('..') || path.isAbsolute(outRel)) {
+    return fail('args', `--out must be inside the repo: "${flags.out}" resolves to ${outDir}`);
+  }
   if (!flags.name) return fail('args', `missing --name (${USAGE})`);
   const name = flags.name;
   const mode = flags.mode || 'lods';
@@ -220,8 +230,8 @@ async function formaBuild(flags, pos) {
       return fail('validator', `gltf-validator ${validator.status}`, { validator });
     }
 
-    // Only now touch --out, atomically.
-    const outDir = path.join(REPO, flags.out);
+    // Only now touch --out, atomically. `outDir` was resolved and proven inside the repo at
+    // the args stage.
     fs.mkdirSync(outDir, { recursive: true });
     const outGlb = path.join(outDir, `${name}.glb`);
     // The persisted source the merge consumes is `<name>.opt.glb` (the same name the configured
