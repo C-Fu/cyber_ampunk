@@ -16,7 +16,9 @@
 // Region boxes are in DEPLOYED kit-model coordinates (x, height, z): the merge fits the
 // authored GLB to the table hull (scale 1, z translation -3 for this entry), so a deployed
 // z is `-formaY - 3` and a deployed y is the authored height. Boxes are the forma parts'
-// bboxes (tools/landmarks/batu-caves.forma) carried through that fit.
+// bboxes (tools/landmarks/batu-caves.forma) carried through that fit. The rainbow bands
+// (re-authored 2026-12-05) are full-width stripes across the cave mouth: deployed
+// z 18.4..20.8 (south face 20.8), x ±10.4, stacked y 0.15..8.85 in ascending colour order.
 //
 // `--self-check` additionally proves the gate can FAIL, on temp copies of the deployed kit:
 // (a) every foot face forced to row 0 (the pre-closure build), (b) the green row (48)
@@ -38,21 +40,27 @@ const REGIONS = {
   statue: { x: [11, 20], y: [0, 28], z: [14, 20] },
   gopuram: { x: [-10.5, 10.5], y: [0, 17.1], z: [20, 24] },
   piers: { absx: [8.2, 10.8], y: [0, 16.6], z: [18.3, 19.7] },
-  band_red: { absx: [9.1, 9.9], y: [0.1, 3.1], z: [11.7, 13.3] },
-  band_orange: { absx: [9.1, 9.9], y: [2.9, 5.9], z: [14.2, 15.8] },
-  band_green: { absx: [9.1, 9.9], y: [8.5, 11.5], z: [19.2, 20.8] },
-  band_blue: { absx: [9.1, 9.9], y: [11.3, 14.3], z: [21.7, 23.3] },
-  band_purple: { x: [-0.4, 0.4], y: [9.1, 12.1], z: [18.2, 19.8] },
+  band_red: { x: [-10.4, 10.4], y: [0.15, 1.6], z: [18.4, 20.8] },
+  band_orange: { x: [-10.4, 10.4], y: [1.6, 3.05], z: [18.4, 20.8] },
+  band_gold: { x: [-10.4, 10.4], y: [3.05, 4.5], z: [18.4, 20.8] },
+  band_green: { x: [-10.4, 10.4], y: [4.5, 5.95], z: [18.4, 20.8] },
+  band_blue: { x: [-10.4, 10.4], y: [5.95, 7.4], z: [18.4, 20.8] },
+  band_purple: { x: [-10.4, 10.4], y: [7.4, 8.85], z: [18.4, 20.8] },
 };
 // Which regions each declared material must show its row in.
 const MATERIAL_REGIONS = {
-  StairGold: ['statue', 'gopuram', 'piers'],
+  StairGold: ['statue', 'gopuram', 'piers', 'band_gold'],
   StairRed: ['band_red'],
   StairOrange: ['band_orange'],
   StairGreen: ['band_green'],
   StairBlue: ['band_blue'],
   StairPurple: ['band_purple'],
 };
+// Minimum drawn triangles per feature row, set from the measured emit of the re-authored
+// bands (2026-12-05 normalize report: gold 350 incl. statue/gopuram/piers/yellow band,
+// red 30, orange 9, green 8, blue 8, purple 30). Minima are half the measured counts
+// (rounded down): a row that collapsed to a sliver fails here even if > 0.
+const FEATURE_MIN_TRIS = { 43: 175, 60: 15, 53: 4, 48: 4, 49: 4, 54: 15 };
 
 function argVal(name, def) {
   const i = process.argv.indexOf(name);
@@ -129,6 +137,8 @@ function evaluate(tris, entry) {
       failures.push({ check: 'feature-row', material, row, message: `declared material ${material} -> row ${row} has no triangles on ${NODE}` });
       continue;
     }
+    const minTris = FEATURE_MIN_TRIS[row] || 0;
+    if (r.tris < minTris) failures.push({ check: 'feature-min-tris', material, row, message: `row ${row} (${material}) has ${r.tris} triangles, below the stated minimum ${minTris} (measured emit documented at FEATURE_MIN_TRIS)` });
     if (r.foot === 0) failures.push({ check: 'feature-foot', material, row, message: `row ${row} (${material}) has no triangles in the foot region (centroid height < 60)` });
     if (r.hi > 0) failures.push({ check: 'feature-hi', material, row, message: `row ${row} (${material}) has ${r.hi} triangles at/above height 60 (foot pieces only)` });
     for (const region of MATERIAL_REGIONS[material] || []) {

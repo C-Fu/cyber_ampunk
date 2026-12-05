@@ -113,15 +113,24 @@ gopuram = box(2.2, 2.2, 9.0, z0=0, at=(-9,-25,0)) | add(box(2.2, 2.2, 9.0, z0=0,
 gopuram = gopuram | add(gate)
 gopuram = gopuram | mat("StairGold", color=(1.0, 0.78, 0.32))
 
-# ---- rainbow stair stringers ----------------------------------------------------
-# Six painted stringers down the ribbon, one per real flight colour (red, orange, yellow,
-# green, blue, purple) - the climb reads from the road even where the steps are hidden.
-band_r = box(0.8, 1.6, 3.0, at=(-9.5,-15.5,1.6)) | add(box(0.8, 1.6, 3.0, at=(9.5,-15.5,1.6))) | mat("StairRed", color=(1.0, 0.18, 0.12))
-band_o = box(0.8, 1.6, 3.0, at=(-9.5,-18.0,4.4)) | add(box(0.8, 1.6, 3.0, at=(9.5,-18.0,4.4))) | mat("StairOrange", color=(1.0, 0.55, 0.10))
-band_y = box(0.8, 1.6, 3.0, at=(-9.5,-20.5,7.2)) | add(box(0.8, 1.6, 3.0, at=(9.5,-20.5,7.2))) | mat("StairGold", color=(1.0, 0.78, 0.32))
-band_g = box(0.8, 1.6, 3.0, at=(-9.5,-23.0,10.0)) | add(box(0.8, 1.6, 3.0, at=(9.5,-23.0,10.0))) | mat("StairGreen", color=(0.25, 1.0, 0.35))
-band_b = box(0.8, 1.6, 3.0, at=(-9.5,-25.5,12.8)) | add(box(0.8, 1.6, 3.0, at=(9.5,-25.5,12.8))) | mat("StairBlue", color=(0.20, 0.45, 1.0))
-band_p = box(0.8, 1.6, 3.0, at=(0,-22.0,10.6)) | mat("StairPurple", color=(0.65, 0.25, 1.0))
+# ---- rainbow stair bands --------------------------------------------------------
+# Six painted bands across the stair width (one per real flight colour: red, orange,
+# yellow, green, blue, purple, ascending), re-authored 2026-12-05 (LANDMARK-05 closure
+# round 2). The previous paired stringer boxes at x+-9.5 buried their low bands inside
+# the cave/ridge solid (CSG-eliminated, zero faces) and hid the rest behind the gopuram
+# tiers. These bands instead sit proud of the cave south face (face at y=-22; band south
+# face at y=-23.8, embedded 0.6 into the cave so the union retains their faces), span the
+# cave mouth between the jambs (x+-10.4, jambs start at +-10.5), and stack z 0.15..8.85 —
+# entirely below the gopuram tiers (z>=9) — so all six read from the south approach
+# through the open bay between the gopuram pylons (ends tuck behind the pylons, which
+# start 0.1 south of the band faces). The yellow band shares StairGold with the statue
+# and joins row 43's count.
+band_r = box(20.8, 2.4, 1.45, at=(0,-22.6,0.875)) | mat("StairRed", color=(1.0, 0.18, 0.12))
+band_o = box(20.8, 2.4, 1.45, at=(0,-22.6,2.325)) | mat("StairOrange", color=(1.0, 0.55, 0.10))
+band_y = box(20.8, 2.4, 1.45, at=(0,-22.6,3.775)) | mat("StairGold", color=(1.0, 0.78, 0.32))
+band_g = box(20.8, 2.4, 1.45, at=(0,-22.6,5.225)) | mat("StairGreen", color=(0.25, 1.0, 0.35))
+band_b = box(20.8, 2.4, 1.45, at=(0,-22.6,6.675)) | mat("StairBlue", color=(0.20, 0.45, 1.0))
+band_p = box(20.8, 2.4, 1.45, at=(0,-22.6,8.125)) | mat("StairPurple", color=(0.65, 0.25, 1.0))
 band = band_r | add(band_o | add(band_y | add(band_g | add(band_b | add(band_p)))))
 
 twr_batu_caves = ridge | add(ribbon_body | add(murugan | add(gopuram | add(band))))

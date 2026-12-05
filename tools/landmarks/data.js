@@ -313,19 +313,22 @@ const LANDMARKS = [
     height: 218,
     // Authored |x| < 40, |y| < 21, z 0..99 at scale 2.2.
     hull: [[-40, 0, -21, 40, 99, 21]],
-    // 1 150 is the forma observation (`twr_batu_caves`) and the node's index triplets. Its
-    // vertex buffer holds 6x the corners (20 700) because the pre-12-05 normalizer copied every
-    // material primitive's whole corner buffer; unreferenced corners are not triangles.
-    lods: [{ node: 'twr_batu_caves', tris: 1150 }],
+    // 1 008 is the forma observation (`twr_batu_caves`) and the node's index triplets after
+    // the 2026-12-05 rainbow re-authoring (full-width bands across the cave mouth replacing
+    // the paired stringer boxes; before that re-authoring the count was 1 150). Vertex-buffer
+    // size is informational only (measured-tri metric).
+    lods: [{ node: 'twr_batu_caves', tris: 1008 }],
     placement: { x: -60, z: -830, yOff: 0, scale: 2.2, rotY: 0 },
     // Per-part material plan (LANDMARK-05 gap closure): the normalizer assigns a face's kit
     // row from its forma material name BEFORE the height bands below, so the gold Murugan /
-    // stair piers / gopuram and the rainbow stringers at the foot keep their colours instead
+    // stair piers / gopuram and the rainbow bands at the foot keep their colours instead
     // of falling into the foot band (row 0 plaster). Height bands remain the fallback for
-    // everything unmapped (BatuRock ridge/cave, TownLit slabs). Source census of the forma
-    // export (2026-12-05): StairGold 447 tris, StairGreen 112, StairBlue 40, StairPurple 14
-    // exist as primitives; StairRed/StairOrange are declared here but their boxes sit inside
-    // the cave/ridge solid, so the CSG union emits no faces for them (see 12-BATU-CLOSURE.md).
+    // everything unmapped (BatuRock ridge/cave, TownLit slabs). The rainbow bands were
+    // re-authored 2026-12-05 as full-width stripes across the cave mouth (the original
+    // paired stringer boxes were CSG-buried inside the cave solid: zero faces for
+    // StairRed/StairOrange/yellow) — measured emit after re-authoring: StairGold 350
+    // (statue+gopuram+piers+yellow band), StairRed 30, StairOrange 9, StairGreen 8,
+    // StairBlue 8, StairPurple 30 (see 12-BATU-CLOSURE.md addendum).
     materialRows: {
       StairGold: 43,
       StairRed: 60,
