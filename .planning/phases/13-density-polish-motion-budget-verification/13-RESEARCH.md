@@ -131,11 +131,16 @@ Consequences for Phase 13:
 | Traffic fleet `foe` (97455–) | `maxCars: Se.trafficCars`; RNG seed literal `1234567`; model `/models/game/npc_car.glb` (needs `lod0_*`/`lod1_*` nodes + textured first material) or a procedural fallback; kinematic bodies; spawns 110–230 m around the **player**, `life` 25 s; density multiplier only via `setMissionActive` | **No** for count/geometry. Lanes come from `roads`/`nodes`/`highways` only. |
 | Knockable props `eN` (95924–) | the **only** caller of `Dd.setInstanceTransform` (96100, 96118) — struck props with a `CX` mass | No (physics) |
 | Lamps `MX.setLit` | `setSeed` only (68711–68713) | No |
-| Shader time | ad screens: 9 s per atlas frame + 0.7 s wipe (`WF` 62211–62237, `period = 9`); kit neon ±12 %; windows ±8 %; rain (`lensRain: true`, `collisionRainCount: 2750`, `rainSplashes: true`, 61730–61737); water | Only through seed/row choice |
+| Shader time | ad screens: 9 s per atlas frame + 0.7 s wipe (`WF` 62211–62237, `period = 9`); kit neon ±12 %; windows ±8 %; rain (`lensRain: true`, `collisionRainCount: 2750`, `rainSplashes: true`, 61730–61737); water; ambient **smoke/steam** emitters (`jX` 70362–, count `Se.ambientCount` 40/20/10 — a setting, not audio) | Only through seed/row choice |
 
 There is no train, mover, spline, patrol or animation channel anywhere in the bundle
 (grep `train|mover|spline|patrol|catmull` → nothing relevant). The probe hook
 (`toolkit serve --probe`, `window.__lmHook`) is test instrumentation and is never shipped.
+
+**D-05's audio half has no data path either.** `map.json` carries no audio field; the
+"existing city ambience" is three global loops (`/light-rain.mp3`, `/night-ambience.mp3`,
+`/thunderstorm.mp3`, 81626) and `ambientCount` belongs to the smoke system. "Generator
+props" is reachable; "audio emitter hints" is not.
 
 ### 1.4 An existing generator defect the research found (ad screens)
 
@@ -269,6 +274,7 @@ negative fixture. If the live probe contradicts §1.1, the engine wins — stop 
 | Street props, cables | Yes | `props[]` stride 5; `wires[]` `[x0,y0,z0,x1,y1,z1,sag]` between lamp posts (lamps at `road.width/2 + 2.2`, 7.5 m tall) |
 | Tree | Only as new geometry | forma canopy < 150 tris, one primitive, a dark kind-0 row (e.g. 11); declare `width/depth` as the trunk so its static collider is a trunk box; budget-gated (D-10a) |
 | Extra NPC cars | **No** | fleet count is a setting; record the measured density (13-01) |
+| Audio emitter hints (D-05) | **No** | no audio field in `map.json`; ambience is a global loop (§1.3) |
 | Moving trains | **No** | decision (§0.A) |
 | Authored 5-step LED cycle | **No** | kind-2 breath (decision §0.C) |
 | Rain / wet shader | deferred (DENSITY-04) | none |
@@ -368,6 +374,8 @@ Wave 0 gaps: none blocking — 13-01 creates the first new checker.
    change, which this plan set does **not** plan and which would need a replan.
 2. **D-09 extra NPC traffic** is not reachable from data. Accept the measured density
    comparison as the record, or drop D-09?
+   2b. **D-05's "audio emitter hints"** have no data path (§1.3). Accept "props only", or is
+   there an audio mechanism outside `map.json` you want used?
 3. **Saloma LED**: accept the engine-native ±12 % breath (6.73 s period, control pair one
    period apart) in place of the authored 2.5 s five-step cycle?
 4. **VER-03 thresholds**: N and the chroma rule are set above measured noise; confirm after
