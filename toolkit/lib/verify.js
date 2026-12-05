@@ -25,6 +25,24 @@ const { chromium } = require('playwright-core');
 // self-comparison against the tree's own map.json).
 const WORLDS = ['metro', 'ampang'];
 
+// The ONE predicate behind every `mapNameMatches` marker (VER-02, D-17). It used to exist as
+// three copies - one of them dead, one referencing a name out of scope - so an edit to one
+// could silently diverge from the others.
+//
+// `expectedWorld` is HARD-CODED from the world that was asked for: `--map-name metro` must be
+// served a body named "metro" and `--map-name ampang` one named "ampang". Never "whatever that
+// tree's own map.json declares": that compares a file to itself and cannot fail.
+//
+// The single allowance: with NO `--map-name` (the default `metro` boot) the Ampang build
+// legitimately serves the one map it authors under the default tree, so a body named after the
+// BUILD'S OWN declared mod is accepted there. `modName` is null whenever a world was
+// requested, and the allowance requires the default world's path, so it can never loosen an
+// explicit `--map-name`.
+function servedMapNameMatches(observed, expectedWorld, modName, servedPath) {
+  if (observed === expectedWorld) return true;
+  return expectedWorld === 'metro' && modName !== null && observed === modName && servedPath === '/maps/metro/map.json';
+}
+
 // The worlds a `--direct-url` run exercises (BOOT-04: both, in this order).
 const DIRECT_URL_WORLDS = ['metro', 'ampang'];
 
@@ -771,7 +789,7 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
   const markers = {
     mapJsonFetches: pathHits.length === 1,
     mapPathMatches: pathHits.length === 1 && pathHits[0] === `/maps/${mapName}/map.json`,
-    mapNameMatches: observedMapName === expected || (expected === 'metro' && modDeclaredName !== null && observedMapName === modDeclaredName),
+    mapNameMatches: servedMapNameMatches(observedMapName, expected, opts.modDeclaredName === undefined ? null : opts.modDeclaredName, pathHits.length === 1 ? pathHits[0] : null),
     [`zero${otherWorld === 'metro' ? 'Metro' : 'Ampang'}Fetches`]: otherHits.length === 0,
     titleNotRemounted: appendedShells === 0 && preShell.shellWasPresentAtPick === true && shellRemoved,
     // WR-08: require a positive liveness PROOF, not just an instant snapshot:
@@ -934,16 +952,15 @@ async function verify(dir, opts = {}) {
   // expectation is 'metro' — the same fallback the probe itself boots (`bootWorld`).
   const expectedMapName = requestedWorld || 'metro';
   // The Ampang mod deliberately authors ONE map and writes it to both world trees (the metro
-  // world is the Ampang map), so the Ampang build legitimately declares name "ampang" under
-  // maps/metro. In the default scenario the served name is accepted when it equals EITHER the
-  // expected world or the build's own mod name (mod.json); with --map-name it must match.
+  // world is the Ampang map), so the Ampang build legitimately serves a body named "ampang"
+  // under maps/metro. That is the ONE allowance in servedMapNameMatches, and only for the
+  // default boot: the build's own declared mod name, at the default world's path.
   let modDeclaredName = null;
   if (!requestedWorld) {
-    // The deploy writes build/manifest.json with the mod's own name (`mod:"ampang"`); that is
+    // The deploy writes mod-manifest.json with the mod's own name (`mod:"ampang"`); that is
     // the single map this build authors, written to both world trees.
     try { modDeclaredName = JSON.parse(fs.readFileSync(path.join(dir, 'mod-manifest.json'), 'utf8')).mod || null; } catch {}
   }
-  const servedNameOk = (observed) => observed === expectedMapName || (modDeclaredName !== null && observed === modDeclaredName);
   // The on-disk declaration is diagnostic only (it is what the served body came
   // from): it names the divergence in the FAIL message when the two differ.
   let declaredMapName = null;
@@ -1027,7 +1044,7 @@ async function verify(dir, opts = {}) {
         ? await runPageProbe(ctx, (page, collector) => runTitleScenario(page, servePort, screenshotDir, { ...opts, entryPath: entryAttr }, collector), runId)
         : opts.directUrl
           ? await runDirectUrlScenario(ctx, servePort, screenshotDir, { ...opts, entryPath: entryAttr, worlds: availableWorlds }, runId)
-          : await runPageProbe(ctx, (page, collector) => runSelectScenario(page, servePort, screenshotDir, { ...opts, entryPath: entryAttr, buildDir: dir }, collector), runId);
+          : await runPageProbe(ctx, (page, collector) => runSelectScenario(page, servePort, screenshotDir, { ...opts, entryPath: entryAttr, buildDir: dir, modDeclaredName }, collector), runId);
       if (scenario === 'select' && !opts.directUrl) {
         // An error status is a fetch that resolved to the wrong resource; the
         // scenario's own mapNameMatches marker handles the body comparison.
@@ -1130,9 +1147,7 @@ async function verify(dir, opts = {}) {
     const freshProfile = profileExistedBefore === false && profileUsed;
 
     // 6. Verdict: PASS iff every required marker is true (VER-02).
-    const mapNameMatches = expectedMapName != null
-      && (markers.observedMapName === expectedMapName
-        || (expectedMapName === 'metro' && modDeclaredName !== null && markers.observedMapName === modDeclaredName));
+    const mapNameMatches = servedMapNameMatches(markers.observedMapName, expectedMapName, modDeclaredName, markers.observedMapPath);
     const mapPathMatches = expectedMapPath == null || markers.observedMapPath === expectedMapPath;
     const allMarkers = {
       booted: result.booted,
@@ -1152,12 +1167,14 @@ async function verify(dir, opts = {}) {
     }
 
     const errors = [];
+    // The tree whose body the marker judged: the requested world's, or the default boot's.
+    const worldTree = `maps/${requestedWorld || 'metro'}`;
     for (const [name, value] of Object.entries(allMarkers)) {
       if (value !== true) {
         const observed = name === 'mapNameMatches'
-          ? `${requestedWorld ? `maps/${requestedWorld}` : 'maps/metro'} serves ${JSON.stringify(markers.observedMapName)} data, expected world ${JSON.stringify(expectedMapName)}` +
+          ? `${worldTree} serves ${JSON.stringify(markers.observedMapName)} data, expected world ${JSON.stringify(expectedMapName)}` +
             (declaredMapName !== null && declaredMapName !== expectedMapName
-              ? ` — the on-disk map.json under maps/${requestedWorld} itself declares name ${JSON.stringify(declaredMapName)} (D-17 wrong tree)`
+              ? ` — the on-disk map.json under ${worldTree} itself declares name ${JSON.stringify(declaredMapName)} (D-17 wrong tree)`
               : '')
           : name === 'mapPathMatches'
             ? `observed served map path ${JSON.stringify(markers.observedMapPath)}, expected ${JSON.stringify(expectedMapPath)} (any world when --map-name is omitted)`
@@ -1323,6 +1340,7 @@ async function runDirectUrlScenario(ctx, servePort, screenshotDir, opts, runId) 
 module.exports = {
   verify,
   isHashedEntry,
+  servedMapNameMatches,
   cameraInitScript,
   gpuInitScript,
   baseInitScript,
