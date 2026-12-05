@@ -20,6 +20,16 @@ materially, so the top of the file is always current.
 
 ### In flight when this was written
 
+**Checkpoint 2026-12-05 17:20 — all three were killed by a provider usage limit at ~12:00 and
+resumed on their own sessions.** What had landed before the cutoff:
+- *Fixer:* CR-01, CR-02, CR-03, ORCH-01 and WR-01..04 are committed (`16bf87e` … `24f4a96`).
+  `toolkit/lib/verify.js` is uncommitted mid-edit (the `servedMapNameMatches` consolidation —
+  syntax-valid, not yet proven). `12-REVIEW-FIX.md` not yet written.
+- *Planner:* `13-RESEARCH.md`, `13-01-PLAN.md`, `13-02-PLAN.md` committed; plans 03–05 outstanding.
+- *Shell fixer:* no source changes yet; `builds/shell-ui-prefix/` is its pre-fix baseline build.
+
+If the sessions are gone again, re-dispatch from the "remaining work" in each bullet above.
+
 | Work | Agent | Writes | Done when |
 |---|---|---|---|
 | Phase 12 code-review fixes (3 blockers, 5 warnings, 4 info, + ORCH-01) | `gsd-code-fixer` | `tools/`, `toolkit/`, `kit.json`/`kit.glb`, `12-VERIFICATION.md`, `12-REVIEW-FIX.md` | `12-REVIEW-FIX.md` exists and reports post-fix gate 10/10 |
