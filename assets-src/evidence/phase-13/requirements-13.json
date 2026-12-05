@@ -1,5 +1,14 @@
-
-> cyber-ampunk@0.1.0 check:requirements-13
-> node tools/check-requirements-13.js
-
-{"ok":true,"verdict":"PASS","requirements":{"DENSITY-01":"met","DENSITY-02":"met","DENSITY-03":"partial-explained","DENSITY-04":"met","DENSITY-05":"met","VER-03":"partial-explained","VER-04":"partial-explained"},"missing":[]}
+{
+  "ok": true,
+  "verdict": "PASS",
+  "requirements": {
+    "DENSITY-01": "met",
+    "DENSITY-02": "met",
+    "DENSITY-03": "partial-explained",
+    "DENSITY-04": "met",
+    "DENSITY-05": "met",
+    "VER-03": "met",
+    "VER-04": "partial-explained"
+  },
+  "missing": []
+}

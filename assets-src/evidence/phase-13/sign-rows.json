@@ -1,1 +1,35 @@
-{"ok":true,"verdict":"PASS","markers":{"evSelfTest":true,"rowsOk":true,"count":true,"metaAligned":true,"facade":true,"windows":true,"hue":true,"adjacency":true,"bigBoardSpacing":true,"litIndices":true,"screens":true},"errors":[],"stats":{"signs":474,"tierMix":{"tier2":6,"tier3":229,"tier4":239,"other":0},"fallbackWindows":438,"assigned":474,"roadsWithSigns":45}}
+{
+  "ok": true,
+  "verdict": "PASS",
+  "markers": {
+    "evSelfTest": true,
+    "rowsOk": true,
+    "count": true,
+    "metaAligned": true,
+    "facade": true,
+    "insideFootprint": true,
+    "windows": true,
+    "hue": true,
+    "adjacency": true,
+    "bigBoardSpacing": true,
+    "litIndices": true,
+    "screens": true
+  },
+  "errors": [],
+  "stats": {
+    "signs": 493,
+    "tierMix": {
+      "tier2": 4,
+      "tier3": 242,
+      "tier4": 247,
+      "other": 0
+    },
+    "fallbackWindows": 469,
+    "assigned": 493,
+    "roadsWithSigns": 49,
+    "fallbackSigns": 278,
+    "buildingFacadeSigns": 215,
+    "fallbackNearBuilding": 52,
+    "insideFootprintCount": 0
+  }
+}

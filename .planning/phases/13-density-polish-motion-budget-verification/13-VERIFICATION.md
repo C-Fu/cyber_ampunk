@@ -184,3 +184,76 @@ clause (DENSITY-03 motion half / VER-04 train half) is accepted-unmet by
 recorded user decision. Every runnable gate passes; VER-04 is **not** claimed
 fully met (its train half remains unmet, stated plainly above and in
 REQUIREMENTS traceability).
+
+## Review-fix addendum (2026-12-06, 13-REVIEW + 13-UI-REVIEW)
+
+Code-review fixes (5 Critical / 10 Warning / 3 Info + 2 UI BLOCKERs; detail in
+`13-REVIEW-FIX.md`). No checker threshold was lowered and no ceiling number
+was hand-edited; region fixes made the checkers stricter with mutant proofs.
+
+- **Perf gate integrity (CR-01…04, WR-06, WR-10):** ceiling entries are now
+  recomputed from `captured`+`margins` at load (draw ceil×1.15, frame
+  round2×1.10, margins exactly {15,10}, stutter iff vsync floor) — raised
+  limits, deleted `captured`, and deleted stutter terms are all refused
+  `insufficient:`. Perf with no ceiling FAILs `insufficient:` (measurement
+  mode verdicts MEASUREMENT, never PASS). Software-adapter detection tests
+  all four `adapter.info` fields. GPU keys append a non-empty `description`;
+  both recorded entries are explicitly **legacy-keyed** (device/description
+  empty in this Chromium — same-architecture parts still share a key; the
+  limitation is recorded in the ceiling file and the modding guide).
+  `--repeats <3` refused, ceiling parse guarded, metro row verdict derived.
+  NVIDIA baseline repeat artifacts are committed
+  (`baseline-nvidia-ampere-repeat*.json`); the Intel repeats were overwritten
+  by the NVIDIA re-record under the same filenames and are not recoverable.
+  Self-check: 13/13 cases PASS. Gate: **11/11 PASS on nvidia|ampere|**
+  (calls 29/34, interval 18.2/18.48 ms).
+- **VER-03 regions (CR-05, WR-01, WR-03):** Batu bands are counted per-row in
+  front-face strips (red 4602 / orange 2134 / green 2999 / blue 700 at its
+  dim-row lit line; purple measured 0 — occluded by the gopuram in this pose,
+  published not gated; statue amber separate). Saloma LED/lattice are scored
+  in the rows-16/17 geometry box (cyan 7.67%, magenta 16.74%, median peaks
+  62) with bands-greyed/lattice-greyed mutants failing. KL widths are
+  strongest-edge medians with a distinct invalid state (wBase 66, wMid 35,
+  podW 77, abovePod 18 — no longer the vacuous 1). Saloma slats moved
+  row 15→16 (dim teal): fixed-box near-white 0.796% (was 1.03% on this adapter).
+  Features PASS; self-check 8/8. Batu foot frame was captured in a dedicated
+  session (roster-last frames wash the bands to amber via session bloom —
+  measured red 0/green 0 roster vs 4602/2999 dedicated, pose recorded from
+  the dedicated session and documented in 13-REVIEW-FIX.md).
+- **Motion (WR-02/07/08):** LED box is now geometry-derived (rows 16/17
+  projected, 10.85% of frame vs the old ~86% hue bbox): motion 19.63% vs 5%
+  floor, control 1.64%, camera diff 0; train still `train_static` (D-12).
+  Actual settled pose is recorded for main/fascia/station-close frames.
+  Motion self-check asserts exact fail modes (led_control_failed fixed).
+- **Signs (WR-04):** generator `facadeFor` searched the wrong side of the
+  road (459/474 fictional facades). Fixed to same-side rectangle-edge
+  association (≤30m) + inside-footprint emission skip + ring window repair.
+  New set: **493 signs** (215 on recomputed real facades, 278 explicitly
+  free-standing fallback counted in the verdict, 0 inside buildings).
+  `check-sign-rows` recomputes facades from `map.json` buildings (never
+  meta) with fictional-facade and inside-building self-check cases.
+  Density + sign-instancer probe re-PASS.
+- **Station glyphs (UI BLOCKER):** `A` rebuilt from bars (stepped legs +
+  apex + crossbar, no block/cut ladder — a true diagonal stair would breach
+  the 8000-tri station budget at 9032–11336 tris; measured 6792/5880/7604)
+  and `N` diagonal corrected to top-left→bottom-right with the stray top
+  bar removed, in both `glyphs.js` and the (gitignored) `builds/gen-glyphs.js`
+  generator. Legibility regressions added. Rebuilt, merged, redeployed,
+  re-captured and **read**: CEMPAKA, CAHAYA and PANDAN INDAH now spell
+  correctly with separated glyphs in `landmark-twr_lrt_*-close.png`.
+- **Manifest honesty (UI BLOCKER 2):** `13-landmarks.json` verdict renamed
+  `PASS` → `IN_VIEW` (+ note + featureVerdict pointer); no consumer read the
+  old verdict (grep-verified). Capture verdicts carry the same note.
+- **Train identity (UI WARNING, not restyled per D-12):** the static consist
+  remains machine-proven (`train_static`, 486 tris) but does **not** read as
+  a train to a human at evidence distance — it presents as a lit platform
+  line. Identity restyle is polish deferred beyond this round.
+- **Requirements gate (WR-05):** VER-03 is wired to the real feature evidence
+  (gate PASS; FAILs when the artifact is removed). VER-04 remains honestly
+  partial (LED met, train unmet, D-12).
+
+Final sequence on this adapter (nvidia|ampere|): gate **11/11 PASS** ·
+`check:capture` 333/333 unmutated · features PASS + self-check 8/8 · motion
+LED PASS / train_static · perf self-check 13/13 · sign-rows PASS (493) ·
+density PASS · batu-caves PASS · check:lrt PASS · requirements-13 PASS.
+Status stays **gaps_found** solely for the accepted D-12 train clause.

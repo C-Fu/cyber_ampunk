@@ -1,0 +1,187 @@
+{
+  "ok": true,
+  "verdict": "PASS",
+  "markers": {
+    "batu": true,
+    "saloma": true,
+    "klTower": true,
+    "ampangPoint": true,
+    "stations": true
+  },
+  "errors": [],
+  "results": {
+    "batu": {
+      "pass": true,
+      "failedAssertion": null,
+      "metrics": {
+        "perRow": {
+          "red": {
+            "row": 26,
+            "count": 4602,
+            "counts": {
+              "amber": 1927,
+              "magenta": 332,
+              "red": 4602,
+              "cyan": 2
+            },
+            "sharedLineCount": 4602,
+            "region": {
+              "minX": 307,
+              "maxX": 746,
+              "minY": 480,
+              "maxY": 498
+            }
+          },
+          "orange": {
+            "row": 25,
+            "count": 2134,
+            "counts": {
+              "amber": 2089,
+              "magenta": 281,
+              "red": 45
+            },
+            "sharedLineCount": 2134,
+            "region": {
+              "minX": 300,
+              "maxX": 749,
+              "minY": 456,
+              "maxY": 474
+            }
+          },
+          "green": {
+            "row": 18,
+            "count": 2999,
+            "counts": {
+              "amber": 3217,
+              "cyan": 4,
+              "green": 2999
+            },
+            "sharedLineCount": 2999,
+            "region": {
+              "minX": 281,
+              "maxX": 755,
+              "minY": 395,
+              "maxY": 419
+            }
+          },
+          "blue": {
+            "row": 16,
+            "count": 700,
+            "counts": {
+              "amber": 2478,
+              "red": 5,
+              "cyan": 700
+            },
+            "sharedLineCount": 1,
+            "region": {
+              "minX": 275,
+              "maxX": 758,
+              "minY": 374,
+              "maxY": 395
+            }
+          },
+          "purple": {
+            "row": 17,
+            "count": 0,
+            "counts": {
+              "amber": 10890
+            },
+            "sharedLineCount": 0,
+            "region": {
+              "minX": 266,
+              "maxX": 761,
+              "minY": 343,
+              "maxY": 365
+            }
+          }
+        },
+        "statueAmber": 134832,
+        "statueRegion": {
+          "minX": 0,
+          "maxX": 1264,
+          "minY": 0,
+          "maxY": 375
+        }
+      }
+    },
+    "saloma": {
+      "pass": true,
+      "failedAssertion": null,
+      "metrics": {
+        "cyanPct": 7.669,
+        "magentaPct": 16.739,
+        "nearWhitePct": 0.796,
+        "nearWhiteInRegionPct": 0.892,
+        "latticePeaks": 62,
+        "latticePeaksMax": 90,
+        "region": {
+          "minX": 109,
+          "maxX": 1155,
+          "minY": 309,
+          "maxY": 388
+        }
+      }
+    },
+    "klTower": {
+      "pass": true,
+      "failedAssertion": null,
+      "metrics": {
+        "wBase": 66,
+        "wMid": 35,
+        "podW": 77,
+        "podFrac": 0.64,
+        "abovePod": 18,
+        "crownLit": 715,
+        "baseRows": "7/16",
+        "midRows": "9/11",
+        "abovePodRows": "17/17"
+      }
+    },
+    "ampangPoint": {
+      "pass": true,
+      "failedAssertion": null,
+      "metrics": {
+        "bands": 4,
+        "cyanPct": 7.018
+      }
+    },
+    "stations": {
+      "twr_lrt_cempaka": {
+        "pass": true,
+        "failedAssertion": null,
+        "metrics": {
+          "components": 30,
+          "letters": 10,
+          "region": {
+            "w": 464,
+            "h": 141
+          }
+        }
+      },
+      "twr_lrt_cahaya": {
+        "pass": true,
+        "failedAssertion": null,
+        "metrics": {
+          "components": 50,
+          "letters": 7,
+          "region": {
+            "w": 394,
+            "h": 141
+          }
+        }
+      },
+      "twr_lrt_pandan_indah": {
+        "pass": true,
+        "failedAssertion": null,
+        "metrics": {
+          "components": 101,
+          "letters": 14,
+          "region": {
+            "w": 780,
+            "h": 141
+          }
+        }
+      }
+    }
+  }
+}

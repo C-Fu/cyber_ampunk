@@ -1,0 +1,84 @@
+{
+  "gate": "two-world",
+  "verdict": "PASS",
+  "rows": [
+    {
+      "build": "ampang",
+      "scenario": "title",
+      "verdict": "PASS",
+      "failedMarkers": [],
+      "durationMs": 5408
+    },
+    {
+      "build": "ampang",
+      "scenario": "select",
+      "verdict": "PASS",
+      "failedMarkers": [],
+      "durationMs": 6643
+    },
+    {
+      "build": "ampang",
+      "scenario": "direct-url",
+      "verdict": "PASS",
+      "failedMarkers": [],
+      "durationMs": 10230
+    },
+    {
+      "build": "ampang",
+      "scenario": "walk",
+      "verdict": "PASS",
+      "failedMarkers": [],
+      "durationMs": 13249
+    },
+    {
+      "build": "ampang",
+      "scenario": "drive",
+      "verdict": "PASS",
+      "failedMarkers": [],
+      "durationMs": 23455
+    },
+    {
+      "build": "ampang",
+      "scenario": "perf",
+      "verdict": "PASS",
+      "failedMarkers": [],
+      "durationMs": 56189
+    },
+    {
+      "build": "metro",
+      "scenario": "boot",
+      "verdict": "PASS",
+      "failedMarkers": [],
+      "durationMs": 3599
+    },
+    {
+      "build": "metro",
+      "scenario": "walk",
+      "verdict": "PASS",
+      "failedMarkers": [],
+      "durationMs": 12903
+    },
+    {
+      "build": "metro",
+      "scenario": "drive",
+      "verdict": "PASS",
+      "failedMarkers": [],
+      "durationMs": 22780
+    },
+    {
+      "build": "metro",
+      "scenario": "direct-url",
+      "verdict": "PASS",
+      "failedMarkers": [],
+      "durationMs": 5809
+    },
+    {
+      "build": "serve-contract",
+      "scenario": "serve-contract",
+      "verdict": "PASS",
+      "failedMarkers": [],
+      "durationMs": 71
+    }
+  ],
+  "durationMs": 161580
+}

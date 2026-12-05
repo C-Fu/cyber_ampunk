@@ -1,7 +1,7 @@
 {
   "verdict": "IN_VIEW",
   "ok": true,
-  "note": "IN_VIEW = every landmark instanced and framed (presence proof). It is NOT a feature verdict: fillPct on these default frames is below the 18% spec floor for most shots. Defining-feature PASS/FAIL is check-landmark-features (landmark-features-*.json). Renamed from PASS 2026-12-06 (UI-review blocker); shots data unchanged.",
+  "note": "IN_VIEW = every landmark instanced and framed (presence proof with live-render proof). It is NOT a feature verdict: fillPct on default frames may be below the 18% spec floor. Defining-feature PASS/FAIL is check-landmark-features (evidence landmark-features-*.json).",
   "featureVerdict": "see check-landmark-features output",
   "shots": [
     {
@@ -17,12 +17,12 @@
       },
       "ndc": [
         0,
-        -0.49,
-        0.998
+        -0.59,
+        0.999
       ],
       "inView": true,
-      "fillPct": 12.88,
-      "fillWidthPct": 22.9,
+      "fillPct": 18.83,
+      "fillWidthPct": 27.69,
       "horizonDeg": 12.64,
       "features": null
     },
@@ -39,12 +39,12 @@
       },
       "ndc": [
         0,
-        -0.49,
-        0.998
+        -0.59,
+        0.999
       ],
       "inView": true,
-      "fillPct": 12.88,
-      "fillWidthPct": 22.9,
+      "fillPct": 18.83,
+      "fillWidthPct": 27.69,
       "horizonDeg": 12.64,
       "features": null
     },
@@ -61,13 +61,13 @@
       },
       "ndc": [
         0,
-        -0.47,
-        1
+        -0.89,
+        0.999
       ],
       "inView": true,
-      "fillPct": 2.77,
-      "fillWidthPct": 5.08,
-      "horizonDeg": 12.64,
+      "fillPct": 7.02,
+      "fillWidthPct": 7.65,
+      "horizonDeg": 2.05,
       "features": null
     },
     {
@@ -83,22 +83,35 @@
       },
       "ndc": [
         0,
-        -0.11,
-        0.997
+        -0.13,
+        0.998
       ],
       "inView": true,
-      "fillPct": 0.37,
-      "fillWidthPct": 4.51,
+      "fillPct": 0.54,
+      "fillWidthPct": 5.46,
       "horizonDeg": -0.48,
       "features": null,
       "fascia": {
         "file": "builds\\verify-artifacts\\landmarks\\landmark-twr_saloma_link-fascia.png",
         "clean": "builds\\verify-artifacts\\landmarks\\landmark-twr_saloma_link-fascia-clean.png",
         "stand": [
-          -109.2,
-          1.6,
+          -100.6,
+          -4.4,
           -230
-        ]
+        ],
+        "frame": {
+          "after": [
+            -100.62,
+            -4.4,
+            -230
+          ],
+          "target": [
+            -199.89,
+            7.66,
+            -230
+          ],
+          "fov": 62.00000000000448
+        }
       }
     },
     {
@@ -114,12 +127,12 @@
       },
       "ndc": [
         0,
-        -0.5,
+        -0.61,
         0.998
       ],
       "inView": true,
-      "fillPct": 8.38,
-      "fillWidthPct": 27.82,
+      "fillPct": 12.25,
+      "fillWidthPct": 33.65,
       "horizonDeg": 12.64,
       "features": null
     },
@@ -136,39 +149,39 @@
       },
       "ndc": [
         0,
-        -0.13,
-        0.997
+        -0.16,
+        0.998
       ],
       "inView": true,
-      "fillPct": 1.61,
-      "fillWidthPct": 14.3,
+      "fillPct": 2.36,
+      "fillWidthPct": 17.29,
       "horizonDeg": 1.79,
       "features": null,
       "stationClose": {
         "file": "builds\\verify-artifacts\\landmarks\\landmark-twr_lrt_cempaka-close.png",
         "stand": [
-          189.9441523551941,
-          10.105040645599365,
-          -94.98000049591064
+          189.86785984039307,
+          9.671969509124756,
+          -102.98000049591064
         ],
         "centre": {
-          "x": 189.9441523551941,
-          "y": 10.105040645599365,
+          "x": 189.86785984039307,
+          "y": 9.671969509124756,
           "z": -138.98000049591064,
-          "boxHeightM": 10.472989082336426
+          "boxHeightM": 9.606846809387207
         },
         "frame": {
           "after": [
-            189.94,
-            10.11,
-            -94.98
+            189.87,
+            9.67,
+            -102.98
           ],
           "target": [
-            189.9441523551941,
-            10.105040645599365,
-            -138.98000049591064
+            189.87,
+            9.67,
+            -202.98
           ],
-          "fov": 72.00000000003101
+          "fov": 62.00000000000448
         }
       }
     },
@@ -185,39 +198,39 @@
       },
       "ndc": [
         0,
-        -0.13,
-        0.997
+        -0.16,
+        0.998
       ],
       "inView": true,
-      "fillPct": 1.61,
-      "fillWidthPct": 14.3,
+      "fillPct": 2.36,
+      "fillWidthPct": 17.29,
       "horizonDeg": 1.8,
       "features": null,
       "stationClose": {
         "file": "builds\\verify-artifacts\\landmarks\\landmark-twr_lrt_cahaya-close.png",
         "stand": [
-          429.9441523551941,
-          10.105040645599365,
-          -94.98000049591064
+          429.8673610687256,
+          9.677455043792724,
+          -102.98000049591064
         ],
         "centre": {
-          "x": 429.9441523551941,
-          "y": 10.105040645599365,
+          "x": 429.8673610687256,
+          "y": 9.677455043792724,
           "z": -138.98000049591064,
-          "boxHeightM": 10.472989082336426
+          "boxHeightM": 9.617817878723145
         },
         "frame": {
           "after": [
-            429.94,
-            10.11,
-            -94.98
+            429.87,
+            9.68,
+            -102.98
           ],
           "target": [
-            429.9441523551941,
-            10.105040645599365,
-            -138.98000049591064
+            429.87,
+            9.68,
+            -202.98
           ],
-          "fov": 72.00000000003101
+          "fov": 62.00000000000448
         }
       }
     },
@@ -234,39 +247,39 @@
       },
       "ndc": [
         0,
-        -0.13,
-        0.997
+        -0.16,
+        0.998
       ],
       "inView": true,
-      "fillPct": 1.61,
-      "fillWidthPct": 14.3,
+      "fillPct": 2.36,
+      "fillWidthPct": 17.29,
       "horizonDeg": 1.8,
       "features": null,
       "stationClose": {
         "file": "builds\\verify-artifacts\\landmarks\\landmark-twr_lrt_pandan_indah-close.png",
         "stand": [
-          669.9202175140381,
-          10.105040645599365,
-          -94.98000049591064
+          669.9466457366943,
+          9.646538829803466,
+          -102.98000049591064
         ],
         "centre": {
-          "x": 669.9202175140381,
-          "y": 10.105040645599365,
+          "x": 669.9466457366943,
+          "y": 9.646538829803466,
           "z": -138.98000049591064,
-          "boxHeightM": 10.472989082336426
+          "boxHeightM": 9.555985450744629
         },
         "frame": {
           "after": [
-            669.92,
-            10.11,
-            -94.98
+            669.95,
+            9.65,
+            -102.98
           ],
           "target": [
-            669.9202175140381,
-            10.105040645599365,
-            -138.98000049591064
+            669.95,
+            9.65,
+            -202.98
           ],
-          "fov": 72.00000000003101
+          "fov": 62.00000000000448
         }
       }
     },
@@ -283,12 +296,12 @@
       },
       "ndc": [
         0,
-        -0.46,
-        1
+        -0.58,
+        0.999
       ],
       "inView": true,
-      "fillPct": 3.14,
-      "fillWidthPct": 11.4,
+      "fillPct": 24.95,
+      "fillWidthPct": 33.95,
       "horizonDeg": 12.64,
       "features": null,
       "close": "builds\\verify-artifacts\\landmarks\\landmark-twr_batu_caves-foot.png"
