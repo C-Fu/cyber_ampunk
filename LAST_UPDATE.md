@@ -20,15 +20,31 @@ materially, so the top of the file is always current.
 
 ### In flight when this was written
 
-**Checkpoint 2026-12-05 17:20 — all three were killed by a provider usage limit at ~12:00 and
-resumed on their own sessions.** What had landed before the cutoff:
-- *Fixer:* CR-01, CR-02, CR-03, ORCH-01 and WR-01..04 are committed (`16bf87e` … `24f4a96`).
-  `toolkit/lib/verify.js` is uncommitted mid-edit (the `servedMapNameMatches` consolidation —
-  syntax-valid, not yet proven). `12-REVIEW-FIX.md` not yet written.
-- *Planner:* `13-RESEARCH.md`, `13-01-PLAN.md`, `13-02-PLAN.md` committed; plans 03–05 outstanding.
-- *Shell fixer:* no source changes yet; `builds/shell-ui-prefix/` is its pre-fix baseline build.
+**Checkpoint 2026-12-05 (evening) — previous three agents all completed; two new ones in flight.**
+- *Phase 12 review fixer:* done — all 3 blockers / 5 warnings / 4 info fixed, `12-REVIEW-FIX.md`
+  committed (`10c14c0`), gate 10/10, capture unmutated. **No landmark exceeds the 8,000 drawn-tri
+  budget** (metric = index triplets; Saloma's 19,880 was `POSITION.count/3`, i.e. dead vertices).
+  Open (user's call, nothing red): vertex-buffer compaction for 6 bloated nodes; stations drawn
+  twice over (duplicate index push in `normalize.js`); station aprons repainted 22.5–22.7% of
+  footprint vs the pre-station landuse baseline (B channel only, 0 road pixels).
+- *Phase 13 planner:* done — `13-RESEARCH.md` + `13-01`…`13-05` plans committed. Waves:
+  1 = 01 ∥ 02, 2 = 03, 3 = 04, 4 = 05. **Trains cannot move from data** (verified in bundle).
+- *Shell UI fixer:* done — M1–M3 + duplicate announcement fixed and measured (`fb89531`,
+  `a4c2704`, `271797f`); title/select/direct-url scenarios PASS. UI checker re-verified the
+  amendments A1–A4 **APPROVED** (2 doc FLAGs; the 88/192px spacing exceptions are now recorded
+  in `10-UI-SPEC.md`, `5e74ebe`).
+- *Phase 13 decisions recorded (D-12…D-15, `5e74ebe`):* static trains (motion clause + VER-04
+  train half unmet), NPC/audio deferred (no data path), Saloma LED = engine-native kind-2 breath,
+  perf default-in as row 11 (`--skip-perf` → PARTIAL).
 
-If the sessions are gone again, re-dispatch from the "remaining work" in each bullet above.
+**In flight now:** (1) Batu Caves LANDMARK-05 gap closure (`gsd-executor`) — per-part material
+mapping so the gold Murugan + rainbow stairs render, plus a failing-capable gate and a foot-level
+evidence frame; it must also correct `12-VERIFICATION.md`. (2) UI-checker re-verification of the
+Phase 10 amendments — **done, APPROVED** (see above).
+
+**Next after Batu:** execute Phase 13 waves 1→4, then code review + fix, UI review, milestone
+lifecycle (audit → complete → cleanup). Phase 13 plan 13-04/13-05 preconditions require the Batu
+recolour to have landed first.
 
 | Work | Agent | Writes | Done when |
 |---|---|---|---|
