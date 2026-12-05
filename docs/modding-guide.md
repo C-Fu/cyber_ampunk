@@ -202,6 +202,31 @@ Negative self-checks prove the markers **can** fail, and no marker may be weaken
 
 World identity is a real check in both directions: `verify builds/ampang --map-name metro` **FAILS** with `maps/metro serves "ampang" data, expected world "metro"` because the Ampang overlay's metro tree is a copy of the Ampang map (D-17), while `verify builds/metro --map-name metro` **PASSES** against the pristine capture. The run also reports `declaredMapName` (what the on-disk `maps/<world>/map.json` says) next to `expectedMapName`, so a wrong-tree build names its divergence. Omitting `--map-name` keeps the legacy check (any world may be served; the name is not asserted).
 
+## Density and evidence (Phase 13)
+
+The kit material gates every emissive on a per-instance seed: row index + collection
+seed offset hashed by the bundle's `ev` (buildings 0, towers 100000, props 200000,
+signs 300000, landmarks 400000, screens 500000). There is no per-instance material
+field in any placement row — **a generator chooses an instance's brightness family,
+dead/strobe class and pulse period only through the order of its rows.** The density
+generators use that lever deliberately: hero signs and trains sit on lit, steady
+indices; building window families are concentrated by district through row order.
+
+Perf is gated against a ceiling recorded from the pristine captured build
+(`assets-src/perf/perf-ceiling.json`; draw calls ≤ captured +15%, p95 frame
+interval ≤ captured +10%, same GPU or `insufficient:`). Re-baselining on a new
+machine is an explicit recorded action (`npm run perf:baseline`) — never delete the
+perf row or compare across GPUs. `npm run verify:gate -- --skip-perf` exists for
+diagnostics and can only ever report `PARTIAL`.
+
+Evidence views are catalogued in `tools/shots.js` (one pose list for landmark and
+motion captures, both through the game's own camera). Landmark shots are judged on
+defining features (`check-landmark-features`), motion on control-calibrated
+thresholds (`capture:motion`): the Saloma LED breath control pair sits one measured
+period apart. Trains stand static at platforms (`train_static`) — the captured build
+has no data path that animates a new instance, so the train half of VER-04 is
+recorded unmet rather than re-thresholded.
+
 The run also records a runtime `probe` block (not pass/fail on its own, except audio in drive):
 `introMounted` (bundle intro — expected `false` under `?nointro`), `shellStillMounted`
 (expected `false`), `hudSignals`/`hudToken`, `storyOpened`/`storyToken`, and every observed

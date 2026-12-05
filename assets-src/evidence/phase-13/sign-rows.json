@@ -1,0 +1,1 @@
+{"ok":true,"verdict":"PASS","markers":{"evSelfTest":true,"rowsOk":true,"count":true,"metaAligned":true,"facade":true,"windows":true,"hue":true,"adjacency":true,"bigBoardSpacing":true,"litIndices":true,"screens":true},"errors":[],"stats":{"signs":474,"tierMix":{"tier2":6,"tier3":229,"tier4":239,"other":0},"fallbackWindows":438,"assigned":474,"roadsWithSigns":45}}

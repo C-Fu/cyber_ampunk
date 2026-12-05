@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v2.0
 milestone_name: Title-First Boot & Ampang Map v2
 status: verified
-last_updated: "2026-12-04T05:00:00.000Z"
-last_activity: 2026-12-04 — Phase 11 executed and verified (boot verification contract gate PASS 10/10 from clean builds)
+last_updated: "2026-12-05T00:00:00.000Z"
+last_activity: 2026-12-05 — Phase 13 executed (density/motion/budget; 11-row gate PASS, VER-03/VER-04 partial — see 13-VERIFICATION.md)
 progress:
   total_phases: 4
-  completed_phases: 2
-  total_plans: 8
-  completed_plans: 8
+  completed_phases: 3
+  total_plans: 13
+  completed_plans: 13
 ---
 
 # Project State
@@ -19,14 +19,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-03)
 
 **Core value:** Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the unmodified captured game build — the map must load and be playable without patching the bundle logic.
-**Current focus:** v2.0 "Title-First Boot & Ampang Map v2" — Phase 12 verified (`12-VERIFICATION.md`: passed); next is Phase 13.
+**Current focus:** v2.0 "Title-First Boot & Ampang Map v2" — Phase 13 executed (`13-VERIFICATION.md`: gaps_found — density done, motion partial by recorded decisions).
 
 ## Current Position
 
-Phase: 12 — forma Adoption & Landmark Kit
-Plan: complete (12-01 … 12-05)
-Status: Verified (12-VERIFICATION.md — passed; two-world gate 10/10, landmarks 9/9, capture unmutated)
-Last activity: 2026-12-04 — Phase 12 plans executed (forma install + MCP + contract fixture, `forma-build` verb, merge contract, nine `twr_` landmarks, LRT stroke-font signage, gates + minimap/landuse, verification)
+Phase: 13 — Density Polish, Motion & Budget Verification
+Plan: complete (13-01 … 13-05)
+Status: Executed (13-VERIFICATION.md — gaps_found; 11-row gate PASS, capture unmutated; DENSITY-03/VER-04 partial per D-12, VER-03 partial on measured feature misses)
+Last activity: 2026-12-05 — Phase 13 plans executed (perf ceiling, 473 signs, 886 buildings, 6219 props + cables, station statics + static consists, LED breath, evidence gate). Perf ceiling re-baselined mid-session NVIDIA→Intel (`intel|gen-9|`: calls ≤25, interval p95 ≤68.75 ms) after headless Chrome stopped presenting the discrete GPU (D-15 recorded action). Deferred: D-09 extra NPC traffic (no data path), D-05 audio emitter hints (no field), train motion (no instance mover).
 
 ## Performance Metrics
 
@@ -50,7 +50,7 @@ Last activity: 2026-12-04 — Phase 12 plans executed (forma install + MCP + con
 | 10 — Boot Foundation | BOOT-01/02/03/06, BRAND-01/02/03 | Complete (verified) |
 | 11 — Boot Verification Contract | BOOT-04/05, VER-01/02/05 | Complete (verified 10/10) — gate `npm run verify:gate` |
 | 12 — forma Adoption & Landmark Kit | TOOL-01..04, LANDMARK-01..06, VER-06 | Complete (verified 10/10) — `12-VERIFICATION.md` |
-| 13 — Density Polish, Motion & Budget Verification | DENSITY-01..05, VER-03/04 | Not started |
+| 13 — Density Polish, Motion & Budget Verification | DENSITY-01..05, VER-03/04 | Executed (gaps_found) — `13-VERIFICATION.md`; gate 11/11 PASS |
 
 ## Accumulated Context
 

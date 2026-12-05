@@ -26,7 +26,10 @@ node toolkit/index.js serve builds/ampang --port 8765   # open http://localhost:
 
 | Command | Proves |
 |---|---|
-| `npm run verify:gate` | The whole two-world boot/select/drive/serve matrix (10 rows, exits non-zero on any regression) |
+| `npm run verify:gate` | The whole two-world boot/select/drive/serve/perf matrix (11 rows incl. `ampang/perf` vs the committed ceiling; exits non-zero on any regression or `insufficient:`) |
+| `npm run perf:check` / `perf:baseline` | Ampang vs the recorded perf ceiling (`assets-src/perf/perf-ceiling.json`); re-record the baseline only as an explicit recorded action on the same GPU |
+| `npm run capture:landmarks` / `capture:motion` | VER-03/VER-04 evidence frames from the game's own camera (`tools/shots.js` catalogue) |
+| `npm run check:sign-rows` / `check:density` / `check:lrt-statics` / `check:landmark-features` / `check:motion-gate` | Density + evidence gates, each with negative self-checks (`verify:evidence:selftest` runs them all) |
 | `npm run check:capture` | `captures/live/` is byte-identical to the recorded baseline |
 | `npm run check:forma` | forma-3d is pinned and usable headless (CLI + MCP handshake) |
 | `npm run check:lrt` | LRT station rows, names and sign glyphs (bands, watertight/centred signs, legible lettering) |

@@ -761,7 +761,10 @@ function buildPlacements(map, roadGraph) {
   if (TRAINS) {
     for (const l of LM.LANDMARKS.filter((x) => x.name.startsWith('twr_lrt_'))) {
       for (const side of [-1, 1]) {
-        towers.push(trainIdx, r2(l.placement.x), r2(l.placement.z + side * 8.9), 0, 1);
+        // Depth ±19.5: outside the platform slab (15.5..18.5). At the plan's
+        // ±8.9 the consist sits inside the solid hall box (depth ±16) and is
+        // invisible — measured in the first motion capture (13-05).
+        towers.push(trainIdx, r2(l.placement.x), r2(l.placement.z + side * 19.5), 0, 1);
       }
     }
     const towerRows = [];

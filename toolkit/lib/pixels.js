@@ -243,4 +243,106 @@ function selfTest() {
   return eq && knownLuma && statOk && diffOk;
 }
 
-module.exports = { decodePng, encodePng, luma, hsv, regionStats, diff, selfTest, HUE_CLASSES };
+// Connected components (4-neighbour flood fill) over a binary mask
+// {width, height, data: Uint8Array 0/1}. Returns [{pixels, minX, minY, maxX, maxY}].
+function connectedComponents(mask) {
+  const { width, height, data } = mask;
+  const seen = new Uint8Array(width * height);
+  const comps = [];
+  const stack = [];
+  for (let start = 0; start < width * height; start++) {
+    if (!data[start] || seen[start]) continue;
+    let pixels = 0, minX = width, minY = height, maxX = -1, maxY = -1;
+    stack.length = 0;
+    stack.push(start);
+    seen[start] = 1;
+    while (stack.length) {
+      const p = stack.pop();
+      const x = p % width, y = Math.floor(p / width);
+      pixels++;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      const nb = [x > 0 ? p - 1 : -1, x < width - 1 ? p + 1 : -1, y > 0 ? p - width : -1, y < height - 1 ? p + width : -1];
+      for (const q of nb) {
+        if (q >= 0 && data[q] && !seen[q]) { seen[q] = 1; stack.push(q); }
+      }
+    }
+    comps.push({ pixels, minX, minY, maxX, maxY, heightPx: maxY - minY + 1, widthPx: maxX - minX + 1 });
+  }
+  return comps;
+}
+
+// Luma-profile peaks along one row: local maxima separated by >= minSep px,
+// each at least `prominence` luma above both neighbours minSep/2 away.
+// Returns [{x, luma}].
+function rowPeaks(img, y, x0, x1, minSep = 6, prominence = 10) {
+  const profile = [];
+  for (let x = x0; x < x1; x++) {
+    const o = (y * img.width + x) * 4;
+    profile.push(luma(img.data[o], img.data[o + 1], img.data[o + 2]));
+  }
+  const peaks = [];
+  for (let i = 1; i < profile.length - 1; i++) {
+    if (profile[i] < profile[i - 1] || profile[i] < profile[i + 1]) continue;
+    const lo = Math.max(0, i - Math.floor(minSep / 2));
+    const hi = Math.min(profile.length - 1, i + Math.floor(minSep / 2));
+    if (profile[i] - Math.min(profile[lo], profile[hi]) < prominence) continue;
+    if (peaks.length && x0 + i - peaks[peaks.length - 1].x < minSep) {
+      if (profile[i] > peaks[peaks.length - 1].luma) peaks[peaks.length - 1] = { x: x0 + i, luma: profile[i] };
+      continue;
+    }
+    peaks.push({ x: x0 + i, luma: profile[i] });
+  }
+  return peaks;
+}
+
+// Least-squares sinusoid period fit over irregularly sampled {t, luma} series:
+// grid search P in [3,12]s, linear [mean, sin, cos] coefficients per P.
+// Returns {periodS, r2, coef:[mean,aSin,bCos], mean} (periodS null if degenerate).
+function fitPeriod(samples) {
+  if (!samples || samples.length < 8) return { periodS: null, r2: 0, coef: null };
+  const fitFor = (P) => {
+    const w = (2 * Math.PI) / P;
+    const M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    const v = [0, 0, 0];
+    for (const s of samples) {
+      const basis = [1, Math.sin(w * s.t), Math.cos(w * s.t)];
+      for (let a = 0; a < 3; a++) {
+        v[a] += basis[a] * s.luma;
+        for (let b = 0; b < 3; b++) M[a][b] += basis[a] * basis[b];
+      }
+    }
+    const A = M.map((row, i) => [...row, v[i]]);
+    for (let col = 0; col < 3; col++) {
+      let piv = col;
+      for (let r = col + 1; r < 3; r++) if (Math.abs(A[r][col]) > Math.abs(A[piv][col])) piv = r;
+      [A[col], A[piv]] = [A[piv], A[col]];
+      if (Math.abs(A[col][col]) < 1e-12) return null;
+      for (let r = 0; r < 3; r++) {
+        if (r === col) continue;
+        const f = A[r][col] / A[col][col];
+        for (let k = col; k < 4; k++) A[r][k] -= f * A[col][k];
+      }
+    }
+    const coef = [A[0][3] / A[0][0], A[1][3] / A[1][1], A[2][3] / A[2][2]];
+    let ss = 0;
+    for (const s of samples) {
+      const pred = coef[0] + coef[1] * Math.sin(w * s.t) + coef[2] * Math.cos(w * s.t);
+      ss += (s.luma - pred) ** 2;
+    }
+    return { ss, coef };
+  };
+  let best = null;
+  for (let P = 3; P <= 12.001; P += 0.05) {
+    const f = fitFor(P);
+    if (f && (!best || f.ss < best.ss)) best = { P, ...f };
+  }
+  if (!best) return { periodS: null, r2: 0, coef: null };
+  const mean = samples.reduce((a, s) => a + s.luma, 0) / samples.length;
+  const sst = samples.reduce((a, s) => a + (s.luma - mean) ** 2, 0);
+  return { periodS: Number(best.P.toFixed(2)), r2: sst > 0 ? 1 - best.ss / sst : 0, coef: best.coef, mean };
+}
+
+module.exports = { decodePng, encodePng, luma, hsv, regionStats, diff, selfTest, HUE_CLASSES, connectedComponents, rowPeaks, fitPeriod };

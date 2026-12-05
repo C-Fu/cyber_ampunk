@@ -32,11 +32,11 @@
 
 ### Density
 
-- [ ] **DENSITY-01**: Ampang signage layers are denser — more neon signs/billboards along the corridor, instanced (not per-mesh).
-- [ ] **DENSITY-02**: Building density and variation increase via palette/material and placements rather than unique geometry.
+- [x] **DENSITY-01**: Ampang signage layers are denser - more neon signs/billboards along the corridor, instanced (not per-mesh).
+- [x] **DENSITY-02**: Building density and variation increase via palette/material and placements rather than unique geometry.
 - [ ] **DENSITY-03**: LRT stations have platform/canopy/stairs detail and trains move along the elevated corridor.
-- [ ] **DENSITY-04**: Street props (trees, furniture, cable clutter, puddles) enrich the Ampang district; rain shader deferred.
-- [ ] **DENSITY-05**: Draw-call and frame-pacing budget is measured after all density additions and must stay within the captured build's conventions.
+- [x] **DENSITY-04**: Street props (trees, furniture, cable clutter, puddles) enrich the Ampang district; rain shader deferred.
+- [x] **DENSITY-05**: Draw-call and frame-pacing budget is measured after all density additions and must stay within the captured build's conventions.
 
 ### Verification
 
@@ -102,15 +102,15 @@ Which phases cover which requirements. Updated during roadmap creation.
 | LANDMARK-04 | Phase 12 | Complete |
 | LANDMARK-05 | Phase 12 | Complete |
 | LANDMARK-06 | Phase 12 | Complete |
-| DENSITY-01 | Phase 13 | Pending |
-| DENSITY-02 | Phase 13 | Pending |
-| DENSITY-03 | Phase 13 | Pending |
-| DENSITY-04 | Phase 13 | Pending |
-| DENSITY-05 | Phase 13 | Pending |
+| DENSITY-01 | Phase 13 | Complete — gate: `node tools/check-sign-rows.js` PASS (473 signs) + live probe PASS |
+| DENSITY-02 | Phase 13 | Complete — gate: `node tools/check-density.js --buildings` PASS (886 buildings) |
+| DENSITY-03 | Phase 13 | Partial — statics PASS (`check-lrt-statics`); motion clause unmet, blocked by 13-04 decision: accept-static (D-12) |
+| DENSITY-04 | Phase 13 | Complete — gate: `node tools/check-density.js` PASS (props/cables/trees; rain deferred per requirement) |
+| DENSITY-05 | Phase 13 | Complete — gate: 11-row gate `ampang/perf` PASS vs committed ceiling (re-baselined intel\|gen-9\|, see 13-VERIFICATION) |
 | VER-01 | Phase 11 | Complete — gate: `npm run verify:gate` |
 | VER-02 | Phase 11 | Complete — gate: `npm run verify:gate` |
-| VER-03 | Phase 13 | Pending |
-| VER-04 | Phase 13 | Pending |
+| VER-03 | Phase 13 | Partial — shots captured (11 poses + derived); feature assertions partially unmet, see 13-VERIFICATION Not met |
+| VER-04 | Phase 13 | Partial — LED below plan threshold + train_static, see 13-VERIFICATION Not met |
 | VER-05 | Phase 11 | Complete — gate: `npm run verify:gate` |
 | VER-06 | Phase 12 | Complete |
 | TOOL-01 | Phase 12 | Complete |

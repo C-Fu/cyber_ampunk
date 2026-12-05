@@ -1,0 +1,295 @@
+{
+  "verdict": "PASS",
+  "shots": [
+    {
+      "file": "builds\\verify-artifacts\\landmarks\\landmark-twr_klcc_1.png",
+      "clean": "builds\\verify-artifacts\\landmarks\\landmark-twr_klcc_1-clean.png",
+      "name": "twr_klcc_1",
+      "placement": {
+        "x": -21,
+        "yOff": 0,
+        "z": -500,
+        "rotY": 0,
+        "scale": 1.2
+      },
+      "ndc": [
+        0,
+        -0.49,
+        0.998
+      ],
+      "inView": true,
+      "fillPct": 12.88,
+      "fillWidthPct": 22.9,
+      "horizonDeg": 12.64,
+      "features": null
+    },
+    {
+      "file": "builds\\verify-artifacts\\landmarks\\landmark-twr_klcc_2.png",
+      "clean": "builds\\verify-artifacts\\landmarks\\landmark-twr_klcc_2-clean.png",
+      "name": "twr_klcc_2",
+      "placement": {
+        "x": 21,
+        "yOff": 0,
+        "z": -500,
+        "rotY": 0,
+        "scale": 1.2
+      },
+      "ndc": [
+        0,
+        -0.49,
+        0.998
+      ],
+      "inView": true,
+      "fillPct": 12.88,
+      "fillWidthPct": 22.9,
+      "horizonDeg": 12.64,
+      "features": null
+    },
+    {
+      "file": "builds\\verify-artifacts\\landmarks\\landmark-twr_kl_tower.png",
+      "clean": "builds\\verify-artifacts\\landmarks\\landmark-twr_kl_tower-clean.png",
+      "name": "twr_kl_tower",
+      "placement": {
+        "x": 230,
+        "yOff": 0,
+        "z": -880,
+        "rotY": 0,
+        "scale": 1.525
+      },
+      "ndc": [
+        0,
+        -0.47,
+        1
+      ],
+      "inView": true,
+      "fillPct": 2.77,
+      "fillWidthPct": 5.08,
+      "horizonDeg": 12.64,
+      "features": null
+    },
+    {
+      "file": "builds\\verify-artifacts\\landmarks\\landmark-twr_saloma_link.png",
+      "clean": "builds\\verify-artifacts\\landmarks\\landmark-twr_saloma_link-clean.png",
+      "name": "twr_saloma_link",
+      "placement": {
+        "x": -150,
+        "yOff": 0,
+        "z": -230,
+        "rotY": 1.5707963267948966,
+        "scale": 1
+      },
+      "ndc": [
+        0,
+        -0.11,
+        0.997
+      ],
+      "inView": true,
+      "fillPct": 0.37,
+      "fillWidthPct": 4.51,
+      "horizonDeg": -0.48,
+      "features": null,
+      "fascia": {
+        "file": "builds\\verify-artifacts\\landmarks\\landmark-twr_saloma_link-fascia.png",
+        "clean": "builds\\verify-artifacts\\landmarks\\landmark-twr_saloma_link-fascia-clean.png",
+        "stand": [
+          -109.2,
+          1.6,
+          -230
+        ]
+      }
+    },
+    {
+      "file": "builds\\verify-artifacts\\landmarks\\landmark-twr_ampang_point.png",
+      "clean": "builds\\verify-artifacts\\landmarks\\landmark-twr_ampang_point-clean.png",
+      "name": "twr_ampang_point",
+      "placement": {
+        "x": 560,
+        "yOff": 0,
+        "z": 38,
+        "rotY": 0,
+        "scale": 2
+      },
+      "ndc": [
+        0,
+        -0.5,
+        0.998
+      ],
+      "inView": true,
+      "fillPct": 8.38,
+      "fillWidthPct": 27.82,
+      "horizonDeg": 12.64,
+      "features": null
+    },
+    {
+      "file": "builds\\verify-artifacts\\landmarks\\landmark-twr_lrt_cempaka.png",
+      "clean": "builds\\verify-artifacts\\landmarks\\landmark-twr_lrt_cempaka-clean.png",
+      "name": "twr_lrt_cempaka",
+      "placement": {
+        "x": 190,
+        "yOff": 0,
+        "z": -150,
+        "rotY": 0,
+        "scale": 1
+      },
+      "ndc": [
+        0,
+        -0.13,
+        0.997
+      ],
+      "inView": true,
+      "fillPct": 1.61,
+      "fillWidthPct": 14.3,
+      "horizonDeg": 1.79,
+      "features": null,
+      "stationClose": {
+        "file": "builds\\verify-artifacts\\landmarks\\landmark-twr_lrt_cempaka-close.png",
+        "stand": [
+          189.9441523551941,
+          10.105040645599365,
+          -94.98000049591064
+        ],
+        "centre": {
+          "x": 189.9441523551941,
+          "y": 10.105040645599365,
+          "z": -138.98000049591064,
+          "boxHeightM": 10.472989082336426
+        },
+        "frame": {
+          "after": [
+            189.94,
+            10.11,
+            -94.98
+          ],
+          "target": [
+            189.9441523551941,
+            10.105040645599365,
+            -138.98000049591064
+          ],
+          "fov": 72.00000000003101
+        }
+      }
+    },
+    {
+      "file": "builds\\verify-artifacts\\landmarks\\landmark-twr_lrt_cahaya.png",
+      "clean": "builds\\verify-artifacts\\landmarks\\landmark-twr_lrt_cahaya-clean.png",
+      "name": "twr_lrt_cahaya",
+      "placement": {
+        "x": 430,
+        "yOff": 0,
+        "z": -150,
+        "rotY": 0,
+        "scale": 1
+      },
+      "ndc": [
+        0,
+        -0.13,
+        0.997
+      ],
+      "inView": true,
+      "fillPct": 1.61,
+      "fillWidthPct": 14.3,
+      "horizonDeg": 1.8,
+      "features": null,
+      "stationClose": {
+        "file": "builds\\verify-artifacts\\landmarks\\landmark-twr_lrt_cahaya-close.png",
+        "stand": [
+          429.9441523551941,
+          10.105040645599365,
+          -94.98000049591064
+        ],
+        "centre": {
+          "x": 429.9441523551941,
+          "y": 10.105040645599365,
+          "z": -138.98000049591064,
+          "boxHeightM": 10.472989082336426
+        },
+        "frame": {
+          "after": [
+            429.94,
+            10.11,
+            -94.98
+          ],
+          "target": [
+            429.9441523551941,
+            10.105040645599365,
+            -138.98000049591064
+          ],
+          "fov": 72.00000000003101
+        }
+      }
+    },
+    {
+      "file": "builds\\verify-artifacts\\landmarks\\landmark-twr_lrt_pandan_indah.png",
+      "clean": "builds\\verify-artifacts\\landmarks\\landmark-twr_lrt_pandan_indah-clean.png",
+      "name": "twr_lrt_pandan_indah",
+      "placement": {
+        "x": 670,
+        "yOff": 0,
+        "z": -150,
+        "rotY": 0,
+        "scale": 1
+      },
+      "ndc": [
+        0,
+        -0.13,
+        0.997
+      ],
+      "inView": true,
+      "fillPct": 1.61,
+      "fillWidthPct": 14.3,
+      "horizonDeg": 1.8,
+      "features": null,
+      "stationClose": {
+        "file": "builds\\verify-artifacts\\landmarks\\landmark-twr_lrt_pandan_indah-close.png",
+        "stand": [
+          669.9202175140381,
+          10.105040645599365,
+          -94.98000049591064
+        ],
+        "centre": {
+          "x": 669.9202175140381,
+          "y": 10.105040645599365,
+          "z": -138.98000049591064,
+          "boxHeightM": 10.472989082336426
+        },
+        "frame": {
+          "after": [
+            669.92,
+            10.11,
+            -94.98
+          ],
+          "target": [
+            669.9202175140381,
+            10.105040645599365,
+            -138.98000049591064
+          ],
+          "fov": 72.00000000003101
+        }
+      }
+    },
+    {
+      "file": "builds\\verify-artifacts\\landmarks\\landmark-twr_batu_caves.png",
+      "clean": "builds\\verify-artifacts\\landmarks\\landmark-twr_batu_caves-clean.png",
+      "name": "twr_batu_caves",
+      "placement": {
+        "x": -60,
+        "yOff": 0,
+        "z": -830,
+        "rotY": 0,
+        "scale": 2.2
+      },
+      "ndc": [
+        0,
+        -0.46,
+        1
+      ],
+      "inView": true,
+      "fillPct": 3.14,
+      "fillWidthPct": 11.4,
+      "horizonDeg": 12.64,
+      "features": null,
+      "close": "builds\\verify-artifacts\\landmarks\\landmark-twr_batu_caves-foot.png"
+    }
+  ],
+  "missing": []
+}

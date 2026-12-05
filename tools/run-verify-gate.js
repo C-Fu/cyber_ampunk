@@ -1,11 +1,15 @@
-// Two-world verification gate (Phase 11, VER-05). Runs the full matrix —
-// builds/ampang through the static shell, builds/metro on real captured content
-// via the direct URL — in-process, prints one JSON document with a row per
-// (build, scenario), and exits 0 only when EVERY row PASSes.
+// Two-world verification gate (Phase 11, VER-05; Phase 13 adds the perf row).
+// Runs the full matrix — builds/ampang through the static shell, builds/metro
+// on real captured content via the direct URL — in-process, prints one JSON
+// document with a row per (build, scenario), and exits 0 only when EVERY row
+// PASSes. Eleven rows: the ten Phase 11/12 rows plus ampang/perf against the
+// committed ceiling (assets-src/perf/perf-ceiling.json, D-15: a different GPU
+// than the ceiling's fails the row as `insufficient:`).
 //
 //   node tools/run-verify-gate.js                 the gate (exit 0/1/2)
 //   node tools/run-verify-gate.js --only walk     diagnostics subset → verdict
 //                                                 "PARTIAL", never a gate
+//   node tools/run-verify-gate.js --skip-perf     diagnostics only → "PARTIAL"
 //
 // A missing build is exit 2 with the deploy command that rebuilds it: a gate
 // that silently runs fewer rows than it promises is worse than no gate (T-11-01).
@@ -27,6 +31,7 @@ const ROWS = [
   { build: 'ampang', label: 'direct-url', opts: { scenario: 'select', directUrl: true } },
   { build: 'ampang', label: 'walk', opts: { scenario: 'walk', mapName: 'ampang' } },
   { build: 'ampang', label: 'drive', opts: { scenario: 'drive', mapName: 'ampang' } },
+  { build: 'ampang', label: 'perf', opts: { scenario: 'perf', mapName: 'ampang', ceiling: 'assets-src/perf/perf-ceiling.json', secondsMs: 40000, outPath: 'builds/verify-artifacts/perf/perf-gate.json' } },
   { build: 'metro', label: 'boot', opts: { scenario: 'boot', mapName: 'metro' } },
   { build: 'metro', label: 'walk', opts: { scenario: 'walk', mapName: 'metro' } },
   { build: 'metro', label: 'drive', opts: { scenario: 'drive', mapName: 'metro' } },
@@ -71,7 +76,9 @@ async function runServeContract(dir) {
 
 (async () => {
   const only = onlyArg();
-  const rows = only ? ROWS.filter((r) => `${r.build}/${r.label}`.includes(only)) : ROWS;
+  const skipPerf = process.argv.includes('--skip-perf');
+  const rows = (only ? ROWS.filter((r) => `${r.build}/${r.label}`.includes(only)) : ROWS)
+    .filter((r) => !(skipPerf && r.label === 'perf'));
   if (!rows.length) {
     console.error(`HARNESS ERROR: --only ${JSON.stringify(only)} matched no row (rows: ${ROWS.map((r) => `${r.build}/${r.label}`).join(', ')})`);
     process.exit(2);
@@ -97,9 +104,15 @@ async function runServeContract(dir) {
       : await (async () => {
           const v = await verify(dir, row.opts);
           const markers = v.markers || {};
+          // An `insufficient:` error counts as a failed marker for its row
+          // (D-15: thin evidence fails the row, never silently passes).
+          const insufficient = (v.errors || []).filter((e) => /^insufficient:/.test(String(e)));
           const failedMarkers = v.verdict === 'PASS'
             ? []
             : [...new Set((v.errors || []).map((e) => (e.match(/marker failed: ([^\s—]+)/) || [])[1]).filter(Boolean))];
+          if (insufficient.length && !failedMarkers.some((m) => /^insufficient/.test(m))) {
+            failedMarkers.push(insufficient[0].slice(0, 80));
+          }
           if (!failedMarkers.length && v.verdict !== 'PASS') failedMarkers.push('(no marker named; see errors)');
           return { verdict: v.verdict || (v.ok ? 'PASS' : 'FAIL'), failedMarkers, errors: (v.errors || []).slice(0, 5), durationMs: v.durationMs ?? Date.now() - t0 };
         })();
@@ -115,7 +128,7 @@ async function runServeContract(dir) {
   }
 
   const failedRows = results.filter((r) => r.verdict !== 'PASS');
-  const verdict = !only ? (failedRows.length ? 'FAIL' : 'PASS') : 'PARTIAL';
+  const verdict = !only && !skipPerf ? (failedRows.length ? 'FAIL' : 'PASS') : 'PARTIAL';
   const out = {
     gate: 'two-world',
     verdict,
@@ -123,7 +136,7 @@ async function runServeContract(dir) {
     durationMs: Date.now() - started,
   };
   console.log(JSON.stringify(out, null, 2));
-  if (only) return; // PARTIAL: diagnostics only, never a gate result
+  if (only || skipPerf) return; // PARTIAL: diagnostics only, never a gate result
   // Node 26 on Windows: a bare `process.exit(0)` after this run aborts with 0xC0000409 (the
   // process tears down while the closed CDP sockets are still flushing). That reported a
   // green 10/10 gate as a failure. Set the code, and let the loop drain: if something

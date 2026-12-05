@@ -22,6 +22,8 @@ const { spawn } = require('node:child_process');
 const { chromium } = require('playwright-core');
 const VERIFY = require('../toolkit/lib/verify.js');
 const LMK = require('./landmarks/data.js');
+const SHOTS = require('./shots.js');
+const pixels = require('../toolkit/lib/pixels.js');
 
 function arg(name, def) {
   const i = process.argv.indexOf(name);
@@ -205,11 +207,436 @@ async function releaseLandmark(page) {
   }).catch((e) => ({ released: false, reason: String(e && e.message ? e.message : e) }));
 }
 
+// The hull-free bearing search (lines in the per-landmark loop below), as a
+// pure function so --check-shots can recompute it against the catalogue.
+function hullFreeBearing(row, bearing0 = 0) {
+  if (!row || !Array.isArray(row.hull) || !row.hull.length) return bearing0;
+  const bb = row.hull.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.min(a[2], b[2]), Math.max(a[3], b[3]), Math.max(a[4], b[4]), Math.max(a[5], b[5])], [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+  const hx = (bb[0] + bb[3]) / 2;
+  const hz = (bb[2] + bb[5]) / 2;
+  const reach = ((bb[3] - bb[0]) + (bb[5] - bb[2])) * 0.8;
+  let best = { score: -Infinity, b: bearing0 };
+  for (const b of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    const bx = hx + Math.sin(b) * reach;
+    const bz = hz + Math.cos(b) * reach;
+    const free = row.hull.every((q) => bx < q[0] || bx > q[3] || bz < q[2] || bz > q[5]);
+    const score = (free ? 10 : 0) + Math.cos(b - bearing0) * 2;
+    if (score > best.score) best = { score, b };
+  }
+  return best.b;
+}
+
+// World-space bbox centre of a kit node's vertices carrying the listed
+// _MATID rows (feature-box aim for batu-foot). Null when unreadable.
+async function rowBoxCentre(glbPath, nodeName, rows, placement, groundY) {
+  try {
+    const { NodeIO } = require('@gltf-transform/core');
+    const { KHRMeshQuantization, EXTMeshoptCompression } = require('@gltf-transform/extensions');
+    const { MeshoptDecoder } = require('meshoptimizer');
+    await MeshoptDecoder.ready;
+    const io = new NodeIO().registerExtensions([KHRMeshQuantization, EXTMeshoptCompression]).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
+    const doc = await io.read(glbPath);
+    const node = doc.getRoot().listNodes().find((n) => n.getName() === nodeName);
+    if (!node || !node.getMesh()) return null;
+    const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+    let found = 0;
+    for (const prim of node.getMesh().listPrimitives()) {
+      const pos = prim.getAttribute('POSITION');
+      const mid = prim.getAttribute('_MATID');
+      if (!pos || !mid) continue;
+      const wide = mid.getType && mid.getType() === 'VEC4';
+      const n = pos.getCount();
+      for (let v = 0; v < n; v++) {
+        if (!rows.includes(Math.round(mid.getArray()[wide ? v * 4 : v]))) continue;
+        const p = pos.getElement(v, []);
+        found++;
+        for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], p[k]); mx[k] = Math.max(mx[k], p[k]); }
+      }
+    }
+    if (!found) return null;
+    const s = placement.scale || 1;
+    const c = Math.cos(placement.rotY || 0), sn = Math.sin(placement.rotY || 0);
+    const loc = [(mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, (mn[2] + mx[2]) / 2];
+    const wx = loc[0] * c + loc[2] * sn;
+    const wz = -loc[0] * sn + loc[2] * c;
+    return {
+      x: placement.x + wx * s,
+      y: groundY + (placement.yOff || 0) + loc[1] * s,
+      z: placement.z + wz * s,
+      boxHeightM: (mx[1] - mn[1]) * s,
+    };
+  } catch { return null; }
+}
+
+// Motion proof (VER-04, 13-05 Task 2): two-frame pairs from pinned cameras.
+// Saloma LED: motion pair t0 -> t0+2.0s straddling the breath swing, a
+// same-phase control at t0+P (measured period), informational t0+2.5s.
+// Train: static consist pair at Cempaka (train_static expected under D-12).
+// Thresholds are formulas over the measured control pair, never constants.
+async function runMotionMode(build, world) {
+  const outDir = path.join('builds', 'verify-artifacts', 'motion');
+  fs.mkdirSync(outDir, { recursive: true });
+  const P = SHOTS.LED_PERIOD_S;
+  const errors = [];
+  const pairs = [];
+  const servePort = await VERIFY.freePort();
+  const cdpPort = await VERIFY.freePort();
+  const os = require('node:os');
+  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tk-motion-'));
+  let serveProc = null, chromeProc = null, browser = null;
+  const finish = (verdict, extra) => {
+    const motionDoc = { verdict, ...extra };
+    fs.writeFileSync(path.join(outDir, 'motion.json'), JSON.stringify(motionDoc, null, 2));
+    console.log(JSON.stringify({ ok: verdict === 'PASS', verdict, markers: extra.markers || {}, errors: extra.errors || errors, motion: path.join(outDir, 'motion.json') }));
+    return verdict === 'PASS' ? 0 : 1;
+  };
+  try {
+    const browserExe = VERIFY.findBrowser();
+    if (!browserExe) throw new Error('no Chrome/Edge found');
+    serveProc = spawn(process.execPath, ['toolkit/index.js', 'serve', build, '--port', String(servePort), '--probe'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const startup = await new Promise((resolve) => {
+      let buf = '';
+      const onData = (d) => { buf += d; const nl = buf.indexOf('\n'); if (nl >= 0) { try { resolve(JSON.parse(buf.slice(0, nl))); } catch { resolve(null); } } };
+      serveProc.stdout.on('data', onData);
+      serveProc.on('error', () => resolve(null));
+      setTimeout(() => resolve(null), 15000);
+    });
+    if (!startup || !startup.ok || !startup.probe || !startup.probe.init) throw new Error(`serve --probe refused: ${JSON.stringify(startup && startup.error)}`);
+    chromeProc = spawn(browserExe, [
+      `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${profileDir}`, '--headless=new',
+      '--no-first-run', '--no-default-browser-check', '--window-size=1280,720', 'about:blank',
+    ], { stdio: 'ignore' });
+    if (!(await VERIFY.waitForCdp(cdpPort, 30000))) throw new Error('CDP did not come up');
+    browser = await chromium.connectOverCDP(`http://localhost:${cdpPort}`);
+    const ctx = browser.contexts()[0] || (await browser.newContext());
+    const page = await ctx.newPage();
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.addInitScript(() => {
+      document.addEventListener('DOMContentLoaded', () => {
+        if (document.getElementById('lm-motion-style')) return;
+        const l = document.createElement('link');
+        l.id = 'lm-motion-style';
+        l.rel = 'stylesheet';
+        l.crossOrigin = '';
+        l.href = '/assets/index-EZerhYt4.css';
+        document.head.appendChild(l);
+      });
+    });
+    await page.addInitScript(VERIFY.gpuInitScript);
+    await page.addInitScript(VERIFY.baseInitScript);
+    await page.addInitScript(({ src, announce }) => {
+      if (location.hash !== announce) return;
+      window.__lmHook = window.__lmHook || { camera: null, scene: null, renderer: null, loops: 0, armed: false };
+      (0, eval)('(function(){\n' + src + '\n})();');
+    }, { src: startup.probe.init, announce: '#lm-probe' });
+    let metroLog = false;
+    page.on('console', (m) => { if (m.text().includes('[metro]')) metroLog = true; });
+    await page.goto(`http://localhost:${servePort}/?map=${world}&nointro#lm-probe`, { waitUntil: 'domcontentloaded' });
+    const deadline = Date.now() + 240000;
+    let live = false;
+    while (Date.now() < deadline) {
+      await page.waitForTimeout(2000);
+      const body = await page.locator('body').innerText().catch(() => '');
+      if (/LINK FAILED|Failed to load/i.test(body)) break;
+      const hook = await page.evaluate(() => { const H = window.__lmHook; return H ? { live: !!H.live, camera: !!H.camera } : null; }).catch(() => null);
+      if (metroLog && hook && hook.live && hook.camera) { live = true; break; }
+    }
+    if (!live) throw new Error('game never went live');
+    await page.waitForTimeout(4000);
+
+    const pinPose = async (from, look) => {
+      await page.evaluate(({ from, look }) => {
+        const H = window.__lmHook;
+        H.pinCam = H.camera;
+        H.pin = [from[0], from[1], from[2], look[0], look[1], look[2]];
+        H.rendered = false;
+      }, { from, look });
+      await page.waitForTimeout(900);
+    };
+    const camMatrix = () => page.evaluate(() => {
+      const H = window.__lmHook;
+      return H && H.camera ? Array.from(H.camera.matrixWorld.elements) : null;
+    }).catch(() => null);
+    const hideHud = () => page.evaluate(() => {
+      const els = [...document.querySelectorAll('body *')].filter((el) => {
+        if (el.tagName === 'CANVAS' || el.querySelector('canvas')) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 40 && r.height > 20 && getComputedStyle(el).position === 'fixed';
+      });
+      els.forEach((el) => { el.style.visibility = 'hidden'; });
+      return els.length;
+    }).catch(() => 0);
+    const shotAt = async (file) => {
+      const tCapture = Date.now();
+      const buf = await page.screenshot({ animations: 'disabled' });
+      fs.writeFileSync(file, buf);
+      return { buf, tCapture, matrix: await camMatrix() };
+    };
+    const waitUntil = async (targetMs) => {
+      const d = targetMs - Date.now();
+      if (d > 0) await page.waitForTimeout(d);
+    };
+    const matrixDiff = (a, b) => {
+      if (!a || !b) return Infinity;
+      let m = 0;
+      for (let i = 0; i < 16; i++) m = Math.max(m, Math.abs(a[i] - b[i]));
+      return m;
+    };
+    const hueLit = (img, x0, y0, x1, y1, names) => {
+      let minX = Infinity, minY = Infinity, maxX = -1, maxY = -1, count = 0, cx = 0, cy = 0;
+      for (let y = Math.floor(y0 * img.height); y < Math.ceil(y1 * img.height); y++) {
+        for (let x = Math.floor(x0 * img.width); x < Math.ceil(x1 * img.width); x++) {
+          const o = (y * img.width + x) * 4;
+          const { h, s, v } = pixels.hsv(img.data[o], img.data[o + 1], img.data[o + 2]);
+          if (s < 0.25 || v < 0.45) continue;
+          const hit = names.some((nm) => pixels.HUE_CLASSES.find(([n]) => n === nm)[1](h));
+          if (!hit) continue;
+          count++; cx += x; cy += y;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+      return count ? { count, bbox: { minX, minY, maxX, maxY }, centroid: { x: cx / count, y: cy / count } } : null;
+    };
+
+    // ---- Saloma LED ----
+    const pose = await page.evaluate(async () => {
+      const H = window.__lmHook;
+      H.pinCam = H.camera;
+      H.pin = [-150, 3, -140, -150, 2, -230];
+      H.rendered = false;
+      const dl = performance.now() + 15000;
+      while (!H.rendered && performance.now() < dl) await new Promise((r) => requestAnimationFrame(r));
+      await new Promise((r) => setTimeout(r, 2000));
+      let found = null;
+      H.scene.traverse((o) => {
+        if (!o.isInstancedMesh || !/^city:landmarks:3:lod/.test(o.name || '')) return;
+        const m = o.instanceMatrix.array;
+        for (let i = 0; i < o.count; i++) {
+          const e = m.slice(i * 16, i * 16 + 16);
+          if (Math.abs(e[12] - (-150)) <= 1.5 && Math.abs(e[14] - (-230)) <= 1.5) {
+            found = { at: [e[12], e[13], e[14]], colZ: [e[8], e[9], e[10]] };
+          }
+        }
+      });
+      return { saloma: found, fov: H.camera.fov, aspect: H.camera.aspect };
+    }).catch(() => null);
+    if (!pose || !pose.saloma) throw new Error('Saloma instance never streamed in');
+    const [scx, scy, scz] = pose.saloma.at;
+    let [pux, , puz] = pose.saloma.colZ;
+    const pul = Math.hypot(pux, puz) || 1;
+    pux /= pul; puz /= pul;
+    if (puz < 0) { pux = -pux; puz = -puz; }
+    const halfTan = Math.tan(((pose.fov * Math.PI) / 180) / 2) * pose.aspect;
+    const ledDist = 42 / (halfTan * 0.7);
+    const deckY = scy + 7;
+    const ledStand = [scx + pux * ledDist, deckY, scz + puz * ledDist];
+    await pinPose(ledStand, [scx, deckY, scz]);
+    await hideHud();
+    // Sample the breath to phase-align t0 at the steepest rising crossing.
+    const series = [];
+    const sampleStart = Date.now();
+    for (let k = 0; k < 24; k++) {
+      const buf = await page.screenshot({ animations: 'disabled' });
+      const img = pixels.decodePng(buf);
+      const st = pixels.regionStats(img, 0.2, 0.35, 0.8, 0.65);
+      series.push({ t: (Date.now() - sampleStart) / 1000, luma: st.meanLuma });
+      await page.waitForTimeout(250);
+    }
+    const fit = pixels.fitPeriod(series);
+    if (!fit.periodS || fit.r2 < 0.5) {
+      errors.push(`insufficient: LED period not found (fit period=${fit.periodS} r2=${fit.r2.toFixed(2)})`);
+      return finish('FAIL', { markers: { ledMotion: false, ledControl: false, cameraStable: false, trainMoved: false }, pairs, errors, ambient: null, thresholds: null, periodS: fit.periodS, fitR2: fit.r2 });
+    }
+    const wFreq = (2 * Math.PI) / fit.periodS;
+    const [c0, aSin, bCos] = fit.coef;
+    const pred = (t) => c0 + aSin * Math.sin(wFreq * t) + bCos * Math.cos(wFreq * t);
+    let bestT = null, bestSlope = -Infinity;
+    for (let dt = 0; dt <= fit.periodS; dt += 0.01) {
+      const t = (Date.now() - sampleStart) / 1000 + dt;
+      const slope = pred(t + 0.05) - pred(t - 0.05);
+      if (slope > bestSlope) { bestSlope = slope; bestT = t; }
+    }
+    const t0Target = sampleStart + bestT * 1000;
+    const frame = P;
+    const captures = {};
+    const grab = async (name, targetMs) => {
+      // The pin persists across frames (re-applied by the frame step), so no
+      // re-pin here: re-pinning would add ~1s and blow the 2.0s delta.
+      await waitUntil(targetMs);
+      captures[name] = await shotAt(path.join(outDir, name));
+      return captures[name];
+    };
+    await grab('saloma-t0.png', t0Target);
+    await grab('saloma-t2.png', t0Target + SHOTS.MOTION_DT_S * 1000);
+    await grab('saloma-cP.png', t0Target + frame * 1000);
+    await grab('saloma-s25.png', t0Target + SHOTS.SPEC_DT_S * 1000);
+    const imgT0 = pixels.decodePng(captures['saloma-t0.png'].buf);
+    const imgT2 = pixels.decodePng(captures['saloma-t2.png'].buf);
+    const imgCP = pixels.decodePng(captures['saloma-cP.png'].buf);
+    const ledRegionRaw = hueLit(imgT0, 0, 0, 1, 1, ['cyan', 'magenta']);
+    let ledFailMode = null;
+    let ledBox = null;
+    if (!ledRegionRaw) {
+      ledFailMode = 'no_led_region';
+    } else {
+      ledBox = {
+        x0: Math.max(0, ledRegionRaw.bbox.minX - 8) / imgT0.width,
+        y0: Math.max(0, ledRegionRaw.bbox.minY - 8) / imgT0.height,
+        x1: Math.min(imgT0.width, ledRegionRaw.bbox.maxX + 9) / imgT0.width,
+        y1: Math.min(imgT0.height, ledRegionRaw.bbox.maxY + 9) / imgT0.height,
+      };
+    }
+    const diffIn = (a, b, box) => pixels.diff(a, b, box, 16);
+    const diffWhole = (a, b) => pixels.diff(a, b, null, 16);
+    const nonTargetPct = (a, b, box) => {
+      const whole = diffWhole(a, b);
+      const inside = diffIn(a, b, box);
+      const outsideChanged = whole.changedPx - inside.changedPx;
+      const outsideTotal = whole.pixels - inside.pixels;
+      return outsideTotal > 0 ? (outsideChanged / outsideTotal) * 100 : 0;
+    };
+    let ledPair = null, ambient = null, thresholds = null;
+    let ledMotionOk = false, ledControlOk = false, cameraStable = false;
+    if (ledBox) {
+      const motionD = diffIn(imgT0, imgT2, ledBox);
+      const controlD = diffIn(imgT0, imgCP, ledBox);
+      const controlNT = nonTargetPct(imgT0, imgCP, ledBox);
+      const motionNT = nonTargetPct(imgT0, imgT2, ledBox);
+      ambient = { controlPct: Number(controlD.changedPct.toFixed(3)), controlNonTargetPct: Number(controlNT.toFixed(3)), motionNonTargetPct: Number(motionNT.toFixed(3)) };
+      thresholds = {
+        ledPct: Math.max(5, Math.ceil(controlD.changedPct * 1.5 + 1)),
+        nonTargetPct: Math.max(2, controlNT * 3),
+      };
+      thresholds.ledMargin = Number((motionD.changedPct - thresholds.ledPct).toFixed(3));
+      const matDiff = matrixDiff(captures['saloma-t0.png'].matrix, captures['saloma-t2.png'].matrix);
+      cameraStable = matDiff <= 1e-4 && motionNT <= thresholds.nonTargetPct;
+      ledMotionOk = motionD.changedPct >= thresholds.ledPct;
+      ledControlOk = controlD.changedPct < thresholds.ledPct;
+      if (!cameraStable) ledFailMode = 'camera_moved';
+      else if (!ledControlOk) ledFailMode = 'led_control_failed';
+      else if (!ledMotionOk) ledFailMode = motionD.changedPct > controlD.changedPct * 1.5 ? 'led_below_threshold' : 'led_period_alias';
+      ledPair = {
+        prefix: 'saloma-led',
+        t: captures['saloma-t0.png'].tCapture, t2: captures['saloma-t2.png'].tCapture,
+        deltaS: Number(((captures['saloma-t2.png'].tCapture - captures['saloma-t0.png'].tCapture) / 1000).toFixed(3)),
+        changedPx: motionD.changedPx, changedPct: Number(motionD.changedPct.toFixed(3)),
+        centroidDx: motionD.centroid && controlD.centroid ? Number(Math.abs(motionD.centroid.x - controlD.centroid.x).toFixed(1)) : null,
+        centroidDy: motionD.centroid && controlD.centroid ? Number(Math.abs(motionD.centroid.y - controlD.centroid.y).toFixed(1)) : null,
+        failMode: ledFailMode,
+        cameraMatrixDiff: matDiff,
+        controlChangedPct: Number(controlD.changedPct.toFixed(3)),
+        periodS: fit.periodS, fitR2: Number(fit.r2.toFixed(3)),
+      };
+      pairs.push(ledPair);
+    } else {
+      pairs.push({ prefix: 'saloma-led', failMode: ledFailMode, changedPx: 0, changedPct: 0 });
+    }
+
+    // ---- Train at Cempaka ----
+    await page.evaluate(() => {
+      const els = [...document.querySelectorAll('body *')].filter((el) => el.style.visibility === 'hidden');
+      els.forEach((el) => { el.style.visibility = ''; });
+    }).catch(() => {});
+    const trainRead = await page.evaluate(async () => {
+      const H = window.__lmHook;
+      H.pinCam = H.camera;
+      H.pin = [190, 4, -90, 190, 0, -145];
+      H.rendered = false;
+      const dl = performance.now() + 15000;
+      while (!H.rendered && performance.now() < dl) await new Promise((r) => requestAnimationFrame(r));
+      await new Promise((r) => setTimeout(r, 2000));
+      let found = null;
+      H.scene.traverse((o) => {
+        if (!o.isInstancedMesh || !/^city:towers:/.test(o.name || '')) return;
+        const m = o.instanceMatrix.array;
+        for (let i = 0; i < o.count; i++) {
+          const e = m.slice(i * 16, i * 16 + 16);
+          if (Math.abs(e[12] - 190) <= 3 && Math.abs(Math.abs(e[14] - (-150)) - 19.5) <= 3) {
+            found = { at: [e[12], e[13], e[14]], draw: o.name };
+          }
+        }
+      });
+      return found;
+    }).catch(() => null);
+    let trainPair = null;
+    let trainMoved = false;
+    if (!trainRead) {
+      trainPair = { prefix: 'train-cempaka', failMode: 'no_instances', changedPx: 0, changedPct: 0, centroidDx: 0 };
+      pairs.push(trainPair);
+    } else {
+      const [tcx, tcy, tcz] = trainRead.at;
+      const tDist = 56 / (2 * Math.tan((31 * Math.PI) / 180) * 0.75);
+      const tStand = [tcx, tcy + 3, tcz + tDist];
+      const t0At = Date.now() + 500;
+      await pinPose(tStand, [tcx, tcy + 2, tcz]);
+      await hideHud();
+      const tr0 = await shotAt(path.join(outDir, 'train-cempaka-t0.png'));
+      await waitUntil(tr0.tCapture + SHOTS.MOTION_DT_S * 1000);
+      const tr2 = await shotAt(path.join(outDir, 'train-cempaka-t2.png'));
+      const i0 = pixels.decodePng(tr0.buf);
+      const i2 = pixels.decodePng(tr2.buf);
+      const whole = pixels.diff(i0, i2, null, 16);
+      const h0 = hueLit(i0, 0, 0, 1, 1, ['cyan']);
+      const h2 = hueLit(i2, 0, 0, 1, 1, ['cyan']);
+      const centroidDx = h0 && h2 ? Number(Math.abs(h2.centroid.x - h0.centroid.x).toFixed(1)) : 0;
+      trainMoved = whole.changedPx >= 250 && centroidDx >= 40;
+      trainPair = {
+        prefix: 'train-cempaka',
+        t: tr0.tCapture, t2: tr2.tCapture,
+        deltaS: Number(((tr2.tCapture - tr0.tCapture) / 1000).toFixed(3)),
+        changedPx: whole.changedPx, changedPct: Number(whole.changedPct.toFixed(3)),
+        centroidDx, centroidDy: h0 && h2 ? Number(Math.abs(h2.centroid.y - h0.centroid.y).toFixed(1)) : 0,
+        failMode: trainMoved ? null : 'train_static',
+        at: trainRead.at, draw: trainRead.draw,
+      };
+      pairs.push(trainPair);
+      void t0At;
+    }
+
+    void frame;
+    const markers = { ledMotion: ledMotionOk, ledControl: ledControlOk, cameraStable, trainMoved };
+    const verdict = ledMotionOk && ledControlOk && cameraStable && trainMoved ? 'PASS' : 'FAIL';
+    await browser.close().catch(() => {});
+    browser = null;
+    return finish(verdict, { markers, pairs, ambient, thresholds, periodS: fit.periodS, fitR2: Number(fit.r2.toFixed(3)), errors });
+  } catch (e) {
+    errors.push(String(e && e.message ? e.message : e));
+    try { if (browser) await browser.close(); } catch {}
+    return finish('FAIL', { markers: { ledMotion: false, ledControl: false, cameraStable: false, trainMoved: false }, pairs, ambient: null, thresholds: null, errors });
+  } finally {
+    try { if (browser) await browser.close(); } catch {}
+    try { if (chromeProc) chromeProc.kill(); } catch {}
+    try { if (serveProc) serveProc.kill(); } catch {}
+    try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch {}
+  }
+}
+
 async function main() {
   const build = arg('--build', 'builds/ampang');
   const world = arg('--map', 'ampang');
   const outDir = arg('--out', path.join('builds', 'verify-artifacts', 'landmarks'));
-  const expect = String(arg('--expect', '')).split(',').map((s) => s.trim()).filter(Boolean);
+  if (process.argv.includes('--motion')) return runMotionMode(build, world);
+  const shotsMode = process.argv.includes('--shots');
+  const checkShots = process.argv.includes('--check-shots');
+  if (checkShots) {
+    const drift = [];
+    for (const e of SHOTS.landmarks()) {
+      if (e.pose) continue;
+      const row = LMK.byName(e.name);
+      const recomputed = hullFreeBearing(row);
+      if (Math.abs(recomputed - (e.bearing || 0)) > 1e-9) drift.push(`${e.name}: catalogue ${e.bearing} vs recomputed ${recomputed.toFixed(4)}`);
+    }
+    if (drift.length) {
+      console.log(JSON.stringify({ ok: false, verdict: 'FAIL', markers: { checkShots: false }, errors: drift }));
+      return 1;
+    }
+  }
+  const expect = shotsMode
+    ? SHOTS.landmarks().filter((e) => !e.pose).map((e) => e.name)
+    : String(arg('--expect', '')).split(',').map((s) => s.trim()).filter(Boolean);
   const distance = Number(arg('--distance', '150'));
   // Defaults are in landmark heights, resolved once the landmark's own height is known
   // (`--height`/`--look-height` are absolute overrides).
@@ -229,7 +656,7 @@ async function main() {
   // placement) instead of the placement centre, so the gold/rainbow rows are judged at the
   // scale a driver meets them. Reuses the close-shot machinery below; writes
   // `landmark-<name>-foot.png`. Explicit --close/--aim still win over the pose defaults.
-  const pose = String(arg('--pose', ''));
+  const pose = shotsMode ? 'batu-foot' : String(arg('--pose', ''));
   if (!expect.length) { console.error('usage: node tools/capture-landmarks.js --build <dir> --expect a,b,c'); return 2; }
   if (!fs.existsSync(build)) { console.error(`HARNESS ERROR: build dir not found: ${build}`); return 2; }
   fs.mkdirSync(outDir, { recursive: true });
@@ -243,6 +670,24 @@ async function main() {
     return base !== undefined && pl ? base * (pl.scale || 1) : null;
   };
   const groundY = Number.isFinite(map.groundY) ? map.groundY : -5.4;
+  // Station name-board centres (shots mode close poses): row-51 geometry box.
+  const stationBoards = {};
+  if (shotsMode) {
+    for (const nm of ['twr_lrt_cempaka', 'twr_lrt_cahaya', 'twr_lrt_pandan_indah']) {
+      const pl = placements.get(nm);
+      if (pl) stationBoards[nm] = await rowBoxCentre(path.join(build, 'models', 'game', 'city', 'kit.glb'), nm, [51], { x: pl.x, z: pl.z, yOff: pl.yOff || 0, rotY: pl.rotY || 0, scale: pl.scale || 1 }, groundY);
+    }
+  }
+  // Feature-box aim for batu-foot (shots mode): centre of the deployed
+  // geometry carrying the rainbow/gold rows. Null -> legacy foot centre.
+  let batuAim = null;
+  if (shotsMode) {
+    const entry = SHOTS.landmarks().find((e) => e.id === 'batu-foot');
+    const pl = placements.get('twr_batu_caves');
+    if (entry && pl) {
+      batuAim = await rowBoxCentre(path.join(build, 'models', 'game', 'city', 'kit.glb'), 'twr_batu_caves', entry.rows, { x: pl.x, z: pl.z, yOff: pl.yOff || 0, rotY: pl.rotY || 0, scale: pl.scale || 1 }, groundY);
+    }
+  }
 
   const browserExe = VERIFY.findBrowser();
   if (!browserExe) { console.error('HARNESS ERROR: no Chrome/Edge found'); return 2; }
@@ -491,6 +936,36 @@ async function main() {
         }, { px: p.x, pz: p.z, scale: p.scale || 1 }).catch((e) => ({ error: String(e) }));
         cam.inView = seen;
         console.log(`  ${name}: camera ${JSON.stringify(seen.cam)} -> ${seen.hit ? `instanced ${seen.hit}` : 'NOT instanced'} ndc=${JSON.stringify(seen.ndc)} inView=${seen.inView}`);
+        if (shotsMode) {
+          const hullRow = LMK.byName(name);
+          const corners = [];
+          const sc = p.scale || 1;
+          const cr = Math.cos(p.rotY || 0), sr = Math.sin(p.rotY || 0);
+          for (const b of (hullRow && hullRow.hull) || []) {
+            for (const [lx, ly, lz] of [[b[0],b[1],b[2]],[b[0],b[1],b[5]],[b[0],b[4],b[2]],[b[0],b[4],b[5]],[b[3],b[1],b[2]],[b[3],b[1],b[5]],[b[3],b[4],b[2]],[b[3],b[4],b[5]]]) {
+              corners.push([p.x + (lx * cr + lz * sr) * sc, groundY + (p.yOff || 0) + ly * sc, p.z + (-lx * sr + lz * cr) * sc]);
+            }
+          }
+          cam.measure = await page.evaluate((pts) => {
+            const H = window.__lmHook;
+            if (!H || !H.camera) return null;
+            const cam2 = H.camera;
+            const v = cam2.position.clone();
+            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+            for (const pt of pts) {
+              v.set(pt[0], pt[1], pt[2]).project(cam2);
+              minX = Math.min(minX, v.x); maxX = Math.max(maxX, v.x);
+              minY = Math.min(minY, v.y); maxY = Math.max(maxY, v.y);
+            }
+            const dir = cam2.position.clone().set(cam2.matrixWorld.elements[8], cam2.matrixWorld.elements[9], cam2.matrixWorld.elements[10]);
+            if (cam2.getWorldDirection) cam2.getWorldDirection(dir);
+            return {
+              fillPct: Number((((maxX - minX) / 2) * ((maxY - minY) / 2) * 100).toFixed(2)),
+              fillWidthPct: Number((((maxX - minX) / 2) * 100).toFixed(2)),
+              horizonDeg: Number((Math.asin(Math.max(-1, Math.min(1, dir.y))) * 180 / Math.PI).toFixed(2)),
+            };
+          }, corners).catch(() => null);
+        }
       }
       // The focus re-applies its pose in the rAF callback that immediately precedes the draw, so
       // the screenshot must not wait: the next painted frame is already the framed one.
@@ -554,6 +1029,10 @@ async function main() {
         if (aim) {
           const [ax, ay, az] = String(aim).split(':').map(Number);
           if ([ax, ay, az].every(Number.isFinite)) { target2.x = ax; target2.y = ay; target2.z = az; }
+        } else if (batuFoot && shotsMode && batuAim) {
+          target2.x = batuAim.x;
+          target2.y = batuAim.y;
+          target2.z = batuAim.z;
         } else if (batuFoot) {
           // Foot centre in world units: placement + the deployed-model foot box centre
           // (x 5, height 12, z 20) at the placement scale — between the gopuram (z 20..24)
@@ -575,6 +1054,87 @@ async function main() {
         const closeFile = path.join(outDir, batuFoot ? `landmark-${name}-foot.png` : `landmark-${name}-close.png`);
         await page.screenshot({ path: closeFile, animations: 'disabled' });
         shots[shots.length - 1].close = { file: closeFile, camera: near.camera, frame: near, ...(pose ? { pose } : {}) };
+      }
+      // Derived long-side fascia pose (shots mode, Saloma): stand perpendicular
+      // to the deck from the LIVE instance matrix so the fascia spans ~70%.
+      if (shotsMode && name === 'twr_saloma_link') {
+        try {
+          const pose = await page.evaluate(async () => {
+            const H = window.__lmHook;
+            let found = null;
+            H.scene.traverse((o) => {
+              if (!o.isInstancedMesh || !/^city:landmarks:3:lod/.test(o.name || '')) return;
+              const m = o.instanceMatrix.array;
+              for (let i = 0; i < o.count; i++) {
+                const e = m.slice(i * 16, i * 16 + 16);
+                if (Math.abs(e[12] - (-150)) <= 1.5 && Math.abs(e[14] - (-230)) <= 1.5) {
+                  found = { at: [e[12], e[13], e[14]], colX: [e[0], e[1], e[2]], colZ: [e[8], e[9], e[10]] };
+                }
+              }
+            });
+            const cam2 = H.camera;
+            return { saloma: found, fov: cam2.fov, aspect: cam2.aspect };
+          }).catch(() => null);
+          if (pose && pose.saloma) {
+            const [sx, sy, sz] = pose.saloma.at;
+            let [ux, , uz] = pose.saloma.colZ;
+            const ul = Math.hypot(ux, uz) || 1;
+            ux /= ul; uz /= ul;
+            if (uz < 0) { ux = -ux; uz = -uz; }
+            const halfTan = Math.tan(((pose.fov * Math.PI) / 180) / 2) * pose.aspect;
+            const dist = 42 / (halfTan * 0.7);
+            const deckY = sy + 7;
+            const stand = [sx + ux * dist, deckY, sz + uz * dist];
+            await page.evaluate(({ stand, look }) => {
+              const H = window.__lmHook;
+              H.pinCam = H.camera;
+              H.pin = [stand[0], stand[1], stand[2], look[0], look[1], look[2]];
+              H.rendered = false;
+            }, { stand, look: [sx, deckY, sz] });
+            await page.waitForTimeout(1500);
+            const fasciaFile = path.join(outDir, 'landmark-twr_saloma_link-fascia.png');
+            await page.screenshot({ path: fasciaFile, animations: 'disabled' });
+            await page.evaluate(() => {
+              const els = [...document.querySelectorAll('body *')].filter((el) => {
+                if (el.tagName === 'CANVAS' || el.querySelector('canvas')) return false;
+                const r = el.getBoundingClientRect();
+                return r.width > 40 && r.height > 20 && getComputedStyle(el).position === 'fixed';
+              });
+              els.forEach((el) => { el.style.visibility = 'hidden'; });
+            }).catch(() => {});
+            await page.waitForTimeout(300);
+            const fasciaClean = path.join(outDir, 'landmark-twr_saloma_link-fascia-clean.png');
+            await page.screenshot({ path: fasciaClean, animations: 'disabled' });
+            shots[shots.length - 1].fascia = { file: fasciaFile, clean: fasciaClean, stand: stand.map((v) => Number(v.toFixed(1))) };
+          }
+        } catch (e) {
+          shots[shots.length - 1].fascia = { error: String(e && e.message ? e.message : e) };
+        }
+      }
+      // Derived station name close pose (shots mode): main framing puts the
+      // board at ~14-18px cap height; the VER-03 letter assertion needs >=25px.
+      if (shotsMode && stationBoards[name]) {
+        try {
+          const bc = stationBoards[name];
+          const stand = [bc.x, bc.y, bc.z + 44];
+          await page.evaluate(({ stand, look }) => {
+            const H = window.__lmHook;
+            H.pinCam = H.camera;
+            H.pin = [stand[0], stand[1], stand[2], look[0], look[1], look[2]];
+            H.rendered = false;
+          }, { stand, look: [bc.x, bc.y, bc.z] });
+          await page.waitForTimeout(1500);
+          const closeFile = path.join(outDir, `landmark-${name}-close.png`);
+          await page.screenshot({ path: closeFile, animations: 'disabled' });
+          const frameInfo = await page.evaluate(() => {
+            const H = window.__lmHook;
+            const c = H.camera;
+            return { after: [Number(c.position.x.toFixed(2)), Number(c.position.y.toFixed(2)), Number(c.position.z.toFixed(2))], fov: Number(c.fov) };
+          }).catch(() => null);
+          shots[shots.length - 1].stationClose = { file: closeFile, stand, centre: bc, frame: frameInfo ? { after: frameInfo.after, target: [bc.x, bc.y, bc.z], fov: frameInfo.fov } : null };
+        } catch (e) {
+          shots[shots.length - 1].stationClose = { error: String(e && e.message ? e.message : e) };
+        }
       }
       // Liveness proof, read AFTER the shot: the live render loop has drawn N frames since boot and
       // the scene it drew has M objects. A shot with frames=0 is not a frame of this app.
@@ -636,6 +1196,28 @@ async function main() {
     // The verdict is written next to the PNGs so each artifact carries its own evidence
     // (frame proof + pose) instead of relying on a console capture that a later run overwrites.
     fs.writeFileSync(path.join(outDir, 'capture-landmarks.json'), JSON.stringify(out, null, 2));
+    if (shotsMode) {
+      const manifest = {
+        verdict: ok ? 'PASS' : 'FAIL',
+        shots: shots.map((s) => ({
+          file: s.file,
+          clean: s.clean || null,
+          name: s.name,
+          placement: s.placement,
+          ndc: (s.inView && s.inView.ndc) || null,
+          inView: !!(s.inView && s.inView.inView),
+          fillPct: (s.frame && s.frame.measure && s.frame.measure.fillPct) ?? null,
+          fillWidthPct: (s.frame && s.frame.measure && s.frame.measure.fillWidthPct) ?? null,
+          horizonDeg: (s.frame && s.frame.measure && s.frame.measure.horizonDeg) ?? null,
+          features: null,
+          ...(s.close ? { close: s.close.file } : {}),
+          ...(s.fascia ? { fascia: s.fascia } : {}),
+          ...(s.stationClose ? { stationClose: s.stationClose } : {}),
+        })),
+        missing,
+      };
+      fs.writeFileSync(path.join(outDir, '13-landmarks.json'), JSON.stringify(manifest, null, 2));
+    }
     console.log(JSON.stringify(out));
     return ok ? 0 : 1;
   } finally {
