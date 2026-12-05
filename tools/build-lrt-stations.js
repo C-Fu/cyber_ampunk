@@ -29,9 +29,9 @@ const BANDS = [
 // `part` is the watertight union the eval verifies; `rows` are the per-row roots the exporter
 // reads, in the template's order. Station names are D-12 `twr_lrt_*`.
 const STATIONS = [
-  { name: 'twr_lrt_cempaka', label: 'CEMPAKA', abbr: 'CPK', part: 'lrt_station', role: 'interchange', area: 'Star-Line / Kelana Jaya' },
-  { name: 'twr_lrt_cahaya', label: 'CAHAYA', abbr: 'CHY', part: 'lrt_station', role: 'elevated', area: 'Jalan Cahaya' },
-  { name: 'twr_lrt_pandan_indah', label: 'PANDAN INDAH', abbr: 'PNI', part: 'lrt_station', role: 'elevated', area: 'Pandan Indah' },
+  { name: 'twr_lrt_cempaka', label: 'CEMPAKA', abbr: 'CPK', part: 'lrt_station', role: 'interchange', area: 'Star-Line / Kelana Jaya', legend: 'INTERCHANGE' },
+  { name: 'twr_lrt_cahaya', label: 'CAHAYA', abbr: 'CHY', part: 'lrt_station', role: 'elevated', area: 'Jalan Cahaya', legend: 'ELEVATED' },
+  { name: 'twr_lrt_pandan_indah', label: 'PANDAN INDAH', abbr: 'PNI', part: 'lrt_station', role: 'elevated', area: 'Pandan Indah', legend: 'ELEVATED' },
 ];
 
 const tmpl = fs.readFileSync(TMPL, 'utf8');
@@ -55,7 +55,9 @@ function fmt(n) {
 
 const LEGEND = { y: 9.6, h: 1.0, depth: 0.5, scale: 0.62 };
 function legendSet(st) {
-  const { boxes, width } = textBoxes(`${st.role} - ${st.area}`);
+  // Short service legend (Phase 13 tri budget: the long role+area string cost
+  // ~450 authored tris per station and pushed two stations over the 8000 cap).
+  const { boxes, width } = textBoxes(st.legend || `${st.role} - ${st.area}`);
   const k = LEGEND.h / 6;
   const t = Math.max(0.08, 0.62 * k);
   const s = LEGEND.depth / 2 + STAND;

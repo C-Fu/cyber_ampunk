@@ -752,6 +752,49 @@ function buildPlacements(map, roadGraph) {
       }
     });
   }
+  // Static consists at each LRT platform (D-12 accept-static, recorded in
+  // 13-04): one per platform side, bed between road and platform, on
+  // lit/steady tower indices (seedOffset 100000).
+  const TRAINS = true;
+  const trainIdx = TRAINS ? kitOverlaySigns.towers.findIndex((t) => t.name === 'twr_lrt_train') : -1;
+  if (TRAINS && trainIdx < 0) throw new Error('twr_lrt_train missing from overlay kit.json towers[] — build it first: node tools/landmarks/build.js --name twr_lrt_train');
+  if (TRAINS) {
+    for (const l of LM.LANDMARKS.filter((x) => x.name.startsWith('twr_lrt_'))) {
+      for (const side of [-1, 1]) {
+        towers.push(trainIdx, r2(l.placement.x), r2(l.placement.z + side * 8.9), 0, 1);
+      }
+    }
+    const towerRows = [];
+    for (let i = 0; i < towers.length; i += 5) towerRows.push(towers.slice(i, i + 5));
+    const evT = (r) => {
+      let e = Math.imul(r ^ -1640531527, 2246822507);
+      e ^= e >>> 13;
+      e = Math.imul(e, 3266489909);
+      e ^= e >>> 16;
+      return (e >>> 0) / 4294967296;
+    };
+    const goodTowerIdx = (i) => {
+      const s = evT(i + 100000);
+      const fr = (v) => v - Math.floor(v);
+      return fr(s * 13.7) > 0.06 && fr(s * 29.3) <= 0.9;
+    };
+    const trainRows = towerRows.filter((r) => r[0] === trainIdx);
+    const otherRows = towerRows.filter((r) => r[0] !== trainIdx);
+    const finalT = new Array(towerRows.length);
+    const usedIdx = new Set();
+    let gi = 0;
+    for (const tr of trainRows) {
+      while (gi < towerRows.length && !goodTowerIdx(gi)) gi++;
+      if (gi >= towerRows.length) throw new Error('no lit/steady tower index left for a consist');
+      finalT[gi] = tr;
+      usedIdx.add(gi);
+      gi++;
+    }
+    let oi = 0;
+    for (let i = 0; i < towerRows.length; i++) if (!usedIdx.has(i)) finalT[i] = otherRows[oi++];
+    towers.length = 0;
+    for (const r of finalT) towers.push(...r);
+  }
   const KERB_VARIANTS = ['trash_cart', 'trash_cart_big', 'dumpster', 'barrel', 'bag'].map(propIdxOf);
   const WALL_VARIANTS = ['crate', 'crate_big', 'bag'].map(propIdxOf);
   const BLOCK_VARIANTS = ['crate_big', 'dumpster', 'truck'].map(propIdxOf);

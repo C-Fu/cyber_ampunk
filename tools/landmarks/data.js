@@ -142,7 +142,17 @@ function station({ label, x, z, rotY = 0, clearance = 46, tris = 0 }) {
     width: 55.1,
     depth: 37.2,
     height: 21.8,
-    hull: [[-27.55, 0, -18.6, 27.55, 21.8, 18.6]],
+    // Per-part collider boxes (Phase 13): the carriageway (depth ±7, y 0..5)
+    // stays open — pillars sit outside it, the hall collider starts at 6.0m,
+    // platforms/stairs are beside the road. Replaces the single box that
+    // walled the avenue.
+    hull: [
+      [-16.7, 0, -12.7, -15.3, 8.6, -11.3], [15.3, 0, -12.7, 16.7, 8.6, -11.3],
+      [-16.7, 0, 11.3, -15.3, 8.6, 12.7], [15.3, 0, 11.3, 16.7, 8.6, 12.7],
+      [-25, 6.0, -16, 25, 21.8, 16],
+      [-20.2, 0, -10.6, -18.8, 21.3, -9.4], [18.8, 0, -10.6, 20.2, 21.3, -9.4],
+      [-27.55, 0, 15.5, 27.55, 0.9, 18.5], [-27.55, 0, -18.5, 27.55, 0.9, -15.5],
+    ],
     lods: [{ node: name, tris }],
     placement: { x, z, yOff: 0, scale: 1, rotY },
     palette: STATION_BANDS,
@@ -293,7 +303,7 @@ const LANDMARKS = [
     z: -150,
     rotY: 0,
     clearance: 46,
-    tris: 7612,
+    tris: 6312,
   }),
   station({
     label: 'CAHAYA',
@@ -301,7 +311,7 @@ const LANDMARKS = [
     z: -150,
     rotY: 0,
     clearance: 46,
-    tris: 6856,
+    tris: 5760,
   }),
   station({
     label: 'PANDAN INDAH',
@@ -309,7 +319,7 @@ const LANDMARKS = [
     z: -150,
     rotY: 0,
     clearance: 52,
-    tris: 7836,
+    tris: 7128,
   }),
   {
     // Batu Caves: the limestone massif that closes the north end of the corridor. Authored
@@ -396,11 +406,33 @@ const KIT_EXTRAS = [
     palette: [[0, 100, 21]],
     materialRows: { T_tree: 21 },
   },
+  {
+    // Static 4-car consist at each LRT platform (D-12: no motion path exists
+    // in the captured build; consists stand at platforms, motion clause unmet).
+    name: 'twr_lrt_train',
+    source: 'twr_lrt_train',
+    script: 'tools/landmarks/lrt-train.forma',
+    lod1Script: null,
+    part: 'train',
+    width: 56,
+    depth: 2.6,
+    height: 4.5,
+    hull: [[-28, 0, -1.3, 28, 4.5, 1.3]],
+    lods: [{ node: 'twr_lrt_train', tris: 486 }],
+    palette: [[0, 100, 50]],
+    materialRows: { T_shell: 50, T_window: 46, T_head: 15, T_tail: 58, T_door: 47 },
+    rows: ['T_shell', 'T_window', 'T_head', 'T_tail', 'T_door'],
+    faces: { T_shell: 50, T_window: 46, T_head: 15, T_tail: 58, T_door: 47 },
+  },
 ];
 
 // Landmarks only, deliberately: pack's landmark-class test is byName() truthiness
 // (check-landmarks resolveLandmarks), so KIT_EXTRAS must NOT be searchable here —
 // they are kit towers, not landmarks. build.js looks extras up itself.
+// Station statics contract (Phase 13): what the rendered .forma files must
+// contain — canopy ribs per side, stair risers per stair, platform lip length.
+const STATION_STATICS = { ribs: 7, risers: 12, lipLength: 55.1, platformLength: 55.1 };
+
 function byName(name) {
   return LANDMARKS.find((l) => l.name === name) || KLCC_TOWERS.find((t) => t.name === name) || null;
 }
@@ -487,6 +519,7 @@ module.exports = {
   KIT_EXTRAS,
   PALETTE,
   STATION_BANDS,
+  STATION_STATICS,
   OVERLAY_KIT,
   PROBE,
   byName,
