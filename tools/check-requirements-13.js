@@ -22,6 +22,11 @@ const notMetSection = VER.slice(VER.indexOf('## Not met'));
 const signRows = readEv('sign-rows.json');
 const density = readEv('density-13.json');
 const gate = readEv('final-gate-13.json');
+// WR-05: VER-03 proved from the REAL feature-checker evidence artifacts
+// (gap-closure run supersedes the Dec-05 first verdict), never hardcoded.
+const featureEv = ['landmark-features-gapclosure.json', 'landmark-features-13.json']
+  .map((n) => readEv(n)).filter(Boolean);
+const ver03Proved = featureEv.some((ev) => ev.verdict === 'PASS' && ev.markers && Object.values(ev.markers).every((v) => v === true));
 const perfRow = gate && gate.rows && gate.rows.find((r) => r.build === 'ampang' && r.scenario === 'perf');
 
 const requirements = {
@@ -30,7 +35,9 @@ const requirements = {
   'DENSITY-03': { ticked: isTicked('DENSITY-03'), proved: false },
   'DENSITY-04': { ticked: isTicked('DENSITY-04'), proved: !!density && density.verdict === 'PASS' && density.markers && density.markers.propBands === true },
   'DENSITY-05': { ticked: isTicked('DENSITY-05'), proved: !!perfRow && perfRow.verdict === 'PASS' },
-  'VER-03': { ticked: isTicked('VER-03'), proved: false },
+  'VER-03': { ticked: isTicked('VER-03'), proved: ver03Proved },
+  // VER-04 stays partial by D-12 (train_static unmet): unticked + explained
+  // in traceability/Not-met is the honest state, never a hardcoded proved.
   'VER-04': { ticked: isTicked('VER-04'), proved: false },
 };
 

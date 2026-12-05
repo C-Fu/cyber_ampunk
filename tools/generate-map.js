@@ -518,10 +518,39 @@ function buildPlacements(map, roadGraph) {
         const asset = KIT_SIZES.buildings[cand];
         const rad = Math.hypot(asset.width / 2, asset.depth / 2) * violation.scale;
         if (minClearanceToAllRoads(violation.x, violation.z, rad) < 1.2) continue;
+        // WR-09: the replacement variant must also respect the placement
+        // clearings (position-only checks — no-ops for rows the placer
+        // already accepted, loud if placer filters ever change).
+        if (inClearing(violation.x, violation.z)) continue;
+        if (Math.hypot(violation.x - map.spawn.position[0], violation.z - map.spawn.position[1]) < 40) continue;
         buildings[violation.row * 5] = cand;
         fixed = true;
       }
       if (!fixed) buildings.splice(violation.row * 5, 5);
+    }
+    // WR-09: the repair loop gives up after 40 passes — assert, never emit
+    // silently. Recompute violations on the final rows and throw naming the
+    // count (the committed map passes with 0; this guards future density edits).
+    {
+      const rowsFinal = buildingRows();
+      const groupsFinal = new Map();
+      for (const r of rowsFinal) {
+        const a = nearestRoadOf(r.x, r.z);
+        const key = `${a.road}:${a.side}`;
+        if (!groupsFinal.has(key)) groupsFinal.set(key, []);
+        groupsFinal.get(key).push({ ...r, along: a.along });
+      }
+      let unresolved = 0;
+      for (const list of groupsFinal.values()) {
+        list.sort((p, q) => p.along - q.along);
+        for (let j = 0; j < list.length; j++) {
+          const window = list.slice(Math.max(0, j - 5), j + 1);
+          if (window.filter((w) => w.idx === list[j].idx).length > 1) unresolved++;
+        }
+      }
+      if (unresolved > 0) {
+        throw new Error(`generate-map: adjacency repair gave up with ${unresolved} unresolved adjacent-variant violation(s) after 40 passes — refusing to emit a map that breaks the adjacency rule`);
+      }
     }
 
     // District index-order assignment: the engine hashes ev(index) into the
@@ -569,6 +598,11 @@ function buildPlacements(map, roadGraph) {
       if (rest > 0 && pools.pink.length) plan.push(...take(pools.pink, Math.min(rest, pools.pink.length)).map((i) => [i, 'pink']));
       rest = rowList.length - plan.length;
       if (rest > 0 && pools.cool.length) plan.push(...take(pools.cool, Math.min(rest, pools.cool.length)).map((i) => [i, 'cool']));
+      // WR-09: named generator error instead of a raw TypeError dereference
+      // when the global pools cannot fill this district.
+      if (plan.length !== rowList.length) {
+        throw new Error(`generate-map: district assignment underfilled (plan ${plan.length} indices for ${rowList.length} rows; global pools exhausted — dark=${pools.dark.length} pink=${pools.pink.length} cool=${pools.cool.length} warm=${pools.warm.length})`);
+      }
       rowList.forEach((rowIdx, k) => {
         const [finalIdx] = plan[k];
         finalBuildings[finalIdx] = rowsNow[rowIdx];
