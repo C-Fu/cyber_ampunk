@@ -88,6 +88,16 @@ cornice = cornice | add(box(62.8, 48.8, 0.4, at=(0,0,13.15)))
 cornice = cornice | add(box(58.8, 44.8, 0.4, at=(0,0,19.65)))
 cornice = cornice | add(box(54.8, 40.8, 0.35, at=(0,0,26.05)))
 
+# ---- terrace light strips (Phase 13 gap closure) ------------------------------
+# Thin emissive strips centred on each setback's glazing band (south + west
+# fronts), so every terrace reads as a lit storey band at night. Own material
+# -> kit row 51 (cyan sign) via data.js materialRows.
+strips_s = box(58, 0.25, 0.5, at=(0,-24.35,9.8)) | add(box(54, 0.25, 0.5, at=(0,-22.35,16.3)))
+strips_s = strips_s | add(box(50, 0.25, 0.5, at=(0,-20.35,22.8)))
+strips_w = box(0.25, 44, 0.5, at=(-31.35,0,9.8)) | add(box(0.25, 40, 0.5, at=(-29.35,0,16.3)))
+strips_w = strips_w | add(box(0.25, 36, 0.5, at=(-27.35,0,22.8)))
+terrace_strips = (strips_s | add(strips_w)) | mat("terrace_strip", color=(0.0,1.0,0.94), metallic=0.9, roughness=0.3)
+
 # ---- roof sign band + plant room ---------------------------------------------
 crown = box(55, 41, 1.4, at=(0,0,26.7))
 signboard = box(16, 0.3, 2.4, at=(0,-20.6,30.0))
@@ -95,4 +105,4 @@ plant = box(7, 6, 2.2, z0=26.35, at=(-7,4,0))
 chillers = cyl(1.1, 1.4, segs=12, z0=28.55, at=[(-9,3,0), (-4,3,0), (-9,6,0), (-4,6,0)])
 roof = crown | add(signboard | add(plant | add(chillers)))
 
-ampang_point = terrace | add(glazing | add(entrance | add(front | add(decks | add(fins | add(cornice | add(roof)))))))
+ampang_point = terrace | add(glazing | add(entrance | add(front | add(decks | add(fins | add(cornice | add(roof | add(terrace_strips))))))))

@@ -4233,7 +4233,7 @@
    "lods": [
     {
      "node": "twr_ampang_point",
-     "tris": 4376
+     "tris": 4784
     },
     {
      "node": "twr_ampang_point_lod1",

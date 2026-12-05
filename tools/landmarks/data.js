@@ -279,7 +279,7 @@ const LANDMARKS = [
     height: 73.5,
     hull: [[-24, 0, -32, 24, 26.4, 26]],
     lods: [
-      { node: 'twr_ampang_point', tris: 4376 },
+      { node: 'twr_ampang_point', tris: 4784 },
       { node: 'twr_ampang_point_lod1', tris: 104 },
     ],
     placement: { x: 560, z: 38, yOff: 0, scale: 2, rotY: 0 },
@@ -292,6 +292,8 @@ const LANDMARKS = [
       [26.7, 31.8, 46],
       [31.8, 33.5, 47],
     ],
+    // Phase 13 gap closure: terrace light strips (own forma part) -> row 51.
+    materialRows: { terrace_strip: 51 },
     clearance: 80,
   },
   // Three KL LRT stations on the z -150 avenue (Ampang line). Each station straddles its
@@ -361,12 +363,15 @@ const LANDMARKS = [
     // kind-5 red/orange blew those two stripes white-yellow, so red/orange return to
     // their kind-2 rows (26 pure red emissive, 25 red-orange) — with dark gaps between
     // the 1.0-tall stripes they stay countable in order even where the hues are close.
-    // Final mapping: red 26, orange 25, gold/yellow 43, green 18, blue 16, purple 17.
+    // Final mapping: red 26, orange 25, gold/yellow 43, green 48, blue 16, purple 17.
+    // Green moved 18 -> 48 in Phase 13 gap closure: row 18's kind-2 emissive
+    // (0.5 green) renders below the VER-03 lit-value line (v>=0.45) in the foot
+    // frame; row 48 kind-5 Green_Neon (0.27/1.0/0.23) stays saturated green.
     materialRows: {
       StairGold: 43,
       StairRed: 26,
       StairOrange: 25,
-      StairGreen: 18,
+      StairGreen: 48,
       StairBlue: 16,
       StairPurple: 17,
     },
