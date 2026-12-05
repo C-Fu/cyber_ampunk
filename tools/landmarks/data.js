@@ -262,6 +262,10 @@ const LANDMARKS = [
     // the LED carries cyan/magenta colour plus the engine breath (instance 3
     // period 6.73s). Per-material rows beat the height bands (normalizer
     // precedence); structure stays on the bands (plaster 0).
+    // LOD note (IN-02): LOD1 carries fascia (row 15) + crown (row 17) but NOT
+    // the neon_cyan roof strips (LOD0-only) — at LOD1 distances the roof cyan
+    // disappears while fascia magenta remains. Accepted LOD simplification,
+    // recorded here so the row sets are not mistaken for drift.
     materialRows: { structure: 0, neon_blue: 15, neon_cyan: 15, neon_pink: 17, neon_crown: 17 },
     // The deck spans x -192..-108 at z -230 (84 m long, 15 m wide), so the plaza that keeps the
     // generated city off it must be wider than the deck, not a point: `clearance: 55` cut the

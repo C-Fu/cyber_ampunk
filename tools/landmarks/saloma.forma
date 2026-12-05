@@ -29,7 +29,7 @@ up_b = box(0.24,0.24,8.0, rot=(45,0,0), at=[(-28,-4.25,9.4), (-24,-4.25,9.4), (-
 dn_a = box(0.24,0.24,8.0, rot=(-45,0,0), at=[(-28,4.25,9.4), (-24,4.25,9.4), (-20,4.25,9.4), (-16,4.25,9.4), (-12,4.25,9.4), (-8,4.25,9.4), (-4,4.25,9.4), (0,4.25,9.4), (4,4.25,9.4), (8,4.25,9.4), (12,4.25,9.4), (16,4.25,9.4), (20,4.25,9.4), (24,4.25,9.4), (28,4.25,9.4)]) | mat("neon_blue", color=(0.10,0.55,0.95), metallic=0.9, roughness=0.3)
 dn_b = box(0.24,0.24,8.0, rot=(-45,0,0), at=[(-28,-4.25,9.4), (-24,-4.25,9.4), (-20,-4.25,9.4), (-16,-4.25,9.4), (-12,-4.25,9.4), (-8,-4.25,9.4), (-4,-4.25,9.4), (0,-4.25,9.4), (4,-4.25,9.4), (8,-4.25,9.4), (12,-4.25,9.4), (16,-4.25,9.4), (20,-4.25,9.4), (24,-4.25,9.4), (28,-4.25,9.4)]) | mat("neon_blue", color=(0.10,0.55,0.95), metallic=0.9, roughness=0.3)
 # LED fascia strips along both deck edges + the crown beam's light strip.
-# Gap closure: crown strip is its own part (neon_crown -> row 20 bright kind-2)
+# Gap closure: crown strip is its own part (neon_crown -> row 17 kind-2, per data.js materialRows)
 # while the fascia stays row 17, so the swinging bright area grows without the
 # whole-band magenta flood of the row-20-everywhere attempt.
 leds = box(84, 0.45, 0.85, at=(0,-4.6,7.1)) | add(box(84, 0.45, 0.85, at=(0,4.6,7.1)))

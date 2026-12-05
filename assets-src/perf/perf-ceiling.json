@@ -56,7 +56,7 @@
       },
       "justification": "p95 is above the vsync floor (captured intervalP95Ms vs modalIntervalMs differ by >1ms), so the frame-time term can see regressions; no stutter term.",
       "artifacts": [
-        "builds\\verify-artifacts\\perf\\perf-metro-0.json",
+        "builds\\verify-artifacts\\perf\\perf-metro-0.json (gitignored; OVERWRITTEN by the later nvidia|ampere| re-record under the same filenames — Intel repeat artifacts are not recoverable from the repo, WR-10 deferred half)",
         "builds\\verify-artifacts\\perf\\perf-metro-1.json",
         "builds\\verify-artifacts\\perf\\perf-metro-2.json"
       ],
@@ -123,9 +123,9 @@
       },
       "justification": "p95 frame interval sits at the vsync floor (captured intervalP95Ms 16.8 vs modal 16.7), where the frame-time term cannot see a regression; stutter term added: ceiling.stuttersPerSecond = captured x2 + 0.5.",
       "artifacts": [
-        "builds\\verify-artifacts\\perf\\perf-metro-0.json",
-        "builds\\verify-artifacts\\perf\\perf-metro-1.json",
-        "builds\\verify-artifacts\\perf\\perf-metro-2.json"
+        "assets-src/evidence/phase-13/baseline-nvidia-ampere-repeat0.json",
+        "assets-src/evidence/phase-13/baseline-nvidia-ampere-repeat1.json",
+        "assets-src/evidence/phase-13/baseline-nvidia-ampere-repeat2.json"
       ],
       "notes": [
         "Draw-call term: renderer.info.render.frameCalls sampled once per info.frame (render.calls is cumulative in this three version and never resets per frame; frameCalls is incremented at the same site and reset every frame). drawCalls (backend draws) and triangles are recorded in the run artifacts.",

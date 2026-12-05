@@ -1,0 +1,274 @@
+{
+  "ok": true,
+  "verb": "verify",
+  "scenario": "perf",
+  "verdict": "PASS",
+  "dir": "builds/metro",
+  "buildShell": false,
+  "shellExpected": false,
+  "markers": {
+    "booted": true,
+    "probeLive": true,
+    "rendererFound": true,
+    "gpuIdentified": true,
+    "gpuNotSoftware": true,
+    "inCar": true,
+    "windowComplete": true,
+    "travelled": true,
+    "speedValid": true,
+    "resolutionStable": true,
+    "noPageErrors": true
+  },
+  "perf": {
+    "gpu": {
+      "vendor": "nvidia",
+      "architecture": "ampere",
+      "device": "",
+      "description": "",
+      "key": "nvidia|ampere|",
+      "identified": true
+    },
+    "software": false,
+    "browser": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "viewport": {
+      "width": 1280,
+      "height": 720
+    },
+    "drawingBuffer": {
+      "minH": 720,
+      "maxH": 720
+    },
+    "quality": "ultra",
+    "dpr": 1,
+    "headed": false,
+    "windowSeconds": 40,
+    "frames": 2504,
+    "drive": {
+      "script": "title settle -> dismiss story -> prove in-car by W-displacement (>15m/2s; metro spawns on foot so F enters, ampang spawns in-car so F is never pressed) -> hold w 5s -> hold w+a; whenever 2s displacement < 3m, reverse 1.5s and toggle steering (stuck recovery at the spawn connector end wall); camera breadcrumb each second",
+      "travelledM": 553.41,
+      "meanSpeedMps": 13.09,
+      "breadcrumb": [
+        [
+          -81.05,
+          -3.51,
+          -529.58
+        ],
+        [
+          -80.77,
+          -3.43,
+          -691.41
+        ],
+        [
+          -83.6,
+          -3.42,
+          -736.83
+        ],
+        [
+          -100.91,
+          -3.42,
+          -776.67
+        ],
+        [
+          -122.81,
+          -3.62,
+          -784.1
+        ],
+        [
+          -132.89,
+          -3.53,
+          -771.89
+        ],
+        [
+          -130.3,
+          -3.54,
+          -774.2
+        ],
+        [
+          -133.03,
+          -3.53,
+          -781.79
+        ],
+        [
+          -144.13,
+          -3.52,
+          -782.69
+        ],
+        [
+          -151.67,
+          -3.52,
+          -772.16
+        ],
+        [
+          -148.44,
+          -3.55,
+          -758.08
+        ],
+        [
+          -143.88,
+          -3.55,
+          -757.62
+        ],
+        [
+          -145.35,
+          -3.53,
+          -764.61
+        ],
+        [
+          -155.97,
+          -3.52,
+          -767.31
+        ],
+        [
+          -165.71,
+          -3.53,
+          -758.87
+        ],
+        [
+          -165.68,
+          -3.55,
+          -745.03
+        ],
+        [
+          -162.11,
+          -3.54,
+          -746.27
+        ],
+        [
+          -162.8,
+          -3.53,
+          -754.38
+        ],
+        [
+          -173.35,
+          -3.52,
+          -759.22
+        ],
+        [
+          -184.95,
+          -3.54,
+          -752.7
+        ],
+        [
+          -187.57,
+          -3.55,
+          -741.6
+        ],
+        [
+          -183.05,
+          -3.54,
+          -743.21
+        ],
+        [
+          -182.61,
+          -3.53,
+          -752.35
+        ],
+        [
+          -192.72,
+          -3.52,
+          -759.3
+        ],
+        [
+          -205.57,
+          -3.54,
+          -762.24
+        ],
+        [
+          -205.85,
+          -3.54,
+          -759.86
+        ],
+        [
+          -199.66,
+          -3.53,
+          -755.58
+        ],
+        [
+          -189.58,
+          -3.52,
+          -760.96
+        ],
+        [
+          -188.01,
+          -3.53,
+          -773.95
+        ],
+        [
+          -196.5,
+          -3.55,
+          -783.59
+        ],
+        [
+          -197.97,
+          -3.54,
+          -779.61
+        ],
+        [
+          -191.44,
+          -3.53,
+          -773.98
+        ],
+        [
+          -180.05,
+          -3.52,
+          -777.86
+        ],
+        [
+          -175.92,
+          -3.55,
+          -779.01
+        ],
+        [
+          -175.89,
+          -3.55,
+          -778.99
+        ],
+        [
+          -175.94,
+          -3.55,
+          -778.97
+        ]
+      ],
+      "hudToken": null
+    },
+    "drawCalls": {
+      "callsP50": 28,
+      "callsP95": 29,
+      "callsMax": 29,
+      "drawCallsP95": 310,
+      "trianglesP95": 2158397
+    },
+    "frame": {
+      "intervalP50Ms": 16.7,
+      "intervalP95Ms": 16.8,
+      "intervalP99Ms": 16.8,
+      "maxMs": 266.6,
+      "loopP50Ms": 0.3,
+      "loopP95Ms": 10.2,
+      "stutters": 3,
+      "stuttersPerSecond": 0.07,
+      "modalIntervalMs": 16.7
+    },
+    "traffic": {
+      "activeMean": 27.98,
+      "near150Mean": 6.74,
+      "samples": 84,
+      "names": [
+        "city:traffic-lod0",
+        "city:traffic-lod1"
+      ]
+    },
+    "resolution": {
+      "minH": 720,
+      "maxH": 720
+    }
+  },
+  "comparison": null,
+  "errors": [],
+  "freshProfile": true,
+  "profileUsed": true,
+  "screenshots": [
+    "builds\\verify-artifacts\\run-1796498693416\\perf.png"
+  ],
+  "durationMs": 60699
+}

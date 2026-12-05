@@ -380,7 +380,9 @@ function buildPlacements(map, roadGraph) {
   // Phase 13 (13-03): buildings get their own RNG stream. The legacy loop below
   // still runs on the shared stream (result discarded) so towers/fillers/lamps
   // downstream consume exactly the same draws as before and do not re-roll.
-  const legacyBuildings = [];
+  // IN-03: the legacy loop below runs ONLY to consume the shared rand()
+  // stream in the original order (its placements were always discarded).
+  // Do not delete the draws: downstream towers/fillers/lamps re-roll.
   for (const road of map.roads) {
     const spacing = road.width >= 16 ? 26 : 32;
     for (let i = 0; i < road.points.length - 1; i++) {
@@ -414,12 +416,12 @@ function buildPlacements(map, roadGraph) {
           if (minClearanceToAllRoads(bx, bz, bldRad) < 1.2) continue;
 
           const rotY = ((-ang + Math.PI / 2) + Math.PI * 2) % (Math.PI * 2);
-          legacyBuildings.push(idx, r2(bx), r2(bz), r2(rotY), r2(scale));
+          void idx; void rotY; // IN-03: dead accumulation removed; draws preserved
         }
       }
     }
   }
-  void legacyBuildings;
+  // (IN-03: formerly `void legacyBuildings;` — no accumulation remains.)
 
   // 1b. BUILDINGS (Phase 13 density: own stream, denser, adjacency-disciplined,
   // district index-order assignment). Buildings re-roll once (see plan 13-03).
