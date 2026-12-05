@@ -5,6 +5,8 @@
 //        [--names a,b,c] [--entries <json-file>]
 //   model-unit LODs are scaled to their kit hull: scale.x = hull width / POSITION width,
 //   y offset = hull base − POSITION min.y, x/z centre = hull centre.
+// The kit is STAGED, re-read from disk and proven; kit.glb / kit.json are replaced only when
+// every assertion passes, so a failed merge never leaves a kit behind (exit 1, --out untouched).
 // Default (no args): the cube-gate fixture (Phase 5 behavior preserved).
 const fs = require('node:fs');
 const path = require('node:path');
@@ -275,78 +277,110 @@ async function main() {
   const outDir = path.join(MOD, 'overlay', 'models', 'game', 'city');
   fs.mkdirSync(outDir, { recursive: true });
   const glbOut = path.join(outDir, 'kit.glb');
-  await io.write(glbOut, kit);
-  console.log('merged kit.glb written →', glbOut);
-
-  // kit.json overlay: captured kit.json + entries in table order (reproducible).
-  const kitJson = JSON.parse(fs.readFileSync('captures/live/models/game/city/kit.json', 'utf8'));
-  for (const e of entries) kitJson.towers.push(e);
   const jsonOut = path.join(outDir, 'kit.json');
-  fs.writeFileSync(jsonOut, JSON.stringify(kitJson, null, 1));
-  console.log('kit.json overlay written (towers:', kitJson.towers.length + ')');
 
-  // Post-write assertion: re-read the GLB and prove node/lod/_MATID integrity.
-  const check = await io.read(glbOut);
-  const r = check.getRoot();
-  const nodesByName = new Map(r.listNodes().map((n) => [n.getName(), n]));
-  const towerNames = kitJson.towers.map((t) => t.name);
-  const dupes = towerNames.filter((n, i) => towerNames.indexOf(n) !== i);
-  if (dupes.length) { console.error(`ERROR: duplicate tower names: ${dupes.join(',')}`); process.exit(1); }
-  let nodeCount = 0;
-  let matidPrims = 0;
-  for (const e of entries) {
-    if (!names.includes(e.name) || !ARRIVED.has(e.name)) continue; // entry not part of this merge pass
-    for (const lod of e.lods) {
-      const n = nodesByName.get(lod.node);
-      if (!n || !n.getMesh()) { console.error(`ERROR: lod node "${lod.node}" missing from kit.glb`); process.exit(1); }
-      nodeCount += 1;
-      for (const p of n.getMesh().listPrimitives()) {
-        if (!p.getAttribute('_MATID')) { console.error(`ERROR: ${lod.node} primitive without _MATID`); process.exit(1); }
-        matidPrims += 1;
+  // NOTHING in --out is replaced until every assertion below has passed. The kit is written to
+  // a staging file beside its target, re-read FROM DISK and proven there; only a kit that
+  // passes every check is renamed into place. A merge that fails one removes its staging file
+  // and exits 1 with the previous kit.glb / kit.json exactly as they were — or still absent,
+  // for a fresh overlay. (This used to publish first and set `exitCode` afterwards, so a kit
+  // that had just failed the mesh-key or fitted-TRS assertion was left on disk.)
+  // The staging name must KEEP the `.glb` extension: the writer picks its container by
+  // extension, and `kit.glb.tmp-<pid>` would be written as a .gltf + .bin pair.
+  const staging = path.join(outDir, `kit.tmp-${process.pid}.glb`);
+  const problems = [];
+  const fail = (message) => problems.push(message);
+  let exitCode = 0;
+  try {
+    await io.write(staging, kit);
+
+    // kit.json overlay: captured kit.json + entries in table order (reproducible).
+    const kitJson = JSON.parse(fs.readFileSync('captures/live/models/game/city/kit.json', 'utf8'));
+    for (const e of entries) kitJson.towers.push(e);
+
+    // Prove the STAGED file: re-read it and assert node/lod/_MATID integrity.
+    const check = await io.read(staging);
+    const r = check.getRoot();
+    const nodesByName = new Map(r.listNodes().map((n) => [n.getName(), n]));
+    const towerNames = kitJson.towers.map((t) => t.name);
+    const dupes = towerNames.filter((n, i) => towerNames.indexOf(n) !== i);
+    if (dupes.length) fail(`duplicate tower names: ${[...new Set(dupes)].join(',')}`);
+    let nodeCount = 0;
+    let matidPrims = 0;
+    for (const e of entries) {
+      if (!names.includes(e.name) || !ARRIVED.has(e.name)) continue; // entry not part of this merge pass
+      for (const lod of e.lods) {
+        const n = nodesByName.get(lod.node);
+        if (!n || !n.getMesh()) { fail(`lod node "${lod.node}" missing from kit.glb`); continue; }
+        nodeCount += 1;
+        for (const p of n.getMesh().listPrimitives()) {
+          if (!p.getAttribute('_MATID')) { fail(`${lod.node} primitive without _MATID`); continue; }
+          matidPrims += 1;
+        }
       }
     }
-  }
-  console.log(`assertions: ${entries.length} entries, ${nodeCount} lod nodes, ${matidPrims} primitives with _MATID, scenes=${r.listScenes().length}`);
-  if (fittedInfo.length) console.log('fitted:', JSON.stringify(fittedInfo));
-  {
-    const b2 = fs.readFileSync(glbOut);
-    const j2 = JSON.parse(b2.slice(20, 20 + b2.readUInt32LE(12)).toString('utf8'));
-    const bBase = fs.readFileSync('captures/live/models/game/city/kit.glb');
-    const jBase = JSON.parse(bBase.slice(20, 20 + bBase.readUInt32LE(12)).toString('utf8'));
-    // Bundle contract (`vj`): every mesh is keyed by `mesh.name`; a duplicate key
-    // makes one kit.json LOD resolve to another node's geometry (or undefined).
-    const keysOf = (j3) => {
-      const owners = new Map();
-      for (const n of j3.nodes) {
-        if (n.mesh === undefined) continue;
-        const key = (j3.meshes[n.mesh] && j3.meshes[n.mesh].name) || n.name;
-        owners.set(key, (owners.get(key) || []).concat(n.name));
+    console.log(`assertions: ${entries.length} entries, ${nodeCount} lod nodes, ${matidPrims} primitives with _MATID, scenes=${r.listScenes().length}`);
+    if (fittedInfo.length) console.log('fitted:', JSON.stringify(fittedInfo));
+    {
+      const b2 = fs.readFileSync(staging);
+      const j2 = JSON.parse(b2.slice(20, 20 + b2.readUInt32LE(12)).toString('utf8'));
+      const bBase = fs.readFileSync('captures/live/models/game/city/kit.glb');
+      const jBase = JSON.parse(bBase.slice(20, 20 + bBase.readUInt32LE(12)).toString('utf8'));
+      // Bundle contract (`vj`): every mesh is keyed by `mesh.name`; a duplicate key
+      // makes one kit.json LOD resolve to another node's geometry (or undefined).
+      const keysOf = (j3) => {
+        const owners = new Map();
+        for (const n of j3.nodes) {
+          if (n.mesh === undefined) continue;
+          const key = (j3.meshes[n.mesh] && j3.meshes[n.mesh].name) || n.name;
+          owners.set(key, (owners.get(key) || []).concat(n.name));
+        }
+        return owners;
+      };
+      const owners = keysOf(j2);
+      const baseShares = new Set([...keysOf(jBase)].filter(([, v]) => v.length > 1).map(([k]) => k));
+      // The captured kit itself shares two mesh names between LODs (twr_06/twr_17 — the
+      // bundle tolerates them because both LODs are the same geometry); only NEW clashes
+      // or a renamed captured mesh is a regression.
+      const clashes = [...owners].filter(([k, v]) => v.length > 1 && !baseShares.has(k));
+      const renamed = j2.nodes.filter((n) => n.mesh !== undefined && (owners.get(j2.meshes[n.mesh].name) || [])[0] !== n.name && !baseShares.has(j2.meshes[n.mesh].name));
+      if (clashes.length || renamed.length) {
+        fail(`kit.glb mesh names are not one-per-node (bundle key clash): ${JSON.stringify(clashes.slice(0, 5))}`);
       }
-      return owners;
-    };
-    const owners = keysOf(j2);
-    const baseShares = new Set([...keysOf(jBase)].filter(([, v]) => v.length > 1).map(([k]) => k));
-    // The captured kit itself shares two mesh names between LODs (twr_06/twr_17 — the
-    // bundle tolerates them because both LODs are the same geometry); only NEW clashes
-    // or a renamed captured mesh is a regression.
-    const clashes = [...owners].filter(([k, v]) => v.length > 1 && !baseShares.has(k));
-    const renamed = j2.nodes.filter((n) => n.mesh !== undefined && (owners.get(j2.meshes[n.mesh].name) || [])[0] !== n.name && !baseShares.has(j2.meshes[n.mesh].name));
-    if (clashes.length || renamed.length) {
-      console.error(`ERROR: kit.glb mesh names are not one-per-node (bundle key clash): ${JSON.stringify(clashes.slice(0, 5))}`);
-      process.exitCode = 1;
+      console.log(`mesh-keys: ${owners.size} keys for ${j2.nodes.filter((n) => n.mesh !== undefined).length} mesh nodes; new clashes=${clashes.length}; capture-shared=${[...baseShares].join(',') || 'none'}`);
+      for (const ft of fittedInfo) {
+        const n = j2.nodes.find((x) => x.name === ft.name);
+        const num = (v, d) => (Array.isArray(v) ? (v.every((k) => k === v[0]) ? v[0] : NaN) : (v === undefined || v === null ? d : v));
+        // Identity TRS is omitted by the writer (valid glTF): absent scale/translation == 1 / 0.
+        // A fitted node is baked to float POSITIONs at scale 1: its SCALE is therefore absent
+        // by design, and only its TRANSLATION must be identity.
+        const ok = n && Math.abs(num(n.scale, 1) - 1) < 1e-6 && [].concat(num(n.translation, [0, 0, 0])).every((v) => Math.abs(v) < 1e-6);
+        console.log(`fit-on-disk ${ft.name}: ${ok ? 'ok' : 'FAIL'} ${JSON.stringify(n)}`);
+        if (!ok) fail(`fitted node "${ft.name}" is not at identity on disk: ${JSON.stringify(n)}`);
+      }
     }
-    console.log(`mesh-keys: ${owners.size} keys for ${j2.nodes.filter((n) => n.mesh !== undefined).length} mesh nodes; new clashes=${clashes.length}; capture-shared=${[...baseShares].join(',') || 'none'}`);
-    for (const ft of fittedInfo) {
-      const n = j2.nodes.find((x) => x.name === ft.name);
-      const num = (v, d) => (Array.isArray(v) ? (v.every((k) => k === v[0]) ? v[0] : NaN) : (v === undefined || v === null ? d : v));
-      // Identity TRS is omitted by the writer (valid glTF): absent scale/translation == 1 / 0.
-      // A fitted node is baked to float POSITIONs at scale 1 (line ~155): its SCALE is
-      // therefore absent by design, and only its TRANSLATION must be identity.
-      const ok = n && Math.abs(num(n.scale, 1) - 1) < 1e-6 && [].concat(num(n.translation, [0, 0, 0])).every((v) => Math.abs(v) < 1e-6);
-      console.log(`fit-on-disk ${ft.name}: ${ok ? 'ok' : 'FAIL'} ${JSON.stringify(n)}`);
-      if (!ok) process.exitCode = 1;
+
+    if (problems.length) {
+      // Nothing has been published: say why, drop the staging file, fail.
+      for (const problem of problems) console.error(`ERROR: ${problem}`);
+      exitCode = 1;
+    } else {
+      // Publish. Both files are complete and proven; each rename is atomic on its own, and
+      // the moment between the two is the only non-atomic step.
+      const stagingJson = `${jsonOut}.tmp-${process.pid}`;
+      fs.writeFileSync(stagingJson, JSON.stringify(kitJson, null, 1));
+      fs.renameSync(stagingJson, jsonOut);
+      fs.renameSync(staging, glbOut);
+      console.log('merged kit.glb written →', glbOut);
+      console.log('kit.json overlay written (towers:', kitJson.towers.length + ')');
+    }
+  } finally {
+    // A published file has been renamed away, so this only ever removes UNPUBLISHED ones.
+    for (const unpublished of [staging, `${jsonOut}.tmp-${process.pid}`]) {
+      if (fs.existsSync(unpublished)) fs.rmSync(unpublished, { force: true });
     }
   }
+  if (exitCode) process.exit(exitCode);
 }
 
 const FITTED_NAMES = new Set();
