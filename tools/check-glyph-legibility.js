@@ -2,16 +2,22 @@
 //  - a `quad`/block becomes one axis-aligned box,
 //  - a `bar` (stroke) becomes an axis-aligned box of at least strokeW at its midpoint - correct
 //    for horizontals and verticals, WRONG for diagonals (the box becomes a square blob that also
-//    swallows whatever it overlaps).
+//    swallows whatever it overlaps). The builder therefore steps a diagonal as a stair of small
+//    boxes, all of which lie inside that bbox - so testing every stroke by its bbox is sound
+//    for "buried" (a stair cannot stick out of its own bbox).
 //
-// The check therefore has two rules:
-//  1. No diagonal stroke. A bar whose run is neither horizontal nor vertical cannot be built as a
-//     box; such a stroke must be drawn as blocks (a lattice) instead.
-//  2. No block may be swallowed: a block painted earlier and lying inside a later block (not
-//     concentric) is overpainted. The check fails when a swallowed block is not re-drawn later.
+// The builder paints every BLOCK first and every STROKE after it. The check has two rules:
+//  1. No shape is SWALLOWED: one lying strictly inside a LATER shape (not concentric) is
+//     overpainted, unless an identical shape is painted again after it. This covers the
+//     historic defect - a diagonal's bbox covering the blocks/strokes before it, which turned
+//     an M and an N into solid blocks.
+//  2. No STROKE is invisible ink (WR-03 - strokes used to be excluded from every check): a
+//     stroke lying strictly inside a block painted BEFORE it adds nothing, because the block
+//     already fills that area.
+// The gate also COUNTS blocks and strokes per glyph, so a font edit cannot drop them silently.
 //
 // Exit codes: 0 every glyph is buildable and legible, 1 a glyph fails, 2 harness error.
-const { textBoxes, GLYPHS_01 } = require('./landmarks/glyphs.js');
+const { textBoxes, textBars, GLYPHS_01 } = require('./landmarks/glyphs.js');
 
 const EPS = 1e-6;
 const same = (a, b) => Math.abs(a - b) < EPS;
@@ -23,6 +29,8 @@ function strictlyInside(inner, outer) {
   return !(centredX || centredY);
 }
 
+// Shapes that lie strictly inside a LATER shape and are not painted again after it.
+// `shape` / `swallowedBy` are indices into the given list.
 function swallowed(boxes) {
   const bad = [];
   for (let i = 0; i < boxes.length; i++) {
@@ -30,27 +38,57 @@ function swallowed(boxes) {
     const laterAt = boxes.findIndex((b, j) => j > i && strictlyInside(inner, b));
     if (laterAt === -1) continue;
     const redrawn = boxes.slice(laterAt + 1).some((b) => b.every((v, k) => same(v, inner[k])));
-    if (!redrawn) bad.push({ shape: i, swallowedBy: laterAt, box: inner.map((v) => Number(v.toFixed(2))) });
+    if (!redrawn) bad.push({ shape: i, swallowedBy: laterAt });
   }
   return bad;
 }
 
+const round = (b) => b.map((v) => Number(v.toFixed(2)));
+const nameOf = (i, nBlocks) => (i < nBlocks ? `block ${i}` : `stroke ${i - nBlocks}`);
+
 function main() {
   const failures = [];
-  let count = 0;
+  const counts = [];
+  let blocks = 0;
+  let strokes = 0;
   for (const ch of Object.keys(GLYPHS_01)) {
     if (ch === ' ') continue;
-    count++;
-    // Nothing may be swallowed: a block painted earlier and later covered (and not re-drawn) is
-    // invisible, which is how a chained glyph once collapsed into one solid block.
-    const lost = swallowed(textBoxes(ch).quads.map((q) => q.box));
-    if (lost.length) failures.push({ glyph: ch, message: `block ${lost[0].shape} is covered by block ${lost[0].swallowedBy}` });
-    // The glyph must also have ink.
     const t = textBoxes(ch);
-    if (t.quads.length + t.bars.length === 0) failures.push({ glyph: ch, message: 'no ink' });
+    const nBlocks = t.quads.length;
+    const nStrokes = t.bars.length;
+    blocks += nBlocks;
+    strokes += nStrokes;
+    counts.push({ glyph: ch, blocks: nBlocks, strokes: nStrokes });
+
+    // The whole painted sequence: every block's box, then every stroke's box.
+    const painted = textBars(ch).bars;
+    if (painted.length !== nBlocks + nStrokes) {
+      failures.push({ glyph: ch, message: `painted sequence has ${painted.length} boxes for ${nBlocks} blocks + ${nStrokes} strokes` });
+      continue;
+    }
+    const invisible = new Set();
+    for (const l of swallowed(painted)) {
+      invisible.add(l.shape);
+      failures.push({ glyph: ch, message: `${nameOf(l.shape, nBlocks)} is covered by later ${nameOf(l.swallowedBy, nBlocks)}` });
+    }
+    t.bars.forEach((bar, i) => {
+      const host = t.quads.findIndex((q) => strictlyInside(bar.box, q.box));
+      if (host !== -1) {
+        invisible.add(nBlocks + i);
+        failures.push({ glyph: ch, message: `stroke ${i} lies inside block ${host} (${round(bar.box)} in ${round(t.quads[host].box)}): it adds nothing` });
+      }
+    });
+    // The glyph must have ink that is actually visible.
+    if (!nBlocks && !nStrokes) failures.push({ glyph: ch, message: 'no ink' });
+    else if (invisible.size >= nBlocks + nStrokes) failures.push({ glyph: ch, message: 'no visible ink: every shape is swallowed or buried' });
   }
   const ok = failures.length === 0;
-  console.log(JSON.stringify({ check: 'glyph-legibility', ok, verdict: ok ? 'PASS' : 'FAIL', glyphs: count, failures }, null, 2));
+  console.log(JSON.stringify({
+    check: 'glyph-legibility', ok, verdict: ok ? 'PASS' : 'FAIL', glyphs: counts.length,
+    blocks, strokes, shapes: blocks + strokes,
+    perGlyph: counts,
+    failures,
+  }, null, 2));
   process.exit(ok ? 0 : 1);
 }
 
