@@ -114,11 +114,19 @@ verbs.deploy = (args) => {
     if (!args.pos[0]) return { ok: false, shell: true, error: 'usage: deploy --shell <build-dir> [--from <shell-dir>]' };
     return deployShell(args.flags.from || 'mods/ampang/overlay', args.pos[0]);
   }
+  // Documented alias (deploy.js header): `deploy --ampang <build-dir>` is exactly
+  // `deploy mods/ampang <build-dir> --map ampang`. It was advertised in the header
+  // and the modding guide but never dispatched (integration-check BLOCKER, v2.0 audit).
+  if (args.flags.ampang === true) {
+    if (!args.pos[0] || args.pos[1]) return { ok: false, error: 'usage: deploy --ampang <build-dir>' };
+    if (args.flags.map !== undefined && args.flags.map !== 'ampang') return { ok: false, error: `deploy --ampang conflicts with --map ${args.flags.map}` };
+    return deploy('mods/ampang', args.pos[0], { map: 'ampang' });
+  }
   // WR-03: pass --map through UNCONDITIONALLY so deploy() validates it. Previously
   // only `--map ampang` was routed and every other value was silently dropped,
   // letting `--map bogus` exit 0 with the default build. deploy() rejects any
   // value outside metro|ampang and routes `ampang` to the Ampang base.
-  if (!(args.pos[0] && args.pos[1])) return { ok: false, error: 'usage: deploy <mod-dir> <build-dir> [--map metro|ampang]' };
+  if (!(args.pos[0] && args.pos[1])) return { ok: false, error: 'usage: deploy <mod-dir> <build-dir> [--map metro|ampang] | deploy --ampang <build-dir> | deploy --pristine [--from <dir>] <build-dir> | deploy --shell <build-dir>' };
   return deploy(args.pos[0], args.pos[1], args.flags.map !== undefined ? { map: args.flags.map } : {});
 };
 verbs.serve = async (args) => {
