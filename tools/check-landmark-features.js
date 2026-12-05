@@ -429,14 +429,22 @@ async function selfCheck(doc, manifest, captureDoc, groundY) {
     });
   }, 'ampang-bands-or-crown');
   // station-name-grey: desaturate Cempaka frame -> letter shapes must vanish.
+  // The checker reads the derived stationClose frame when present, so the
+  // mutant must override THAT file (mutating only shot.file left the close
+  // frame intact and the case silently passed the real checker).
   await run('station-name-grey', (man) => {
     const shot = man.shots.find((s) => s.name === 'twr_lrt_cempaka');
-    shot.file = writeMutant(shot.file, (img) => {
+    const grey = (img) => {
       for (let i = 0; i < img.data.length; i += 4) {
         const g = Math.round(pixels.luma(img.data[i], img.data[i + 1], img.data[i + 2]));
         img.data[i] = img.data[i + 1] = img.data[i + 2] = g;
       }
-    });
+    };
+    if (shot.stationClose && shot.stationClose.file) {
+      shot.stationClose.file = writeMutant(shot.stationClose.file, grey);
+    } else {
+      shot.file = writeMutant(shot.file, grey);
+    }
   }, 'station-name-letters');
   // landmark-missing: inView false in manifest -> that landmark must fail.
   await run('landmark-missing', (man) => {
