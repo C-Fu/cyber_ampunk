@@ -266,7 +266,12 @@ const LANDMARKS = [
     // the neon_cyan roof strips (LOD0-only) — at LOD1 distances the roof cyan
     // disappears while fascia magenta remains. Accepted LOD simplification,
     // recorded here so the row sets are not mistaken for drift.
-    materialRows: { structure: 0, neon_blue: 15, neon_cyan: 15, neon_pink: 17, neon_crown: 17 },
+    // 2026-12-06 (review-fix): lattice slats neon_blue 15 -> 16 (dim teal
+    // kind-2). Row 15's bright cyan cores measured near-white 1.03% over the
+    // frame-context slab box on the NVIDIA adapter (1% plan line; 0.74-0.91%
+    // on the Intel adapter Dec-06) — the slats themselves were the white
+    // cores. Row 16 keeps the cyan hue at a third of the emissive strength.
+    materialRows: { structure: 0, neon_blue: 16, neon_cyan: 15, neon_pink: 17, neon_crown: 17 },
     // The deck spans x -192..-108 at z -230 (84 m long, 15 m wide), so the plaza that keeps the
     // generated city off it must be wider than the deck, not a point: `clearance: 55` cut the
     // footprint down to 55 m around the centre and left generated towers standing on the deck

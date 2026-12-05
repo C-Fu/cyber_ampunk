@@ -207,18 +207,23 @@ async function checkFeatures(ctx) {
         { row: 26, key: 'red', expect: (c) => c.red || 0 },
         { row: 25, key: 'orange', expect: (c) => (c.amber || 0) + (c.red || 0) },
         { row: 18, key: 'green', expect: (c) => c.green || 0 },
-        { row: 16, key: 'blue', expect: (c) => c.cyan || 0 },
+        // Row 16 (dim blue-teal, emissive [0.0526,0.3,0.3]) peaks BELOW the
+        // shared v>=0.45 lit line: same frame counts 5px cyan at v>=0.45 but
+        // 455-500px at v>=0.2 (measured 2026-12-06, two sessions). Its lit
+        // line is therefore v>=0.2/s>=0.25; count threshold stays 250.
+        { row: 16, key: 'blue', expect: (c) => c.cyan || 0, sMin: 0.25, vMin: 0.2 },
         { row: 17, key: 'purple', expect: (c) => c.magenta || 0 },
       ];
       const perRow = {};
       let bandsOk = true;
-      for (const { row, key, expect } of bandRows) {
+      for (const { row, key, expect, sMin, vMin } of bandRows) {
         const box = rowFrontWorldBox(doc, name, [row], pl, groundY, cam.pos, cam.target);
         const region = box && projectBox(box, cam.pos, cam.target, cam.fov, img.width, img.height);
         if (!region) { perRow[key] = { row, count: 0, region: null }; bandsOk = false; continue; }
-        const { counts } = hueCounts(img, region, 0.35, 0.45);
+        const { counts } = hueCounts(img, region, sMin ?? 0.35, vMin ?? 0.45);
         const count = expect(counts);
-        perRow[key] = { row, count, counts, region: { minX: region.minX, maxX: region.maxX, minY: region.minY, maxY: region.maxY } };
+        const shared = hueCounts(img, region, 0.35, 0.45).counts;
+        perRow[key] = { row, count, counts, sharedLineCount: expect(shared), region: { minX: region.minX, maxX: region.maxX, minY: region.minY, maxY: region.maxY } };
         if (key !== 'purple' && count < 250) bandsOk = false;
       }
       const statueBox = rowFrontWorldBox(doc, name, [43], pl, groundY, cam.pos, cam.target);
@@ -236,8 +241,9 @@ async function checkFeatures(ctx) {
   }
 
   // Saloma fascia (WR-01): LED colour + lattice scored inside the
-  // geometry-derived region (deployed rows 15/17 projected from the
-  // recorded fascia pose), lattice peaks MEDIAN over the region's rows
+  // geometry-derived region (deployed rows 16/17 projected from the
+  // recorded fascia pose; slats moved 15->16 for the near-white line),
+  // lattice peaks MEDIAN over the region's rows
   // (the old fixed frame fraction + max-over-rows passed on background
   // structure). The near-white slab check keeps its original frame-context
   // box and 1% line: it guards the whole fascia view against a white
@@ -252,7 +258,7 @@ async function checkFeatures(ctx) {
       const fasciaCam = (shot.fascia.frame && shot.fascia.frame.after && shot.fascia.frame.target)
         ? { pos: shot.fascia.frame.after, target: shot.fascia.frame.target, fov: shot.fascia.frame.fov || 62 }
         : (shot.fascia.stand ? { pos: shot.fascia.stand, target: [pl.x, groundY + 7 * (pl.scale || 1), pl.z], fov: 62 } : null);
-      const box = fasciaCam && rowWorldBox(doc, name, [15, 17], pl, groundY);
+      const box = fasciaCam && rowWorldBox(doc, name, [16, 17], pl, groundY);
       const region = box && fasciaCam && projectBox(box, fasciaCam.pos, fasciaCam.target, fasciaCam.fov, img.width, img.height);
       if (region) {
         const st = pixels.regionStats(img, region.minX / img.width, region.minY / img.height, region.maxX / img.width, region.maxY / img.height);
@@ -591,7 +597,7 @@ async function selfCheck(doc, manifest, captureDoc, groundY) {
       }
     });
   }, 'batu-colour-counts');
-  // saloma-lattice-greyed (WR-01): grey only the projected rows-15/17 fascia
+  // saloma-lattice-greyed (WR-01): grey only the projected rows-16/17 fascia
   // box (background intact) -> lattice peaks/LED in the geometry region fail.
   await run('saloma-lattice-greyed', (man) => {
     const shot = man.shots.find((s) => s.name === 'twr_saloma_link');
@@ -599,7 +605,7 @@ async function selfCheck(doc, manifest, captureDoc, groundY) {
     const cam = (shot.fascia.frame && shot.fascia.frame.after)
       ? { pos: shot.fascia.frame.after, target: shot.fascia.frame.target, fov: shot.fascia.frame.fov || 62 }
       : { pos: shot.fascia.stand, target: [pl.x, groundY + 7 * (pl.scale || 1), pl.z], fov: 62 };
-    const box = rowWorldBox(doc, 'twr_saloma_link', [15, 17], pl, groundY);
+    const box = rowWorldBox(doc, 'twr_saloma_link', [16, 17], pl, groundY);
     shot.fascia = { ...shot.fascia, file: writeMutant(shot.fascia.file, (img) => {
       const region = projectBox(box, cam.pos, cam.target, cam.fov, img.width, img.height);
       for (let y = region.minY; y < Math.min(region.maxY, img.height); y++) {

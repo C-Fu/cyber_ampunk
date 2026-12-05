@@ -341,7 +341,7 @@ async function ledGeometryBox(glbPath, placement, groundY, camPos, camTarget, fo
     const doc = await io.read(glbPath);
     const node = doc.getRoot().listNodes().find((n) => n.getName() === 'twr_saloma_link');
     if (!node || !node.getMesh()) return null;
-    const rows = [15, 17];
+    const rows = [16, 17]; // slats row 16 (dim teal, 2026-12-06) + crown/leds row 17
     const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
     let found = 0;
     const s = placement.scale || 1;
@@ -621,7 +621,7 @@ async function runMotionMode(build, world) {
       const geoBox = salomaPl && await ledGeometryBox(
         path.join(build, 'models', 'game', 'city', 'kit.glb'), salomaPl, scy,
         ledStand, [scx, deckY, scz], pose.fov, imgT0.width, imgT0.height).catch(() => null);
-      if (geoBox) { ledBox = geoBox; ledBoxSource = 'geometry-rows15-17'; }
+      if (geoBox) { ledBox = geoBox; ledBoxSource = 'geometry-rows16-17'; }
     }
     if (!ledBox && ledRegionRaw) {
       ledBoxSource = 'hue-bbox-fallback';
