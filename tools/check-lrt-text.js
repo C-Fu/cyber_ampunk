@@ -20,8 +20,10 @@ const minHeight = Number(process.argv[4] || 1.4);
 try {
   const r = exportStrict({ script });
   const parts = r.observation?.parts || {};
-  // forma is Z-up; export is rotated to Y-up, so the bbox below is [x (across street), y (depth),
-  // z (height)]. The sign part is named by the template.
+  // The observation bbox is NOT rotated: it stays in forma's native frame, [x (across the
+  // street), depth, height]. Only the GLB export is rotated to Y-up. Height is therefore index 2
+  // (measured: name_sign spans 15.50..20.80 = 5.296 m there, while its depth extent is 0.7 m).
+  // The sign part is named by the template.
   const text = parts.name_sign;
   const height = text ? text.bbox_max[2] - text.bbox_min[2] : null;
   const acrossCenter = text ? (text.bbox_min[0] + text.bbox_max[0]) / 2 : null;
