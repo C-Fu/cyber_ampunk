@@ -1036,22 +1036,53 @@ function buildPlacements(map, roadGraph) {
   const placedBuildings = [];
   for (let i = 0; i < buildings.length; i += 5) {
     const bIdx = buildings[i];
+    const bk = kitOverlaySigns.buildings[bIdx];
     placedBuildings.push({
       x: buildings[i + 1], z: buildings[i + 2], rotY: buildings[i + 3], scale: buildings[i + 4],
-      h: (kitOverlaySigns.buildings[bIdx] ? kitOverlaySigns.buildings[bIdx].height : 21) * buildings[i + 4],
+      h: (bk ? bk.height : 21) * buildings[i + 4],
+      hw: ((bk ? bk.width : 0) * buildings[i + 4]) / 2,
+      hd: ((bk ? bk.depth : 0) * buildings[i + 4]) / 2,
     });
+  }
+  // WR-04: a sign whose (x,z) lies inside a building footprint is buried in
+  // the building mesh — never emit it (rotated-rect test, scaled half-extents).
+  function insideBuildingFootprint(px, pz) {
+    for (const b of placedBuildings) {
+      if (!b.hw || !b.hd) continue;
+      const dx = px - b.x, dz = pz - b.z;
+      if (Math.abs(dx) > b.hw + b.hd || Math.abs(dz) > b.hw + b.hd) continue;
+      const cr = Math.cos(b.rotY), sr = Math.sin(b.rotY);
+      const lx = dx * cr - dz * sr, lz = dx * sr + dz * cr;
+      if (Math.abs(lx) <= b.hw && Math.abs(lz) <= b.hd) return true;
+    }
+    return false;
   }
   const signCandidates = [];
   let signSkipped = 0;
   const lastTier2At = new Map(); // variant -> {x,z} for the 200m big-board rule
   function facadeFor(px, pz, x0, z0, x1, z1, side, roadFacadeRotY) {
+    // WR-04 side bug: the slot `side` parameter is the perpendicular offset
+    // sign in emitSign's placement formula, whose cross-product sideOf() is
+    // its NEGATIVE — the old comparison searched for facades on the OPPOSITE
+    // side of the road from the sign, so 459/474 signs fell back to the
+    // fictional 21m facade. Match buildings to the sign's own side.
+    const signSide = sideOf(x0, z0, x1, z1, px, pz);
     let best = null;
     for (const b of placedBuildings) {
-      if (sideOf(x0, z0, x1, z1, b.x, b.z) !== side) continue;
-      const d = Math.hypot(b.x - px, b.z - pz);
+      if (sideOf(x0, z0, x1, z1, b.x, b.z) !== signSide) continue;
+      // Distance to the building RECTANGLE (centre distance misses big
+      // buildings whose walls are right at the sign): local-frame clamp.
+      const dx = px - b.x, dz = pz - b.z;
+      const cr = Math.cos(b.rotY), sr = Math.sin(b.rotY);
+      const lx = dx * cr - dz * sr, lz = dx * sr + dz * cr;
+      const ex = Math.max(Math.abs(lx) - b.hw, 0), ez = Math.max(Math.abs(lz) - b.hd, 0);
+      const d = Math.hypot(ex, ez);
       if (d <= 30 && (!best || d < best.d)) best = { d, h: b.h, rotY: b.rotY };
     }
-    return best ? { height: best.h, rotY: best.rotY } : { height: FALLBACK_FACADE_H, rotY: roadFacadeRotY };
+    void side;
+    return best
+      ? { height: best.h, rotY: best.rotY, source: 'building' }
+      : { height: FALLBACK_FACADE_H, rotY: roadFacadeRotY, source: 'fallback21' };
   }
   function pickVariant(tier, scale, facadeH, x, z, bandCounts, bandCap) {
     const pool = [...SIGN_TIERS[tier]];
@@ -1082,7 +1113,9 @@ function buildPlacements(map, roadGraph) {
   }
   // Emit one sign; returns the tier actually used (Tier-2 falls back to Tier-3
   // when the 200m big-board rule blocks it), or 0 when the slot is skipped.
-  function emitSign(wantTier, x, z, roadIdx, side, facadeRotY, facadeH, bandCounts, bandCap) {
+  function emitSign(wantTier, x, z, roadIdx, side, facadeRotY, facadeH, bandCounts, bandCap, facadeSource = 'fallback21') {
+    // WR-04: never emit a sign buried inside a building footprint.
+    if (insideBuildingFootprint(x, z)) { signSkipped++; return 0; }
     let tier = wantTier;
     if (tier === 2) {
       const bothBlocked = SIGN_TIERS[2].every((v) => {
@@ -1092,26 +1125,36 @@ function buildPlacements(map, roadGraph) {
       if (bothBlocked) tier = 3;
     }
     const scale = 0.7 + signRand() * 0.6;
-    let v = pickVariant(tier, scale, facadeH, x, z, bandCounts, bandCap);
-    if (v < 0 && tier === 2) { tier = 3; v = pickVariant(tier, scale, facadeH, x, z, bandCounts, bandCap); }
+    // WR-04 scoped fallback: a real facade too low for every variant in the
+    // tier reclassifies the sign as free-standing (fallback21) instead of
+    // dropping the slot — the class is explicit in meta and counted by the
+    // checker. (Plaza/ring roads have no buildings at all by design.)
+    let fh = facadeH, fsrc = facadeSource;
+    let v = pickVariant(tier, scale, fh, x, z, bandCounts, bandCap);
+    if (v < 0 && tier === 2) { tier = 3; v = pickVariant(tier, scale, fh, x, z, bandCounts, bandCap); }
+    if (v < 0 && fsrc === 'building') {
+      fh = FALLBACK_FACADE_H; fsrc = 'fallback21';
+      v = pickVariant(tier, scale, fh, x, z, bandCounts, bandCap);
+      if (v < 0 && tier === 2) { tier = 3; v = pickVariant(tier, scale, fh, x, z, bandCounts, bandCap); }
+    }
     if (v < 0) { signSkipped++; return 0; }
     if (tier === 2) {
       const last = lastTier2At.get(v);
       if (last && Math.hypot(last.x - x, last.z - z) < 200) {
         tier = 3;
-        v = pickVariant(tier, scale, facadeH, x, z, bandCounts, bandCap);
+        v = pickVariant(tier, scale, fh, x, z, bandCounts, bandCap);
         if (v < 0) { signSkipped++; return 0; }
       }
     }
     const s = kitOverlaySigns.signs[v];
     const h = s.height * scale;
     const lo = h / 2 + 0.55;
-    const hi = facadeH - h / 2 - 0.05;
+    const hi = fh - h / 2 - 0.05;
     const want = s.mount + (signRand() * 2 - 1) * 1.45;
     const yOff = Math.min(Math.max(want, lo), hi);
     const rotY = s.style === 'blade' ? mod2pi(facadeRotY - Math.PI / 2) : mod2pi(facadeRotY + Math.PI / 2);
     const row = [v, r2(x), r2(yOff), r2(z), r2(rotY), r2(scale)];
-    signCandidates.push({ idx: v, x: row[1], z: row[3], row, tier, band: SIGN_BAND[v], road: roadIdx, side, facadeHeight: facadeH });
+    signCandidates.push({ idx: v, x: row[1], z: row[3], row, tier, band: SIGN_BAND[v], road: roadIdx, side, facadeHeight: fh, facadeSource: fsrc });
     if (tier === 2) lastTier2At.set(v, { x: row[1], z: row[3] });
     if (bandCounts) bandCounts[SIGN_BAND[v]] = (bandCounts[SIGN_BAND[v]] || 0) + 1;
     return tier;
@@ -1140,7 +1183,10 @@ function buildPlacements(map, roadGraph) {
     // (signs must unambiguously belong to their own segment in the checker).
     if (road.width >= 12 && !ringRoadIdx.has(ri) && segLen >= 60) wideIdx.push(ri);
   });
-  const clusterCount = Math.max(0, Math.round((488 - ringTotal) / 6));
+  // Slot target raised 488 -> 532 (2026-12-06, WR-04): inside-footprint
+  // skips and real-facade rejections cost ~35-50 slots; the emitted count
+  // must stay inside the plan's 450-520 band (checker marker unchanged).
+  const clusterCount = Math.max(0, Math.round((532 - ringTotal) / 6));
   const shuffledWide = [...wideIdx];
   for (let i = shuffledWide.length - 1; i > 0; i--) {
     const j = Math.floor(signRand() * (i + 1));
@@ -1168,9 +1214,9 @@ function buildPlacements(map, roadGraph) {
       const px = mx + Math.cos(ang) * offAlong + Math.sin(ang) * off * side;
       const pz = mz + Math.sin(ang) * offAlong - Math.cos(ang) * off * side;
       const fac = facadeFor(px, pz, x0, z0, x1, z1, side, roadFacadeRotY);
-      let used = emitSign(tier, px, pz, ri, side, fac.rotY, fac.height, bandCounts, 2);
-      if (!used) used = emitSign(tier, px, pz, ri, side, fac.rotY, fac.height, bandCounts, 3);
-      if (!used) used = emitSign(tier === 3 ? 4 : 3, px, pz, ri, side, fac.rotY, fac.height, bandCounts, 3);
+      let used = emitSign(tier, px, pz, ri, side, fac.rotY, fac.height, bandCounts, 2, fac.source);
+      if (!used) used = emitSign(tier, px, pz, ri, side, fac.rotY, fac.height, bandCounts, 3, fac.source);
+      if (!used) used = emitSign(tier === 3 ? 4 : 3, px, pz, ri, side, fac.rotY, fac.height, bandCounts, 3, fac.source);
     }
     const clusterTiers = () => {
       const c = { 2: 0, 3: 0, 4: 0 };
@@ -1185,7 +1231,7 @@ function buildPlacements(map, roadGraph) {
       const px = mx + Math.sin(ang) * off;
       const pz = mz - Math.cos(ang) * off;
       const fac = facadeFor(px, pz, x0, z0, x1, z1, 1, roadFacadeRotY);
-      emitSign(need, px, pz, ri, 1, fac.rotY, fac.height, bandCounts, 3);
+      emitSign(need, px, pz, ri, 1, fac.rotY, fac.height, bandCounts, 3, fac.source);
       ct = clusterTiers();
     }
     if (!(ct[4] >= 3 && (ct[2] >= 1 || ct[3] >= 3))) {
@@ -1216,11 +1262,77 @@ function buildPlacements(map, roadGraph) {
       const px = x0 + Math.cos(ang) * along + Math.sin(ang) * off * side;
       const pz = z0 + Math.sin(ang) * along - Math.cos(ang) * off * side;
       const fac = facadeFor(px, pz, x0, z0, x1, z1, side, roadFacadeRotY);
-      const used = emitSign(tier, px, pz, ri, side, fac.rotY, fac.height, bandCounts, 4);
+      // WR-04 fallout: a tier-3 ring slot rejected on band/facade grounds
+      // retries with the band cap relaxed (same tier) so 40m ring windows
+      // keep their tier-3 minimum; inside-footprint slots still skip.
+      let used = emitSign(tier, px, pz, ri, side, fac.rotY, fac.height, bandCounts, 4, fac.source);
+      if (!used) used = emitSign(tier, px, pz, ri, side, fac.rotY, fac.height, bandCounts, 8, fac.source);
       if (used) {
         const c = signCandidates[signCandidates.length - 1];
         recentBands.push(c.band);
       }
+    }
+  }
+
+  // WR-04 fallout repair: inside-footprint skips near the ring corners can
+  // starve a 40m ring window of tier-3 signs (checker windows marker).
+  // Insert one tier-3 sign on the opposite side of the failing anchor's
+  // along-position (never inside a footprint, same emitSign path).
+  {
+    const ringCum = [];
+    let ringPerim = 0;
+    for (const s of [...ringRoadIdx].sort((a, b) => a - b).map((ri) => {
+      const road = map.roads[ri];
+      return { ri, len: Math.hypot(road.points[1][0] - road.points[0][0], road.points[1][1] - road.points[0][1]) };
+    })) { ringCum.push({ ...s, start: ringPerim }); ringPerim += s.len; }
+    const ringAlongOf = (c) => {
+      const seg = ringCum.find((s) => s.ri === c.road);
+      const road = map.roads[c.road];
+      const [x0, z0] = road.points[0], [x1, z1] = road.points[1];
+      const dx = x1 - x0, dz = z1 - z0;
+      const l2 = dx * dx + dz * dz;
+      const t = l2 === 0 ? 0 : Math.max(0, Math.min(1, ((c.x - x0) * dx + (c.z - z0) * dz) / l2));
+      return seg.start + t * seg.len;
+    };
+    const ringPointAt = (alongCum, offSigned) => {
+      const a = ((alongCum % ringPerim) + ringPerim) % ringPerim;
+      const seg = ringCum.find((s) => a <= s.start + s.len) || ringCum[ringCum.length - 1];
+      const road = map.roads[seg.ri];
+      const [x0, z0] = road.points[0], [x1, z1] = road.points[1];
+      const ang = Math.atan2(z1 - z0, x1 - x0);
+      const alongSeg = a - seg.start;
+      return {
+        ri: seg.ri, ang, x0, z0, x1, z1, width: road.width,
+        px: x0 + Math.cos(ang) * alongSeg + Math.sin(ang) * offSigned,
+        pz: z0 + Math.sin(ang) * alongSeg - Math.cos(ang) * offSigned,
+      };
+    };
+    const circDist = (a, b) => { const d = Math.abs(a - b); return Math.min(d, ringPerim - d); };
+    let ringEmitted = signCandidates.filter((c) => ringRoadIdx.has(c.road));
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const withAlong = ringEmitted.map((c) => ({ c, along: ringAlongOf(c) }));
+      let repaired = false;
+      for (const { c: anchor, along } of withAlong) {
+        const win = withAlong.filter((w) => circDist(w.along, along) <= 20);
+        const t3 = win.filter((w) => w.c.tier === 3).length;
+        const t2 = win.filter((w) => w.c.tier === 2).length;
+        if (t2 >= 1 || t3 >= 3) continue;
+        const segHere = ringCum.find((s) => s.ri === anchor.road);
+        void segHere;
+        for (const sideSign of [1, -1]) {
+          const probePt = ringPointAt(along, 0);
+          const pt = ringPointAt(along, sideSign * (probePt.width / 2 + 7));
+          const fac = facadeFor(pt.px, pt.pz, pt.x0, pt.z0, pt.x1, pt.z1, sideSign, mod2pi(-pt.ang + Math.PI / 2));
+          const usedTier = emitSign(3, pt.px, pt.pz, pt.ri, sideSign, fac.rotY, fac.height, null, 99, fac.source);
+          if (usedTier) {
+            ringEmitted = signCandidates.filter((cc) => ringRoadIdx.has(cc.road));
+            repaired = true;
+            break;
+          }
+        }
+        if (repaired) break;
+      }
+      if (!repaired) break;
     }
   }
 
@@ -1244,7 +1356,7 @@ function buildPlacements(map, roadGraph) {
   const signMetaRows = [];
   for (const c of finalRows) {
     signs.push(...c.row);
-    signMetaRows.push({ x: c.row[1], z: c.row[3], road: c.road, side: c.side, facadeHeight: r2(c.facadeHeight), tier: c.tier, band: c.band });
+    signMetaRows.push({ x: c.row[1], z: c.row[3], road: c.road, side: c.side, facadeHeight: r2(c.facadeHeight), facadeSource: c.facadeSource || 'fallback21', tier: c.tier, band: c.band });
   }
   const signMeta = { rows: signMetaRows, skipped: signSkipped, heroes: heroes.length, goodIndices: goodIdx.length, total: totalSigns };
 

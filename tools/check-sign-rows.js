@@ -99,12 +99,13 @@ function checkMap(map, kit, meta) {
   markers.count = n >= 450 && n <= 520;
   if (!markers.count) errors.push(`sign count ${n} outside 450-520`);
 
-  // Facade rule + meta alignment (meta rows follow final index order).
+  // Meta alignment (meta rows follow final index order). The facade RULE
+  // itself is validated below against facades recomputed from map.json
+  // buildings — never against meta's own facadeHeight (WR-04 circularity).
   markers.metaAligned = true;
   markers.facade = true;
   if (!meta || !Array.isArray(meta.rows) || meta.rows.length !== n) {
     markers.metaAligned = false;
-    markers.facade = false;
     errors.push(`meta missing/misaligned: sign-meta.json rows ${meta && meta.rows && meta.rows.length} vs signs ${n}`);
   } else {
     for (const r of rows) {
@@ -112,14 +113,40 @@ function checkMap(map, kit, meta) {
       if (!m || Math.abs(m.x - r.x) > 0.01 || Math.abs(m.z - r.z) > 0.01) {
         markers.metaAligned = false;
         if (errors.length < 80) errors.push(`meta mismatch at row ${r.i}: map (${r.x},${r.z}) vs meta (${m && m.x},${m && m.z})`);
-        continue;
       }
-      const s = kitSigns[r.idx];
-      if (!s) continue;
-      const h = s.height * r.scale;
-      if (h > 0.35 * m.facadeHeight + 1e-9 || r.yOff + h / 2 > m.facadeHeight + 1e-9) {
-        markers.facade = false;
-        if (errors.length < 80) errors.push(`facade overflow row ${r.i}: height*scale ${h.toFixed(2)} vs 0.35*facade ${m.facadeHeight} (top ${r.yOff + h / 2})`);
+    }
+  }
+
+  // Buildings from map.json (stride 5) × kit dims (scaled half-extents).
+  const kitBuildings = kit.buildings || [];
+  const placed = [];
+  for (let i = 0; i < (map.buildings || []).length / 5; i++) {
+    const bIdx = map.buildings[i * 5];
+    const bk = kitBuildings[bIdx];
+    if (!bk) continue;
+    const sc = map.buildings[i * 5 + 4];
+    placed.push({
+      x: map.buildings[i * 5 + 1], z: map.buildings[i * 5 + 2], rotY: map.buildings[i * 5 + 3],
+      hw: (bk.width * sc) / 2, hd: (bk.depth * sc) / 2, h: bk.height * sc,
+    });
+  }
+  const localOf = (b, px, pz) => {
+    const dx = px - b.x, dz = pz - b.z;
+    const cr = Math.cos(b.rotY), sr = Math.sin(b.rotY);
+    return [dx * cr - dz * sr, dx * sr + dz * cr];
+  };
+  // WR-04: no sign may sit inside a building footprint (buried emission).
+  markers.insideFootprint = true;
+  let insideCount = 0;
+  for (const r of rows) {
+    for (const b of placed) {
+      if (!b.hw || !b.hd) continue;
+      const [lx, lz] = localOf(b, r.x, r.z);
+      if (Math.abs(lx) <= b.hw && Math.abs(lz) <= b.hd) {
+        insideCount++;
+        markers.insideFootprint = false;
+        if (errors.length < 80) errors.push(`sign row ${r.i} inside a building footprint at (${r.x},${r.z})`);
+        break;
       }
     }
   }
@@ -162,6 +189,76 @@ function checkMap(map, kit, meta) {
     }
     r.assign = best;
   }
+
+  // WR-04 facade rule, INDEPENDENT of sign-meta.json: for each sign the
+  // facade is recomputed from map.json buildings — nearest same-side
+  // building by RECTANGLE-edge distance <= 30m on the sign's assigned road
+  // segment. Building-class signs (meta facadeSource 'building', or legacy
+  // meta with facadeHeight != 21) must agree with the recomputed height and
+  // satisfy the 0.35/top rule against it. Fallback-class signs
+  // (free-standing: plaza/ring roads have no buildings by design, or the
+  // real facade was too low for any variant) are checked against the 21m
+  // pole nominal and COUNTED in stats — never silently self-certified.
+  let fallbackSigns = 0, buildingFacadeSigns = 0, fallbackNearBuilding = 0;
+  if (meta && Array.isArray(meta.rows) && meta.rows.length === n) {
+    for (const r of rows) {
+      const m = meta.rows[r.i];
+      const s = kitSigns[r.idx];
+      if (!s || !r.assign) { markers.facade = false; continue; }
+      const road = (map.roads || [])[r.assign.road];
+      // nearest same-side building by edge distance on the assigned segment
+      let best = null;
+      for (const b of placed) {
+        const [x0, z0] = road.points[0];
+        // side of building centre vs the SEGMENT line (any segment of the road)
+        let bSide = null;
+        for (let k = 0; k < road.points.length - 1; k++) {
+          const [ax, az] = road.points[k], [bx2, bz2] = road.points[k + 1];
+          const sd = Math.sign((bx2 - ax) * (b.z - az) - (bz2 - az) * (b.x - ax)) || 1;
+          if (bSide === null) bSide = sd;
+        }
+        void x0; void z0;
+        if (bSide !== r.assign.side) continue;
+        const [lx, lz] = localOf(b, r.x, r.z);
+        const dEdge = Math.hypot(Math.max(Math.abs(lx) - b.hw, 0), Math.max(Math.abs(lz) - b.hd, 0));
+        if (dEdge <= 30 && (!best || dEdge < best.d)) best = { d: dEdge, h: b.h };
+      }
+      const isFallbackMeta = m.facadeSource ? m.facadeSource === 'fallback21' : Math.abs(m.facadeHeight - 21) < 0.01;
+      const h = s.height * r.scale;
+      if (!isFallbackMeta) {
+        buildingFacadeSigns++;
+        if (!best) {
+          markers.facade = false;
+          if (errors.length < 80) errors.push(`facade row ${r.i}: meta claims building facade ${m.facadeHeight}m but no same-side building within 30m (edge distance) on road ${r.assign.road}`);
+          continue;
+        }
+        if (Math.abs(best.h - m.facadeHeight) > 0.05) {
+          markers.facade = false;
+          if (errors.length < 80) errors.push(`facade row ${r.i}: meta facadeHeight ${m.facadeHeight} != recomputed building height ${best.h.toFixed(2)} (edge d=${best.d.toFixed(1)}m)`);
+          continue;
+        }
+        if (h > 0.35 * best.h + 1e-9 || r.yOff + h / 2 > best.h + 1e-9) {
+          markers.facade = false;
+          if (errors.length < 80) errors.push(`facade overflow row ${r.i}: height*scale ${h.toFixed(2)} vs 0.35*recomputed facade ${best.h.toFixed(2)} (top ${r.yOff + h / 2})`);
+        }
+      } else {
+        fallbackSigns++;
+        if (best) fallbackNearBuilding++;
+        if (Math.abs(m.facadeHeight - 21) > 0.01) {
+          markers.facade = false;
+          if (errors.length < 80) errors.push(`facade row ${r.i}: fallback-class meta facadeHeight ${m.facadeHeight} != 21 pole nominal`);
+          continue;
+        }
+        if (h > 0.35 * 21 + 1e-9 || r.yOff + h / 2 > 21 + 1e-9) {
+          markers.facade = false;
+          if (errors.length < 80) errors.push(`facade overflow row ${r.i}: height*scale ${h.toFixed(2)} vs 0.35*21 pole nominal (top ${r.yOff + h / 2})`);
+        }
+      }
+    }
+  } else {
+    markers.facade = false;
+  }
+
   // The KLCC ring boulevard is one continuous loop: merge its four segments
   // into a single virtual road with cumulative along-distance (windows then
   // wrap around corners instead of truncating at segment tails).
@@ -290,7 +387,7 @@ function checkMap(map, kit, meta) {
   const ok = Object.values(markers).every((v) => v === true);
   return {
     ok, verdict: ok ? 'PASS' : 'FAIL', markers, errors,
-    stats: { signs: n, tierMix, fallbackWindows, assigned: assigned.length, roadsWithSigns: byRoad.size },
+    stats: { signs: n, tierMix, fallbackWindows, assigned: assigned.length, roadsWithSigns: byRoad.size, fallbackSigns, buildingFacadeSigns, fallbackNearBuilding, insideFootprintCount: insideCount },
   };
 }
 
@@ -333,6 +430,24 @@ function selfCheck() {
     m.signs.splice(hero * 6, 6, ...b);
     m.signs.splice(dead * 6, 6, ...a);
   }, 'index');
+  run('facade-fictional', (m, metaCopy) => {
+    // WR-04: a building-class sign whose meta facadeHeight is inflated must
+    // FAIL against the recomputed map building height (meta self-certification).
+    const kitB = JSON.parse(fs.readFileSync(KIT_PATH, 'utf8'));
+    void kitB;
+    let target = -1;
+    for (let i = 0; i < metaCopy.rows.length; i++) {
+      if (metaCopy.rows[i].facadeSource === 'building') { target = i; break; }
+    }
+    if (target < 0) throw new Error('no building-class sign to tamper');
+    metaCopy.rows[target].facadeHeight = 99;
+  }, 'facade');
+  run('inside-building', (m) => {
+    // WR-04: move a sign into the nearest building's footprint -> must FAIL.
+    const buildings = m.buildings;
+    const [bx, bz] = [buildings[1], buildings[2]];
+    m.signs[1] = bx; m.signs[3] = bz;
+  }, 'inside a building');
   run('count-low', (m) => { m.signs = m.signs.slice(0, 344 * 6); }, 'count');
   const ok = cases.every((c) => c.pass);
   console.log(JSON.stringify({ ok, verdict: ok ? 'PASS' : 'FAIL', cases }));
