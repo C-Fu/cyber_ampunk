@@ -15,7 +15,7 @@ const { NodeIO, Document } = require('@gltf-transform/core');
 const { KHRMeshQuantization, EXTMeshoptCompression } = require('@gltf-transform/extensions');
 const { weld, quantize, mergeDocuments } = require('@gltf-transform/functions');
 const { MeshoptEncoder, MeshoptDecoder } = require('meshoptimizer');
-const { KLCC_TOWERS, LANDMARKS, kitEntry, sourceFiles } = require('./landmarks/data.js');
+const { KLCC_TOWERS, LANDMARKS, kitEntry, sourceFiles, byName: tableByName } = require('./landmarks/data.js');
 
 function arg(name, def) {
   const i = process.argv.indexOf(name);
@@ -61,6 +61,19 @@ function hullBoxOf(hull) {
   b.d = b.z1 - b.z0;
   b.h = b.y1 - b.y0;
   return b;
+}
+
+// Triangles a kit node DRAWS: its index triplets (POSITION corners when it is unindexed).
+// This is the captured kit.json's own meaning of `lods[].tris` — every one of the 72 captured
+// entries equals its node's index count / 3. It is NOT `POSITION.count / 3`: a vertex buffer
+// can carry unreferenced or duplicated corners, and only the index decides what the GPU draws.
+function drawnTris(node) {
+  let tris = 0;
+  for (const p of node.getMesh().listPrimitives()) {
+    const idx = p.getIndices();
+    tris += Math.floor((idx ? idx.getCount() : p.getAttribute('POSITION').getCount()) / 3);
+  }
+  return tris;
 }
 
 async function main() {
@@ -307,8 +320,10 @@ async function main() {
     if (dupes.length) fail(`duplicate tower names: ${[...new Set(dupes)].join(',')}`);
     let nodeCount = 0;
     let matidPrims = 0;
+    let measuredLods = 0;
     for (const e of entries) {
       if (!names.includes(e.name) || !ARRIVED.has(e.name)) continue; // entry not part of this merge pass
+      const table = tableByName(e.name); // the landmark table's own declaration, when it has one
       for (const lod of e.lods) {
         const n = nodesByName.get(lod.node);
         if (!n || !n.getMesh()) { fail(`lod node "${lod.node}" missing from kit.glb`); continue; }
@@ -317,9 +332,20 @@ async function main() {
           if (!p.getAttribute('_MATID')) { fail(`${lod.node} primitive without _MATID`); continue; }
           matidPrims += 1;
         }
+        // `lods[].tris` is MEASURED here, on the kit about to ship: the triangles the node
+        // draws (see drawnTris). A hand-declared number is never written to kit.json, and a
+        // declaration that disagrees with the geometry fails the merge — so neither kit.json
+        // nor the landmark table can drift from what the kit really draws.
+        const drawn = drawnTris(n);
+        lod.tris = drawn;
+        measuredLods += 1;
+        const declared = table && (table.lods || []).find((x) => x.node === lod.node);
+        if (declared && declared.tris !== drawn) {
+          fail(`triangle count drift on "${lod.node}": tools/landmarks/data.js declares ${declared.tris}, the merged kit draws ${drawn} (update the table to the measured count)`);
+        }
       }
     }
-    console.log(`assertions: ${entries.length} entries, ${nodeCount} lod nodes, ${matidPrims} primitives with _MATID, scenes=${r.listScenes().length}`);
+    console.log(`assertions: ${entries.length} entries, ${nodeCount} lod nodes, ${matidPrims} primitives with _MATID, ${measuredLods} measured tri counts, scenes=${r.listScenes().length}`);
     if (fittedInfo.length) console.log('fitted:', JSON.stringify(fittedInfo));
     {
       const b2 = fs.readFileSync(staging);

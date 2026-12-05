@@ -38,8 +38,14 @@ const STATION_BANDS = [
   [9.5, 26.0, 50], // the matte band (bed, board, letters fallback)
 ];
 
-// The two Petronas towers, reproduced verbatim from the captured overlay kit.json so
-// the overlay tower list is reproducible from this table alone.
+// The two Petronas towers: hull / width / depth / height are reproduced verbatim from the
+// captured overlay kit.json so the overlay tower list is reproducible from this table alone.
+// `lods[].tris` is NOT copied from there. Everywhere in this table `tris` is what the kit node
+// DRAWS — its index triplets, the captured kit.json's own meaning of the field (all 72 captured
+// entries equal their node's index count / 3). merge-into-kit MEASURES it from the emitted
+// kit.glb, writes that number to kit.json, and fails the merge if this table disagrees;
+// check-landmarks re-measures the shipped kit and gates the budget on the measurement. The
+// Phase-5 figures for the twins (420 / 120) were a declaration the GLB never matched.
 const KLCC_TOWERS = [
   {
     name: 'twr_klcc_1',
@@ -51,8 +57,8 @@ const KLCC_TOWERS = [
     height: 150,
     hull: [[-47.5, 0, -37.5, 47.5, 8, 37.5], [-28.5, 0, -11, -6.5, 150, 11]],
     lods: [
-      { node: 'twr_klcc_1', tris: 420 },
-      { node: 'twr_klcc_1_lod1', tris: 120 },
+      { node: 'twr_klcc_1', tris: 164 },
+      { node: 'twr_klcc_1_lod1', tris: 28 },
       { node: 'twr_klcc_1_lod2', tris: 12 },
     ],
     placement: { x: -21, z: -500, yOff: 0, scale: 1.2, rotY: 0 },
@@ -68,8 +74,8 @@ const KLCC_TOWERS = [
     height: 150,
     hull: [[-47.5, 0, -37.5, 47.5, 8, 37.5], [6.5, 0, -11, 28.5, 150, 11]],
     lods: [
-      { node: 'twr_klcc_2', tris: 420 },
-      { node: 'twr_klcc_2_lod1', tris: 120 },
+      { node: 'twr_klcc_2', tris: 140 },
+      { node: 'twr_klcc_2_lod1', tris: 28 },
       { node: 'twr_klcc_2_lod2', tris: 12 },
     ],
     placement: { x: 21, z: -500, yOff: 0, scale: 1.2, rotY: 0 },
@@ -84,6 +90,12 @@ const KLCC_TOWERS = [
 //   `kind: 'sign'` stands the model beside its road instead of across it: an LRT station
 //   spans its street, so it may not be given sightline/width clearings like a tower.
 // A three-station street set with one shared authoring script per name.
+//   `tris` is the measured DRAWN count of the merged station node — what merge-into-kit writes
+//   to kit.json and fails on drift against — and it is exactly 2x the authored triangles
+//   (3 806 / 3 428 / 3 918): tools/landmarks/normalize.js puts TWO index triplets on every row
+//   triangle (one source-space, one sequential), so each station is drawn twice over. The
+//   figures below are what the GPU is handed today; halving them means fixing that index
+//   stream, not editing this table.
 function station({ label, x, z, rotY = 0, clearance = 46, tris = 0 }) {
   const slug = label.toLowerCase().replace(/\s+/g, '_');
   const name = `twr_lrt_${slug}`;
@@ -153,8 +165,9 @@ const LANDMARKS = [
     depth: 46,
     height: 278,
     hull: [[-23, 0, -23, 23, 278.4, 23]],
-    // tris are the last `forma-build` observation (merge reads lods[].tris for kit.json);
-    // `check-landmarks` reports drift against the GLB if an edit changes geometry.
+    // `tris` is what the kit node DRAWS (index triplets). merge-into-kit MEASURES it from the
+    // emitted kit.glb, writes that number to kit.json, and fails the merge if this table
+    // disagrees; check-landmarks re-measures the shipped kit and gates the budget on it.
     lods: [
       { node: 'twr_kl_tower', tris: 1702 },
       { node: 'twr_kl_tower_lod1', tris: 560 },
@@ -255,7 +268,7 @@ const LANDMARKS = [
     z: -150,
     rotY: 0,
     clearance: 46,
-    tris: 3132,
+    tris: 7612,
   }),
   station({
     label: 'CAHAYA',
@@ -263,7 +276,7 @@ const LANDMARKS = [
     z: -150,
     rotY: 0,
     clearance: 46,
-    tris: 2972,
+    tris: 6856,
   }),
   station({
     label: 'PANDAN INDAH',
@@ -271,7 +284,7 @@ const LANDMARKS = [
     z: -150,
     rotY: 0,
     clearance: 52,
-    tris: 3480,
+    tris: 7836,
   }),
   {
     // Batu Caves: the limestone massif that closes the north end of the corridor. Authored
@@ -291,7 +304,10 @@ const LANDMARKS = [
     height: 218,
     // Authored |x| < 40, |y| < 21, z 0..99 at scale 2.2.
     hull: [[-40, 0, -21, 40, 99, 21]],
-    lods: [{ node: 'twr_batu_caves', tris: 1214 }],
+    // 1 150 is the forma observation (`twr_batu_caves`) and the node's index triplets. Its
+    // vertex buffer holds 6x the corners (20 700) because the pre-12-05 normalizer copied every
+    // material primitive's whole corner buffer; unreferenced corners are not triangles.
+    lods: [{ node: 'twr_batu_caves', tris: 1150 }],
     placement: { x: -60, z: -830, yOff: 0, scale: 2.2, rotY: 0 },
     // AUTHORED-model bands, cut in the gaps between the pieces that share the face:
     //   0..59    rock (plaster): the terraced ridge and cave mouth (faces top at 54), then the
@@ -319,7 +335,9 @@ function allNames() {
   return [...KLCC_TOWERS.map((t) => t.name), ...LANDMARKS.map((l) => l.name)];
 }
 
-// kit.json-shaped entry (towers[] row) for a landmark. `tris` come from `lods`.
+// kit.json-shaped entry (towers[] row) for a landmark. `tris` starts as this table's
+// declaration; merge-into-kit overwrites each one with the count MEASURED on the emitted
+// kit.glb before kit.json is published (and fails the merge if the two disagree).
 function kitEntry(l) {
   return {
     name: l.name,

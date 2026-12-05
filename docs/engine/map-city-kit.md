@@ -107,7 +107,10 @@ triples (`_X` :69746).
 
 - `palette[i]`: `{name, color[3], alpha, emissive[3], roughness, metalness, texture (0|1), kind (0..5)}`
 - `buildings[i]` / `towers[i]`: `{name, source, width, depth, height, hull: [[minX,minY,minZ,maxX,maxY,maxZ]…], lods: [{node, tris}…]}`
-  — hull boxes are the Rapier collider volumes.
+  — hull boxes are the Rapier collider volumes. `tris` is the number of triangles the node
+  **draws** (its index count / 3): in the captured kit all 72 entries equal that, and
+  `merge-into-kit.js` measures it from the emitted `kit.glb` for authored landmarks. It is
+  not `POSITION.count / 3` — a vertex buffer can carry unreferenced or duplicated corners.
 - `props[i]`: same minus `hull` (props get colliders from `RX.staticColliders()` at runtime).
 - `signs[i]`: `{name, source, width, depth, height, mount (y-offset), style ∈ {blade, flat}, glow[3], lods}`.
 
@@ -177,10 +180,16 @@ whites (`WHITE2`/`WHITE3`) still count as distinct materials for the exporter.
 (`S_main`, `S_ice`, `S_warm`, `S_red`, `S_name`, `S_legend`). `toolkit/lib/forma-build.js`
 reads each part's own vertex stream and assigns the kit row from the table's `faces`
 (`S_name` → row 51, `S_legend` → row 46, …), writing `_MATID` as a `VEC4` (only `.x` is
-read by the shader; `.y..w` stay 0). Row triangle counts are therefore exact per part
-rather than inferred from height bands — the bands in `tools/landmarks/data.js`
+read by the shader; `.y..w` stay 0). Each part's **material row** is therefore exact rather
+than inferred from height bands — the bands in `tools/landmarks/data.js`
 (`STATION_BANDS`) remain only as the fallback for a part that reaches the kit unmatted.
-Because row counts depend on exact part streams, every row root must be
+The node's **triangle count** is a separate matter. All six row sources are concatenated
+into ONE primitive, and `tools/landmarks/normalize.js` currently writes TWO index triplets
+for every row triangle (one source-space, one sequential), so a station node *draws* twice
+its authored triangles (`twr_lrt_cempaka`: 3 806 authored, 7 612 drawn).
+`tools/merge-into-kit.js` measures that drawn count on the emitted `kit.glb` and records it
+in `kit.json`; it is never taken from a table. Because row counts depend on exact part
+streams, every row root must be
 `| mat("kit_row", color=…)`; an unmatted root exports a 12-triangle placeholder.
 
 **Row anchoring.** Each row also emits a degenerate anchor root

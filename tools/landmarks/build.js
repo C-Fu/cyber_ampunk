@@ -12,9 +12,12 @@ const { KHRMeshQuantization, EXTMeshoptCompression } = require('@gltf-transform/
 const { weld, dedup } = require('@gltf-transform/functions');
 const { MeshoptEncoder, MeshoptDecoder } = require('meshoptimizer');
 
-const { LANDMARKS, byName, OVERLAY_KIT } = require('./data.js');
+const { LANDMARKS, byName } = require('./data.js');
 const { exportStrict } = require('./forma.js');
 const { normalize } = require('./normalize.js');
+// The landmark triangle budget has ONE definition, shared with the admission gate, and so has
+// the post-merge proof that the published kit.json carries what this build actually produced.
+const { kitTrisStep } = require('../check-landmarks.js');
 
 function arg(name, def) {
   const i = process.argv.indexOf(name);
@@ -74,24 +77,37 @@ async function main() {
 
   const obsTris = n.report.nodes.map((x) => x.tris);
   const tableTris = l.lods.map((x) => x.tris);
+  // The normalizer's own per-node count against the table's declaration. (merge-into-kit
+  // repeats this on the kit it emits and refuses to publish on drift; this step names the
+  // drift before a merge is even attempted.)
   const trisMatch = obsTris.every((t, i) => tableTris[i] === undefined || tableTris[i] === t);
   steps.push({ step: 'tris-vs-table', ok: trisMatch, observed: obsTris, table: tableTris });
 
+  // The merge publishes into THIS mod's overlay. Read the kit.json it wrote there — never the
+  // default `mods/ampang` one, which would prove the wrong kit when --mod points elsewhere.
+  const modArg = arg('--mod', 'mods/ampang');
+  const modKitJson = path.join(modArg, 'overlay', 'models', 'game', 'city', 'kit.json');
   if (!arg('--no-merge', null)) {
     const { execFileSync } = require('node:child_process');
     try {
       const out = execFileSync(process.execPath,
-        ['tools/merge-into-kit.js', '--mod', arg('--mod', 'mods/ampang')],
+        ['tools/merge-into-kit.js', '--mod', modArg],
         { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
       steps.push({ step: 'merge', ok: true, out: out.trim().split('\n') });
     } catch (e) {
       steps.push({ step: 'merge', ok: false, out: String(e.stdout || '').trim(), err: String(e.stderr || '').trim().slice(-2000) });
     }
+    // What actually shipped. kit.json's `lods[].tris` is written by the merge FROM the emitted
+    // kit.glb (never from the table), so re-read the published file and prove it equals what
+    // this build's own normalized nodes draw, and that lod0 is inside the landmark budget.
+    if (steps[steps.length - 1].ok) {
+      steps.push(kitTrisStep({ kitJson: JSON.parse(fs.readFileSync(modKitJson, 'utf8')), name, nodes: n.report.nodes }));
+    }
   }
 
   const ok = steps.every((s) => s.ok);
   if (ok) {
-    const kit = JSON.parse(fs.readFileSync(OVERLAY_KIT, 'utf8'));
+    const kit = JSON.parse(fs.readFileSync(modKitJson, 'utf8'));
     const hits = kit.towers.filter((t) => t.name === name || t.name === l.source).length;
     if (hits !== 1) { steps.push({ step: 'kit.json-entry', ok: false, hits }); }
   }

@@ -6,6 +6,10 @@
 // Placement footprints come from the kit.json HULL extents (the model-unit GNOMON
 // boxes are KHR_mesh_quantization-dequantized at runtime, so raw accessor mins are
 // not world metres). Ground contact reads the decoded accessor instead.
+// The triangle budget is MEASURED: kit.glb is decoded once and each LOD node is counted by
+// its index triplets (what the GPU draws — the captured kit.json's own meaning of `tris`).
+// The `lods[].tris` declarations in kit.json and in the landmark table are only ever COMPARED
+// to that measurement; a node that cannot be decoded fails the gate (unmeasured is not a pass).
 // The bundle resolves landmarks by `map.landmarks.assets` → `kit.towers.find(name)`, and
 // SILENTLY nulls the whole landmark set if any name misses — so every miss is a FAIL here.
 // Usage: node tools/check-landmarks.js [--mod mods/ampang] [--build builds/ampang]
@@ -89,8 +93,23 @@ function main() {
 // keeps the 1.5 m tolerance the twins' captured base pads need.
 const GROUND_TOL = { strict: 0.01, default: 1.5 };
 
-// Decoded local Y of a node's mesh (KHR_mesh_quantization + meshopt applied).
-async function decodedYExtent(glbPath, nodeName) {
+// The phase's landmark contract: a landmark's lod0 draws at most this many triangles and no
+// LOD is heavier than the one before it. (This is the landmark target. The captured kit's lint
+// ceiling — lod0 <= 27 680, docs/engine/asset-conventions.md — is lintglb's, not this gate's.)
+const LOD0_MAX_TRIS = 8000;
+
+// Decode kit.glb ONCE (KHR_mesh_quantization + EXT_meshopt_compression applied) and measure
+// named mesh nodes from it: `node(name)` -> `{ tris, minY, maxY }`, or null when `name` is not
+// a mesh node. Every number this gate asserts comes from here — from the file that ships —
+// never from the `lods[].tris` declarations in kit.json or in the landmark table.
+//   tris         the triangles the node DRAWS: its index triplets (POSITION corners when it is
+//                unindexed). That is the captured kit.json's own meaning of `lods[].tris`: all
+//                72 captured entries equal their node's index count / 3. It is deliberately NOT
+//                `POSITION.count / 3` — a vertex buffer may carry unreferenced or duplicated
+//                corners, and only the index decides what the GPU is handed.
+//   minY / maxY  decoded local Y. `getElement` already dequantizes int16 to [-1, 1]; the
+//                node's own scale (the twins', the forma landmarks' unit height) makes metres.
+async function readKit(glbPath) {
   const { NodeIO } = require('@gltf-transform/core');
   const { KHRMeshQuantization, EXTMeshoptCompression } = require('@gltf-transform/extensions');
   const { MeshoptDecoder } = require('meshoptimizer');
@@ -98,21 +117,55 @@ async function decodedYExtent(glbPath, nodeName) {
   const io = new NodeIO().registerExtensions([KHRMeshQuantization, EXTMeshoptCompression])
     .registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
   const doc = await io.read(glbPath);
-  const node = doc.getRoot().listNodes().find((n) => n.getName() === nodeName);
-  if (!node || !node.getMesh()) return null;
-  // `getElement` already dequantizes KHR_mesh_quantization int16 to [-1, 1]; the node's own
-  // scale (the twins' 75×, the forma landmarks' unit height) turns that into metres.
-  let minY = Infinity;
-  let maxY = -Infinity;
-  for (const p of node.getMesh().listPrimitives()) {
-    const a = p.getAttribute('POSITION');
-    for (let i = 0; i < a.getCount(); i++) {
-      const y = a.getElement(i, [])[1];
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
+  const cache = new Map();
+  const node = (nodeName) => {
+    if (cache.has(nodeName)) return cache.get(nodeName);
+    const n = doc.getRoot().listNodes().find((x) => x.getName() === nodeName);
+    let out = null;
+    if (n && n.getMesh()) {
+      let tris = 0;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const p of n.getMesh().listPrimitives()) {
+        const a = p.getAttribute('POSITION');
+        const idx = p.getIndices();
+        tris += Math.floor((idx ? idx.getCount() : a.getCount()) / 3);
+        for (let i = 0; i < a.getCount(); i++) {
+          const y = a.getElement(i, [])[1];
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+      out = Number.isFinite(minY) && Number.isFinite(maxY) ? { tris, minY, maxY } : null;
     }
-  }
-  return Number.isFinite(minY) && Number.isFinite(maxY) ? { minY, maxY } : null;
+    cache.set(nodeName, out);
+    return out;
+  };
+  return { node };
+}
+
+// build.js's post-merge proof, as a pure step: the `lods[].tris` the merge PUBLISHED for `name`
+// must equal what the build's own normalized nodes draw (`nodes` = the normalizer's report),
+// and lod0 must be inside the budget. A mismatch means the kit on disk is not the geometry the
+// build just produced; a missing entry, an extra LOD or an undecodable count all fail closed.
+function kitTrisStep({ kitJson, name, nodes, budget = LOD0_MAX_TRIS }) {
+  const entry = ((kitJson && kitJson.towers) || []).filter((t) => t.name === name);
+  const shipped = entry.length === 1 && Array.isArray(entry[0].lods) ? entry[0].lods : [];
+  const report = Array.isArray(nodes) ? nodes : [];
+  const mismatch = shipped.filter((lod) => {
+    const own = report.find((x) => x.name === lod.node);
+    return !own || own.tris !== lod.tris;
+  });
+  const lod0 = shipped[0] ? shipped[0].tris : null;
+  const over = lod0 != null && lod0 > budget;
+  return {
+    step: 'kit-tris',
+    ok: shipped.length > 0 && shipped.length === report.length && !mismatch.length && !over,
+    kit: shipped.map((x) => `${x.node}:${x.tris}`),
+    built: report.map((x) => `${x.name}:${x.tris}`),
+    budget,
+    ...(over ? { over: `${lod0} > ${budget}` } : {}),
+  };
 }
 
 async function mainAsync() {
@@ -132,6 +185,8 @@ async function mainAsync() {
   const buildMap = build ? readJson(path.join(build, 'maps', 'ampang', 'map.json')) : null;
 
   const nodeByName = new Map((glb.nodes || []).map((n) => [n.name, n]));
+  // The kit GLB, decoded once: every triangle count and ground height below is measured from it.
+  const kitGlb = await readKit(path.join(cityDir, 'kit.glb'));
   const assets = (map.landmarks || {}).assets || [];
   const placements = (map.landmarks || {}).placements || [];
   const failures = [];
@@ -181,11 +236,33 @@ async function mainAsync() {
         glbNodes: lods.map((l) => l.node).filter((ln) => { const n = nodeByName.get(ln); return n && n.mesh !== undefined; }),
       });
 
-      // Tri budget from the declared LOD tris (lod0 = first, lod1 = second).
-      const declared = [...lods.map((l) => l.tris || 0)].sort((a, b) => b - a);
-      tris = { lod0: declared[0] || 0, lod1: declared[1] || 0 };
-      if (tris.lod0 > 8000) failures.push({ name, check: 'tris', message: `lod0 tris ${tris.lod0} > 8000` });
-      if (tris.lod1 > tris.lod0) failures.push({ name, check: 'tris', message: `lod1 tris ${tris.lod1} > lod0 ${tris.lod0}` });
+      // Triangle budget on the MEASURED geometry. `lods[0]` is lod0 — the node every other
+      // check treats as the base. A node that cannot be decoded has an UNMEASURED count, and
+      // that is a failure, never a pass: a declared number is not gateable.
+      const measured = lods.map((lod) => kitGlb.node(lod.node));
+      const drawn = measured.map((m) => (m ? m.tris : null));
+      tris = { lod0: drawn.length ? drawn[0] : null, lod1: drawn[1] === undefined ? null : drawn[1], measured: drawn, declared: lods.map((l) => l.tris) };
+      measured.forEach((m, i) => {
+        if (!m) failures.push({ name, check: 'tris', message: `lods[${i}].node "${lods[i].node}" could not be decoded from kit.glb — its triangle count is unmeasured` });
+      });
+      if (drawn[0] != null && drawn[0] > LOD0_MAX_TRIS) {
+        failures.push({ name, check: 'tris', message: `lod0 "${lods[0].node}" draws ${drawn[0]} triangles > ${LOD0_MAX_TRIS} (kit.json declares ${lods[0].tris})` });
+      }
+      for (let i = 1; i < drawn.length; i++) {
+        if (drawn[i] != null && drawn[i - 1] != null && drawn[i] > drawn[i - 1]) {
+          failures.push({ name, check: 'tris', message: `lod${i} "${lods[i].node}" draws ${drawn[i]} > lod${i - 1} ${drawn[i - 1]}` });
+        }
+      }
+      // A declaration that disagrees with the geometry is drift: kit.json's own, and the
+      // landmark table's when the name is a table landmark.
+      lods.forEach((lod, i) => {
+        if (drawn[i] != null && lod.tris !== drawn[i]) failures.push({ name, check: 'trisDrift', message: `kit.json declares ${lod.tris} for "${lod.node}" but kit.glb draws ${drawn[i]}` });
+      });
+      const table = LM.byName(name);
+      for (const lod of (table && table.lods) || []) {
+        const m = kitGlb.node(lod.node);
+        if (m && m.tris !== lod.tris) failures.push({ name, check: 'tableDrift', message: `tools/landmarks/data.js declares ${lod.tris} for "${lod.node}" but kit.glb draws ${m.tris}` });
+      }
 
       const lod0Node = nodeByName.get(lods[0] && lods[0].node);
       if (lod0Node && placement) {
@@ -213,7 +290,7 @@ async function mainAsync() {
           if (!n) continue;
           const sY = num(n.scale, 1, 1);
           const tY = num(n.translation, 1, 0);
-          const ext = await decodedYExtent(path.join(cityDir, 'kit.glb'), lod.node);
+          const ext = kitGlb.node(lod.node);
           if (ext === null) {
             failures.push({ name, check: 'groundContact', message: `could not decode "${lod.node}"` });
             continue;
@@ -380,4 +457,4 @@ function resolveLandmarks({ modDir = 'mods/ampang' } = {}) {
   return { ok: failures.length === 0, landmarks, failures };
 }
 
-module.exports = { resolveLandmarks, mainAsync, readGlbJson, GROUND_TOL };
+module.exports = { resolveLandmarks, mainAsync, readGlbJson, readKit, kitTrisStep, GROUND_TOL, LOD0_MAX_TRIS };

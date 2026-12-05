@@ -4101,11 +4101,11 @@
    "lods": [
     {
      "node": "twr_klcc_1",
-     "tris": 420
+     "tris": 164
     },
     {
      "node": "twr_klcc_1_lod1",
-     "tris": 120
+     "tris": 28
     },
     {
      "node": "twr_klcc_1_lod2",
@@ -4140,11 +4140,11 @@
    "lods": [
     {
      "node": "twr_klcc_2",
-     "tris": 420
+     "tris": 140
     },
     {
      "node": "twr_klcc_2_lod1",
-     "tris": 120
+     "tris": 28
     },
     {
      "node": "twr_klcc_2_lod2",
@@ -4260,7 +4260,7 @@
    "lods": [
     {
      "node": "twr_lrt_cempaka",
-     "tris": 3132
+     "tris": 7612
     }
    ]
   },
@@ -4283,7 +4283,7 @@
    "lods": [
     {
      "node": "twr_lrt_cahaya",
-     "tris": 2972
+     "tris": 6856
     }
    ]
   },
@@ -4306,7 +4306,7 @@
    "lods": [
     {
      "node": "twr_lrt_pandan_indah",
-     "tris": 3480
+     "tris": 7836
     }
    ]
   },
@@ -4329,7 +4329,7 @@
    "lods": [
     {
      "node": "twr_batu_caves",
-     "tris": 1214
+     "tris": 1150
     }
    ]
   }
