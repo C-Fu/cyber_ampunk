@@ -1,6 +1,9 @@
 # Ampang Point LOD1 - half-scale silhouette only, same authored volume as LOD0:
 # four setbacks, the crown band, the sign board and a block plant room. No glazing,
 # decks, mullions or chillers. Scaled x2 by the table, exactly like LOD0.
+# The cornice light rings ARE carried (Phase 13 gap closure): the game draws
+# LOD1 at every capture distance, so a strip-free LOD1 made the LOD0 rings
+# invisible in every framed shot (measured: bands=1, crown only).
 podium = box(66, 52, 6.6, z0=0)
 mezz = box(62, 48, 6.6, z0=6.5)
 terra = box(58, 44, 6.6, z0=13.0)
@@ -8,4 +11,13 @@ upper = box(54, 40, 6.6, z0=19.5)
 crown = box(55, 41, 1.4, at=(0,0,26.7))
 signboard = box(16, 0.3, 2.4, at=(0,-20.6,30.0))
 plant = box(7, 6, 2.2, z0=26.35, at=(-7,4,0))
-ampang_point = podium | add(mezz | add(terra | add(upper | add(crown | add(signboard | add(plant))))))
+strips = box(66.8, 0.5, 1.6, at=(0,-26.55,6.65)) | add(box(66.8, 0.5, 1.6, at=(0,26.55,6.65)))
+strips = strips | add(box(0.5, 52.8, 1.6, at=(-33.55,0,6.65))) | add(box(0.5, 52.8, 1.6, at=(33.55,0,6.65)))
+strips = strips | add(box(62.8, 0.5, 1.6, at=(0,-24.55,13.15))) | add(box(62.8, 0.5, 1.6, at=(0,24.55,13.15)))
+strips = strips | add(box(0.5, 48.8, 1.6, at=(-31.55,0,13.15))) | add(box(0.5, 48.8, 1.6, at=(31.55,0,13.15)))
+strips = strips | add(box(58.8, 0.5, 1.6, at=(0,-22.55,19.65))) | add(box(58.8, 0.5, 1.6, at=(0,22.55,19.65)))
+strips = strips | add(box(0.5, 44.8, 1.6, at=(-29.55,0,19.65))) | add(box(0.5, 44.8, 1.6, at=(29.55,0,19.65)))
+strips = strips | add(box(54.8, 0.5, 1.6, at=(0,-20.55,26.05))) | add(box(54.8, 0.5, 1.6, at=(0,20.55,26.05)))
+strips = strips | add(box(0.5, 40.8, 1.6, at=(-27.55,0,26.05))) | add(box(0.5, 40.8, 1.6, at=(27.55,0,26.05)))
+terrace_strips = strips | mat("terrace_strip", color=(0.0,1.0,0.94), metallic=0.9, roughness=0.3)
+ampang_point = podium | add(mezz | add(terra | add(upper | add(crown | add(signboard | add(plant | add(terrace_strips)))))))

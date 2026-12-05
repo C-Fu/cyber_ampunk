@@ -17,7 +17,7 @@ const ROOT = path.resolve(__dirname, '..');
 const argv = process.argv;
 const buildDir = (() => { const i = argv.indexOf('--build'); return i !== -1 && argv[i + 1] ? argv[i + 1] : path.join(ROOT, 'builds', 'ampang'); })();
 const STATIONS = ['twr_lrt_cempaka', 'twr_lrt_cahaya', 'twr_lrt_pandan_indah'];
-const STATION_ROWS = new Set([3, 15, 46, 50, 51, 52]);
+const STATION_ROWS = new Set([3, 16, 46, 50, 52, 15]);
 const TRAIN_ROWS = new Set([50, 46, 15, 58, 47]);
 
 function evHash(r) {

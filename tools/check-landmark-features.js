@@ -295,7 +295,7 @@ async function checkFeatures(ctx) {
     if (shot && cam && shot.inView !== false) {
       const img = loadImg(useClose ? shot.stationClose.file : shot.file);
       const pl = placementOf(name);
-      const box = rowWorldBox(doc, name, [51], pl, groundY);
+      const box = rowWorldBox(doc, name, [15], pl, groundY);
       const region = box && projectBox(box, cam.pos, cam.target, cam.fov, img.width, img.height);
       if (region) {
         const w = region.maxX - region.minX, h = region.maxY - region.minY;

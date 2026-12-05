@@ -88,9 +88,22 @@ function signSet(label, abbr) {
     // vertical stroke is a box, and a DIAGONAL stroke is a stair of small boxes stepped along its
     // own axis. A diagonal emitted as its axis-aligned bbox would be a square blob that swallows
     // the strokes beside it - that is what once turned the M's valley (and the N) into a solid block.
-    const { quads, bars, width } = textBoxes(text);
-    const k = cfg.h / 6; // metres per cell unit
-    const t = Math.max(0.08, 0.62 * k); // stroke thickness in metres
+    const isName = varName === 'name_sign';
+    // Phase 13 gap closure: the name plate lays its letters with a wider gap
+    // (5.0 vs the 2.0 default) and a thinner stroke (0.45 vs 0.62 of a cell) —
+    // at the framed stands the row-51 bloom halo bridged the default 1.6 m
+    // gaps and the whole word measured as ONE component (gap 3.5 at 30 m still
+    // bridged via halo + background specks in the gap columns). The
+    // metre-per-unit scale is capped so the wider layout never exceeds the
+    // width the default gap produced (PANDAN INDAH stays on its gantry).
+    const NAME_GAP = 5.0;
+    const { quads, bars, width } = textBoxes(text, isName ? NAME_GAP : undefined);
+    let k = cfg.h / 6; // metres per cell unit
+    if (isName) {
+      const capW = textBoxes(text).width * k;
+      k = Math.min(k, capW / width);
+    }
+    const t = Math.max(0.08, (isName ? 0.45 : 0.62) * k); // stroke thickness in metres
     const s = cfg.depth / 2; // the stroke is centred on its face plane
     const D = FACE_D - s - STAND; // the sign's depth coordinate
     // The sign is CENTRED on the gantry: `toM` shifts the cell x so the text's width is centred on

@@ -4233,11 +4233,11 @@
    "lods": [
     {
      "node": "twr_ampang_point",
-     "tris": 4784
+     "tris": 5440
     },
     {
      "node": "twr_ampang_point_lod1",
-     "tris": 104
+     "tris": 456
     }
    ]
   },
@@ -4324,7 +4324,7 @@
    "lods": [
     {
      "node": "twr_lrt_cempaka",
-     "tris": 6312
+     "tris": 7292
     }
    ]
   },
@@ -4411,7 +4411,7 @@
    "lods": [
     {
      "node": "twr_lrt_cahaya",
-     "tris": 5760
+     "tris": 6332
     }
    ]
   },
@@ -4498,7 +4498,7 @@
    "lods": [
     {
      "node": "twr_lrt_pandan_indah",
-     "tris": 7128
+     "tris": 7764
     }
    ]
   },

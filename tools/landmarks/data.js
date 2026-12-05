@@ -127,10 +127,12 @@ function station({ label, x, z, rotY = 0, clearance = 46, tris = 0 }) {
     // tools/landmarks/forma.js). Measured rows of the built GLB (tools/check-lrt-bands.js):
     //   S_main -> 50 (sign)           the matte dark shell: plinth, hall, slab, gables, gantry;
     //                                 its albedo is [0,0,0], so it is the darkest structure
-    //   S_ice  -> 15 Meshpart14Mtl    cyan neon lines: mullions, door lines, halo, crowns
+    //   S_ice  -> 16 Blue_Neon.001    dim teal neon lines: mullions, door lines, halo, crowns
     //   S_warm -> 3  room             the kit's warm room light: thresholds, service windows, pillars
     //   S_red  -> 52 sign2            the sirih fascia + the rule under the name (red, kind 0)
-    //   S_name -> 22 Meshpart26Mtl    white EMISSIVE sign row: the name and station code
+    //   S_name -> 15 Meshpart14Mtl    cyan kind-2 neon: the name and station code (Phase 13
+    //                                 gap closure: was row 51 kind-5, whose cores blew to
+    //                                 near-white inside one halo field at framed stands)
     // Every lit element is a thin line: a pale face >= ~10 m wide burns into a white slab through
     // the city's bloom pass, so the corpus is matte and only lines carry light.
     name,
@@ -163,14 +165,20 @@ function station({ label, x, z, rotY = 0, clearance = 46, tris = 0 }) {
     rows: ['S_main', 'S_ice', 'S_warm', 'S_red', 'S_name', 'S_legend'],
     faces: {
       S_main: 50,
-      S_ice: 15,
+      // Phase 13 gap closure: S_ice moves 15 -> 16 (dim teal kind-2) and S_name
+      // takes row 15, so the name plate is the ONLY row-15 part (the feature
+      // checker derives its region from row 15 alone). Row 51 kind-5 measured
+      // inverting at the framed stands: letter cores blow to near-white
+      // (s<0.25, excluded from the cyan mask) inside one continuous cyan halo
+      // field, so the word read as ONE component. Row 15 kind-2 keeps cores
+      // saturated cyan with a local halo (the Saloma slats' measured behaviour).
+      S_ice: 16,
       S_warm: 3,
       S_red: 52,
-      // The name is a bright sign: kit row 51 (`Material.009`, kind 5) is the cyan-sign light the
-      // captured shop banners use (`text1/3/2`). Kind 3 (the default `Meshpart26Mtl`) STILL runs
-      // the building window shader, which chops the bars into window cells - the name reads as a
-      // streaky smear. Kind 5 is a clean glow.
-      S_name: 51,
+      // The name is a bright sign on the kind-2 cyan neon row 15 (see above);
+      // kind 3 (Meshpart26Mtl) STILL runs the building window shader, which
+      // chops the bars into window cells - the name reads as a streaky smear.
+      S_name: 15,
       // The service legend is its own lit row: the captured cyan `Blue_Neon` (kind 5), so the
       // gate's one-root-one-row rule holds and the legend reads a step cooler than the name.
       S_legend: 46,
@@ -279,8 +287,8 @@ const LANDMARKS = [
     height: 73.5,
     hull: [[-24, 0, -32, 24, 26.4, 26]],
     lods: [
-      { node: 'twr_ampang_point', tris: 4784 },
-      { node: 'twr_ampang_point_lod1', tris: 104 },
+      { node: 'twr_ampang_point', tris: 5440 },
+      { node: 'twr_ampang_point_lod1', tris: 456 },
     ],
     placement: { x: 560, z: 38, yOff: 0, scale: 2, rotY: 0 },
     // authored-model bands: podium glazing 2.6..5.8 → window, terrace plaster 5.8..26.7,
@@ -292,8 +300,11 @@ const LANDMARKS = [
       [26.7, 31.8, 46],
       [31.8, 33.5, 47],
     ],
-    // Phase 13 gap closure: terrace light strips (own forma part) -> row 51.
-    materialRows: { terrace_strip: 51 },
+    // Phase 13 gap closure: terrace light rings (own forma part, LOD0+LOD1) ->
+    // row 15 (kind-2 cyan neon). Row 51 kind-5 measured bloom-merging the four
+    // rings into one lit column at the framed 220 m stand (gap luma ~100-130,
+    // above the band-scan lit line); row 15's dimmer glow keeps the gaps dark.
+    materialRows: { terrace_strip: 15 },
     clearance: 80,
   },
   // Three KL LRT stations on the z -150 avenue (Ampang line). Each station straddles its
@@ -305,7 +316,7 @@ const LANDMARKS = [
     z: -150,
     rotY: 0,
     clearance: 46,
-    tris: 6312,
+    tris: 7292,
   }),
   station({
     label: 'CAHAYA',
@@ -313,7 +324,7 @@ const LANDMARKS = [
     z: -150,
     rotY: 0,
     clearance: 46,
-    tris: 5760,
+    tris: 6332,
   }),
   station({
     label: 'PANDAN INDAH',
@@ -321,7 +332,7 @@ const LANDMARKS = [
     z: -150,
     rotY: 0,
     clearance: 52,
-    tris: 7128,
+    tris: 7764,
   }),
   {
     // Batu Caves: the limestone massif that closes the north end of the corridor. Authored
@@ -363,15 +374,18 @@ const LANDMARKS = [
     // kind-5 red/orange blew those two stripes white-yellow, so red/orange return to
     // their kind-2 rows (26 pure red emissive, 25 red-orange) — with dark gaps between
     // the 1.0-tall stripes they stay countable in order even where the hues are close.
-    // Final mapping: red 26, orange 25, gold/yellow 43, green 48, blue 16, purple 17.
-    // Green moved 18 -> 48 in Phase 13 gap closure: row 18's kind-2 emissive
-    // (0.5 green) renders below the VER-03 lit-value line (v>=0.45) in the foot
-    // frame; row 48 kind-5 Green_Neon (0.27/1.0/0.23) stays saturated green.
+    // Final mapping: red 26, orange 25, gold/yellow 43, green 18, blue 16, purple 17.
+    // Phase 13 gap closure, measured: row 48 kind-5 renders BLOWN WHITE at the
+    // band face in the foot frame at both the 55 m and 85 m stands (only its wet-
+    // ground reflection keeps a green hue, outside the geometry region), while
+    // row 18 kind-2 read saturated green here in the Dec-05 captures. Green
+    // therefore returns to row 18, with the band thickened (1.3 m, centred in
+    // its pitch gap) so its face carries enough lit pixels.
     materialRows: {
       StairGold: 43,
       StairRed: 26,
       StairOrange: 25,
-      StairGreen: 48,
+      StairGreen: 18,
       StairBlue: 16,
       StairPurple: 17,
     },

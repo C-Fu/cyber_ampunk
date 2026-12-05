@@ -327,7 +327,10 @@ function glyphShapes(ch) {
 
 // Lay a string out as SHIPPED SHAPES: exactly what tools/build-lrt-stations.js builds.
 // `quads` are blocks ({a:true, box}), `bars` are strokes ({x0..y1, cx, cy, box}).
-function textBoxes(text) {
+// `gap` overrides the default letter gap (Phase 13 gap closure: the station NAME
+// plate uses a wider gap so bloom cannot bridge neighbouring letters at the
+// framed distance; legends/codes keep the default).
+function textBoxes(text, gap = gapW) {
   const quads = [];
   const bars = [];
   let pen = 0;
@@ -336,10 +339,10 @@ function textBoxes(text) {
       if (s.a) quads.push(shift(s, pen));
       else bars.push(shift(s, pen));
     }
-    pen += cellW(ch) + gapW;
+    pen += cellW(ch) + gap;
   }
   const boxes = quads.map((q) => q.box);
-  return { quads, bars, boxes, width: pen - gapW, text: text.toUpperCase() };
+  return { quads, bars, boxes, width: pen - gap, text: text.toUpperCase() };
 }
 
 // The bars the SIGN actually builds for a string, in cell units: every painted box.

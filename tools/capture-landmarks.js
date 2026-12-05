@@ -67,6 +67,64 @@ function landmarksOf(mapJson) {
 // subresource keep the game's exact URLs, and each page started here has its own fresh world.
 const PROBE_ANNOUNCE = '#lm-probe';
 
+// Settle before a screenshot: the game's director keeps tweening its own
+// camera state after a pin/focus teleport, and a screenshot taken during the
+// transition catches TSL motion-vector tearing (RGB-split glitch frames,
+// washed bands) — measured run-to-run: identical poses scoring green=4017 vs
+// green=57. Poll the live camera until position+direction repeat within eps
+// across two reads 350 ms apart (pinned poses are constant once applied), then
+// a short tail wait. Best-effort: never throws, caps at ~8 s.
+async function settleCamera(page) {
+  const read = () => page.evaluate(() => {
+    const H = window.__lmHook;
+    if (!H || !H.camera) return null;
+    const c = H.camera;
+    const o = c.position.clone();
+    if (c.getWorldDirection) c.getWorldDirection(o);
+    return [Number(c.position.x.toFixed(3)), Number(c.position.y.toFixed(3)), Number(c.position.z.toFixed(3)), Number(o.x.toFixed(4)), Number(o.y.toFixed(4)), Number(o.z.toFixed(4))];
+  }).catch(() => null);
+  let prev = await read();
+  for (let k = 0; k < 20 && prev; k++) {
+    await page.waitForTimeout(350);
+    const cur = await read();
+    if (cur && cur.every((v, i) => Math.abs(v - prev[i]) < 0.01)) break;
+    prev = cur || prev;
+  }
+  await page.waitForTimeout(450);
+}
+
+// Screenshot a derived pose robustly: settle, shoot, flush 900 ms (TSL
+// temporal history + instance streaming catch up after a teleport), shoot
+// again over the same file. Measured: single shots caught RGB-split tearing
+// frames and pre-stream empty wide frames on otherwise-correct poses.
+async function shotAfterSettle(page, file) {
+  await settleCamera(page);
+  await page.screenshot({ path: file, animations: 'disabled' });
+  await page.waitForTimeout(900);
+  await settleCamera(page);
+  await page.screenshot({ path: file, animations: 'disabled' });
+}
+
+// The camera pose the screenshot actually used: read AFTER settling (the
+// director's tween can leave the render camera off the focus pose the
+// returned frame recorded — measured as checker-region/hue-count variance
+// run-to-run). Target is reconstructed 100 m along the view direction; the
+// checker only needs the orientation these two points define.
+async function readPose(page) {
+  return page.evaluate(() => {
+    const H = window.__lmHook;
+    if (!H || !H.camera) return null;
+    const c = H.camera;
+    const dir = c.position.clone();
+    if (c.getWorldDirection) c.getWorldDirection(dir);
+    return {
+      after: [Number(c.position.x.toFixed(2)), Number(c.position.y.toFixed(2)), Number(c.position.z.toFixed(2))],
+      target: [Number((c.position.x + dir.x * 100).toFixed(2)), Number((c.position.y + dir.y * 100).toFixed(2)), Number((c.position.z + dir.z * 100).toFixed(2))],
+      fov: Number(c.fov),
+    };
+  }).catch(() => null);
+}
+
 async function focusLandmark(page, target, opts) {
   return page.evaluate(async ({ t, distance, height, lookHeight, bearing }) => {
     const H = window.__lmHook;
@@ -680,7 +738,7 @@ async function main() {
   if (shotsMode) {
     for (const nm of ['twr_lrt_cempaka', 'twr_lrt_cahaya', 'twr_lrt_pandan_indah']) {
       const pl = placements.get(nm);
-      if (pl) stationBoards[nm] = await rowBoxCentre(path.join(build, 'models', 'game', 'city', 'kit.glb'), nm, [51], { x: pl.x, z: pl.z, yOff: pl.yOff || 0, rotY: pl.rotY || 0, scale: pl.scale || 1 }, groundY);
+      if (pl) stationBoards[nm] = await rowBoxCentre(path.join(build, 'models', 'game', 'city', 'kit.glb'), nm, [15], { x: pl.x, z: pl.z, yOff: pl.yOff || 0, rotY: pl.rotY || 0, scale: pl.scale || 1 }, groundY);
     }
   }
   // Feature-box aim for batu-foot (shots mode): centre of the deployed
@@ -1029,9 +1087,12 @@ async function main() {
         // batu-foot defaults, tuned 2026-12-05: 55 m due south of the foot aim, camera
         // 25 m above it looking 5 m below it — far enough to hold statue + gopuram +
         // piers, close and high enough that the foreground city (the 70 m clearance
-        // ends ~26 m south of the foot) does not swallow the shot. A 110 m stand put
-        // the camera inside a generated tower east of the approach.
-        const [cd, ch, cl, cb] = close ? close.split(':').map(Number) : [55, 25, -5, 0];
+        // ends ~26 m south of the foot) does not swallow the shot. (Phase 13 gap
+        // closure retunes: 45 m stand, 14 m above the aim — a lower, more frontal
+        // view. Measured at 55 m/25 m the green band's hue straddles the green
+        // boundary run-to-run (~80-90 deg) as gold bloom bleeds in from above;
+        // closer+lower keeps the stripe's own hue dominant.)
+        const [cd, ch, cl, cb] = close ? close.split(':').map(Number) : [45, 14, -5, 0];
         const lb = sized.box;
         const across = lb ? Math.max(lb.size[0], lb.size[2]) : Math.max(spanX, h);
         const cdEff = Number.isFinite(cd) && cd > 0 ? cd : Math.max(h * 1.05, across * 1.2, 45);
@@ -1065,7 +1126,14 @@ async function main() {
           });
         } catch (e) { near = { camera: null, reason: String(e && e.message ? e.message : e) }; }
         const closeFile = path.join(outDir, batuFoot ? `landmark-${name}-foot.png` : `landmark-${name}-close.png`);
-        await page.screenshot({ path: closeFile, animations: 'disabled' });
+        await shotAfterSettle(page, closeFile);
+        // Record the ACTUAL settled pose (see readPose): the checker projects
+        // its region from this frame, and the focus return can differ from
+        // the render camera by enough to move the bands out of the region.
+        const actualPose = await readPose(page);
+        if (actualPose && near && near.camera === 'found') {
+          near = { ...near, after: actualPose.after, target: actualPose.target, fov: actualPose.fov };
+        }
         shots[shots.length - 1].close = { file: closeFile, camera: near.camera, frame: near, ...(pose ? { pose } : {}) };
       }
       // Derived long-side fascia pose (shots mode, Saloma): stand perpendicular
@@ -1104,9 +1172,9 @@ async function main() {
               H.pin = [stand[0], stand[1], stand[2], look[0], look[1], look[2]];
               H.rendered = false;
             }, { stand, look: [sx, deckY, sz] });
-            await page.waitForTimeout(1500);
+            await page.waitForTimeout(3000);
             const fasciaFile = path.join(outDir, 'landmark-twr_saloma_link-fascia.png');
-            await page.screenshot({ path: fasciaFile, animations: 'disabled' });
+            await shotAfterSettle(page, fasciaFile);
             await page.evaluate(() => {
               const els = [...document.querySelectorAll('body *')].filter((el) => {
                 if (el.tagName === 'CANVAS' || el.querySelector('canvas')) return false;
@@ -1124,21 +1192,24 @@ async function main() {
           shots[shots.length - 1].fascia = { error: String(e && e.message ? e.message : e) };
         }
       }
+      // (Ampang Point has no derived wide pose: measured unreliable — the pin
+      // intermittently rendered empty/stale frames. The default south framing
+      // shows the terrace rings on LOD1 fine, and the checker judges that.)
       // Derived station name close pose (shots mode): main framing puts the
       // board at ~14-18px cap height; the VER-03 letter assertion needs >=25px.
       if (shotsMode && stationBoards[name]) {
         try {
           const bc = stationBoards[name];
-          const stand = [bc.x, bc.y, bc.z + 44];
+          const stand = [bc.x, bc.y, bc.z + 36];
           await page.evaluate(({ stand, look }) => {
             const H = window.__lmHook;
             H.pinCam = H.camera;
             H.pin = [stand[0], stand[1], stand[2], look[0], look[1], look[2]];
             H.rendered = false;
           }, { stand, look: [bc.x, bc.y, bc.z] });
-          await page.waitForTimeout(1500);
+          await page.waitForTimeout(3000);
           const closeFile = path.join(outDir, `landmark-${name}-close.png`);
-          await page.screenshot({ path: closeFile, animations: 'disabled' });
+          await shotAfterSettle(page, closeFile);
           const frameInfo = await page.evaluate(() => {
             const H = window.__lmHook;
             const c = H.camera;
@@ -1226,6 +1297,7 @@ async function main() {
           ...(s.close ? { close: s.close.file } : {}),
           ...(s.fascia ? { fascia: s.fascia } : {}),
           ...(s.stationClose ? { stationClose: s.stationClose } : {}),
+          ...(s.wide ? { wide: s.wide } : {}),
         })),
         missing,
       };

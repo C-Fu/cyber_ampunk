@@ -89,14 +89,22 @@ cornice = cornice | add(box(58.8, 44.8, 0.4, at=(0,0,19.65)))
 cornice = cornice | add(box(54.8, 40.8, 0.35, at=(0,0,26.05)))
 
 # ---- terrace light strips (Phase 13 gap closure) ------------------------------
-# Thin emissive strips centred on each setback's glazing band (south + west
-# fronts), so every terrace reads as a lit storey band at night. Own material
-# -> kit row 51 (cyan sign) via data.js materialRows.
-strips_s = box(58, 0.25, 0.5, at=(0,-24.35,9.8)) | add(box(54, 0.25, 0.5, at=(0,-22.35,16.3)))
-strips_s = strips_s | add(box(50, 0.25, 0.5, at=(0,-20.35,22.8)))
-strips_w = box(0.25, 44, 0.5, at=(-31.35,0,9.8)) | add(box(0.25, 40, 0.5, at=(-29.35,0,16.3)))
-strips_w = strips_w | add(box(0.25, 36, 0.5, at=(-27.35,0,22.8)))
-terrace_strips = (strips_s | add(strips_w)) | mat("terrace_strip", color=(0.0,1.0,0.94), metallic=0.9, roughness=0.3)
+# Lit edge rings on every cornice: a 1.6 m tall emissive band centred on each
+# cornice's outer faces (full perimeter), so every setback ledge reads as a lit
+# storey band from any approach. (First attempt put strips on the south/west
+# glazing bands; measured invisible — they sat behind the cornice protrusions
+# from the framed elevations, and at 0.5 m they were sub-pixel from a 220 m
+# stand. The cornice edge is the outermost line of each tier, visible from
+# front, side and above.) Own material -> kit row 51 (cyan sign) via data.js.
+strips = box(66.8, 0.5, 1.6, at=(0,-26.55,6.65)) | add(box(66.8, 0.5, 1.6, at=(0,26.55,6.65)))
+strips = strips | add(box(0.5, 52.8, 1.6, at=(-33.55,0,6.65))) | add(box(0.5, 52.8, 1.6, at=(33.55,0,6.65)))
+strips = strips | add(box(62.8, 0.5, 1.6, at=(0,-24.55,13.15))) | add(box(62.8, 0.5, 1.6, at=(0,24.55,13.15)))
+strips = strips | add(box(0.5, 48.8, 1.6, at=(-31.55,0,13.15))) | add(box(0.5, 48.8, 1.6, at=(31.55,0,13.15)))
+strips = strips | add(box(58.8, 0.5, 1.6, at=(0,-22.55,19.65))) | add(box(58.8, 0.5, 1.6, at=(0,22.55,19.65)))
+strips = strips | add(box(0.5, 44.8, 1.6, at=(-29.55,0,19.65))) | add(box(0.5, 44.8, 1.6, at=(29.55,0,19.65)))
+strips = strips | add(box(54.8, 0.5, 1.6, at=(0,-20.55,26.05))) | add(box(54.8, 0.5, 1.6, at=(0,20.55,26.05)))
+strips = strips | add(box(0.5, 40.8, 1.6, at=(-27.55,0,26.05))) | add(box(0.5, 40.8, 1.6, at=(27.55,0,26.05)))
+terrace_strips = strips | mat("terrace_strip", color=(0.0,1.0,0.94), metallic=0.9, roughness=0.3)
 
 # ---- roof sign band + plant room ---------------------------------------------
 crown = box(55, 41, 1.4, at=(0,0,26.7))

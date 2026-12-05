@@ -7,8 +7,8 @@
 //     (the neutral `kit_row`), whose kit row the table maps it to;
 //   - the station GLB the kit consumes carries exactly the table's rows (`faces`), nothing
 //     falls back to the band plan, and no row reaches below y = 0;
-//   - the lit rows the look depends on are present: `room` (warm), `Meshpart14Mtl` (ice),
-//     `sign2` (sirih red) and `Meshpart26Mtl` (the white name);
+//   - the lit rows the look depends on are present: `room` (warm), `Blue_Neon.001`
+//     (ice, dim teal), `sign2` (sirih red) and `Meshpart14Mtl` (the cyan name);
 //   - the DEPLOYED kit node (builds/<dir>/models/game/city/kit.glb) carries the same rows with
 //     the same triangle counts as the persisted source the merge consumed.
 // Usage: node tools/check-lrt-bands.js [--builds <dir>]
@@ -29,7 +29,7 @@ const EXPECT = {
   S_legend: { part: 'the service legend stroke bars', y: [9.1, 10.3], near: 0.1, top: 10.3 },
 };
 // Rows the look depends on, whatever the template does: dark shell, ice, warm, sirih, name, legend.
-const REQUIRED = [50, 15, 3, 52, 51, 46];
+const REQUIRED = [50, 16, 3, 52, 15, 46];
 
 function parts(arg, def) {
   const i = process.argv.indexOf(arg);

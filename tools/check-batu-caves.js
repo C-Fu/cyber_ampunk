@@ -5,7 +5,7 @@
 // It decodes the deployed kit.glb (builds/ampang by default) and asserts, for
 // `twr_batu_caves`, measured from the geometry itself:
 //   - every row the landmark table's `materialRows` declares (StairGold->43, StairRed->26,
-//     StairOrange->25, StairGreen->48, StairBlue->16, StairPurple->17) is present, with
+//     StairOrange->25, StairGreen->18, StairBlue->16, StairPurple->17) is present, with
 //     triangles in the foot region (authored height < 60, the band that used to plaster
 //     everything below it to row 0);
 //   - gold (43) is present in each of its authored regions (statue, gopuram, stair piers)
@@ -43,7 +43,7 @@ const REGIONS = {
   band_red: { x: [-10.4, 10.4], y: [0.375, 1.375], z: [18.4, 20.8] },
   band_orange: { x: [-10.4, 10.4], y: [1.825, 2.825], z: [18.4, 20.8] },
   band_gold: { x: [-10.4, 10.4], y: [3.275, 4.275], z: [18.4, 20.8] },
-  band_green: { x: [-10.4, 10.4], y: [4.725, 6.125], z: [18.4, 20.8] },
+  band_green: { x: [-10.4, 10.4], y: [4.9, 6.1], z: [18.4, 20.8] },
   band_blue: { x: [-10.4, 10.4], y: [6.175, 7.175], z: [18.4, 20.8] },
   band_purple: { x: [-10.4, 10.4], y: [7.625, 8.625], z: [18.4, 20.8] },
 };
@@ -61,7 +61,7 @@ const MATERIAL_REGIONS = {
 // band, red 52, orange 55, green 55, blue 55, purple 53). Minima are half the measured
 // counts (rounded down): a row that collapsed to a sliver fails here even if > 0. Row
 // indices follow `materialRows` (see data.js for the kind-5/kind-2 choices per colour).
-const FEATURE_MIN_TRIS = { 43: 256, 26: 26, 25: 27, 48: 27, 16: 27, 17: 26 };
+const FEATURE_MIN_TRIS = { 43: 256, 26: 26, 25: 27, 18: 27, 16: 27, 17: 26 };
 
 function argVal(name, def) {
   const i = process.argv.indexOf(name);
