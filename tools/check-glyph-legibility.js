@@ -82,6 +82,27 @@ function main() {
     if (!nBlocks && !nStrokes) failures.push({ glyph: ch, message: 'no ink' });
     else if (invisible.size >= nBlocks + nStrokes) failures.push({ glyph: ch, message: 'no visible ink: every shape is swallowed or buried' });
   }
+  // UI-review regressions: A must be apex+legs+crossbar BARS (the old block/
+  // cut ladder read as a solid "8/B"); N's diagonal must run top-left ->
+  // bottom-right with no stray top bar (the old "/" read as Cyrillic И).
+  const aItems = GLYPHS_01.A || [];
+  if (aItems.some(([kind]) => kind === 'block')) {
+    failures.push({ glyph: 'A', message: 'contains a block (old ladder: reads as 8/B) — A must be bars only' });
+  }
+  const aApex = aItems.some(([, x0, y0, x1, y1]) => y1 >= 0.99 && x1 > 0.3 && x1 < 0.65);
+  const aFeet = aItems.some(([, x0, y0]) => y0 <= 0.01 && x0 < 0.2) && aItems.some(([, x0, y0]) => y0 <= 0.01 && x0 > 0.75);
+  const aCrossbar = aItems.some(([, x0, y0, x1, y1]) => Math.abs(y0 - y1) < 1e-9 && y0 > 0.25 && y0 < 0.6 && x0 < 0.35 && x1 > 0.6);
+  if (!aApex) failures.push({ glyph: 'A', message: 'no apex (no leg segment reaches the top centre)' });
+  if (!aFeet) failures.push({ glyph: 'A', message: 'legs do not splay to both bottom corners' });
+  if (!aCrossbar) failures.push({ glyph: 'A', message: 'no horizontal crossbar between the legs at mid height' });
+  const nItems = GLYPHS_01.N || [];
+  const nDiag = nItems.filter(([, x0, y0, x1, y1]) => x1 > x0 && y1 < y0);
+  if (!nDiag.some(([, x0, y0, x1, y1]) => x0 < 0.3 && y0 > 0.8 && x1 > 0.7 && y1 < 0.2)) {
+    failures.push({ glyph: 'N', message: 'diagonal does not run top-left -> bottom-right (expected \\ direction)' });
+  }
+  if (nItems.some(([, x0, y0, x1, y1]) => Math.abs(y0 - y1) < 1e-9 && y0 > 0.9 && x1 - x0 > 0.5)) {
+    failures.push({ glyph: 'N', message: 'stray top bar present (the old reversed-diagonal defect)' });
+  }
   const ok = failures.length === 0;
   console.log(JSON.stringify({
     check: 'glyph-legibility', ok, verdict: ok ? 'PASS' : 'FAIL', glyphs: counts.length,

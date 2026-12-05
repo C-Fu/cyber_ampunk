@@ -4324,7 +4324,7 @@
    "lods": [
     {
      "node": "twr_lrt_cempaka",
-     "tris": 7292
+     "tris": 6792
     }
    ]
   },
@@ -4411,7 +4411,7 @@
    "lods": [
     {
      "node": "twr_lrt_cahaya",
-     "tris": 6332
+     "tris": 5880
     }
    ]
   },
@@ -4498,7 +4498,7 @@
    "lods": [
     {
      "node": "twr_lrt_pandan_indah",
-     "tris": 7764
+     "tris": 7604
     }
    ]
   },

@@ -316,7 +316,7 @@ const LANDMARKS = [
     z: -150,
     rotY: 0,
     clearance: 46,
-    tris: 7292,
+    tris: 6792, // measured 2026-12-06 after the bar-built A glyph (UI-review blocker)
   }),
   station({
     label: 'CAHAYA',
@@ -324,7 +324,7 @@ const LANDMARKS = [
     z: -150,
     rotY: 0,
     clearance: 46,
-    tris: 6332,
+    tris: 5880, // measured 2026-12-06 after the bar-built A glyph (UI-review blocker)
   }),
   station({
     label: 'PANDAN INDAH',
@@ -332,7 +332,7 @@ const LANDMARKS = [
     z: -150,
     rotY: 0,
     clearance: 52,
-    tris: 7764,
+    tris: 7604, // measured 2026-12-06 after the bar-built A / corrected N glyphs (UI-review blocker)
   }),
   {
     // Batu Caves: the limestone massif that closes the north end of the corridor. Authored
