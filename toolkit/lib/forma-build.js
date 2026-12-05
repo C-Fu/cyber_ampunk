@@ -127,6 +127,9 @@ async function formaBuild(flags, pos) {
     return fail('args', `"${name}" is not an entry in ${flags.entries || 'tools/landmarks/data.js'} (add the row, or pass --entries <json>)`);
   }
   if (mode === 'lods' && !flags.lod1) return fail('args', `--mode lods requires --lod1 <script> (${USAGE})`);
+  // The RESOLVED path goes to the driver (WR-02): `exportStrict` checks `fs.existsSync(script)`
+  // against the process cwd, so the raw argv value only worked when the cwd was the repo root.
+  // `scriptRel` is what the existence check right below already proves.
   const scriptRel = path.isAbsolute(script) ? script : path.join(REPO, script);
   const lod1Rel = flags.lod1 ? (path.isAbsolute(flags.lod1) ? flags.lod1 : path.join(REPO, flags.lod1)) : null;
   if (!fs.existsSync(scriptRel)) return fail('args', `script not found: ${script}`);
@@ -152,7 +155,7 @@ async function formaBuild(flags, pos) {
     // normalize sees the material it was authored with. Everything else exports the last part.
     const rowNames = mode === 'single' && Array.isArray(entry.rows) && entry.rows.length ? entry.rows : null;
     const rowGlbs = rowNames ? Object.fromEntries(rowNames.map((r) => [r, path.join(tmp, `${name}.${r}.raw.glb`)])) : null;
-    const lod0 = exportStrict({ script, outGlb: rowGlbs ? null : outGlb0, outByPart: rowGlbs });
+    const lod0 = exportStrict({ script: scriptRel, outGlb: rowGlbs ? null : outGlb0, outByPart: rowGlbs });
     if (lod0.stderr) log(lod0.stderr.trim().split('\n').slice(-5).join('\n'));
     if (!lod0.ok) {
       return fail('eval', `strict forma eval failed (exit ${lod0.exit}${lod0.reason ? `: ${lod0.reason}` : ''})`,
@@ -185,7 +188,7 @@ async function formaBuild(flags, pos) {
         ? Object.fromEntries(rowNames.map((r) => [r, path.join(tmp, `${name}_lod1.${r}.raw.glb`)]))
         : null;
       const lod1Paths = lod1RowGlbs ? Object.fromEntries(Object.entries(lod1RowGlbs).map(([r, p]) => [r, p])) : null;
-      const lod1 = exportStrict({ script: flags.lod1, outGlb: lod1Paths ? null : path.join(tmp, `${name}_lod1.raw.glb`), outByPart: lod1Paths });
+      const lod1 = exportStrict({ script: lod1Rel, outGlb: lod1Paths ? null : path.join(tmp, `${name}_lod1.raw.glb`), outByPart: lod1Paths });
       if (lod1.stderr) log(lod1.stderr.trim().split('\n').slice(-5).join('\n'));
       if (!lod1.ok) {
         return fail('eval', `strict forma eval failed for --lod1 (exit ${lod1.exit}${lod1.reason ? `: ${lod1.reason}` : ''})`,
