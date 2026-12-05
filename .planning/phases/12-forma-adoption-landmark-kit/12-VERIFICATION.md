@@ -1,9 +1,10 @@
 ---
 phase: 12
 name: forma Adoption & Landmark Kit
-status: passed
+status: gaps_found
 verified: 2026-12-04
 reverified: 2026-12-05
+batu_closure: 12-BATU-CLOSURE.md (LANDMARK-05 partial: gold renders; StairRed/StairOrange have no faces in the forma source — see §6)
 verifier: gsd executor (12-05)
 gate: node tools/run-verify-gate.js (two-world, 10/10 PASS)
 capture: npm run check:capture (333/333 unmutated)
@@ -39,7 +40,7 @@ One row per requirement. "Observed" is the verdict the command actually printed.
 | LANDMARK-02 | same | PASS — `twr_saloma_link` resolved, ground contact, 4 970 / 286 tris, placed `(-150, -230)` rotY 90 | `builds/verify-artifacts/check-landmarks-all.json` |
 | LANDMARK-03 | same | PASS — `twr_ampang_point` resolved, ground contact, 4 376 / 104 tris, placed `(560, 38)` scale 2 | `builds/verify-artifacts/check-landmarks-all.json` |
 | LANDMARK-04 | `npm run check:lrt` + same | PASS — `twr_lrt_cempaka` / `twr_lrt_cahaya` / `twr_lrt_pandan_indah` resolved (7 612 / 6 856 / 7 836 triangles **drawn**, measured from the decoded `kit.glb`; each station is indexed twice over its 3 806 / 3 428 / 3 918 authored triangles — see §3 and `12-REVIEW-FIX.md` §4-B), `check-lrt-names` PASS ×3 (watertight, 5.296 m cap, centred), `check-lrt-bands` PASS ×3 (and the deployed kit nodes carry the source's rows), `check-glyph-legibility` PASS on all 36 glyphs, blocks and strokes both asserted (review fix WR-03); lettering read correctly as CEMPAKA / CAHAYA / PANDAN INDAH in camera (§3) | `builds/verify-artifacts/landmarks/landmark-twr_lrt_*-close.png` |
-| LANDMARK-05 | `check-landmarks.js --all --strict-ground` | PASS — `twr_batu_caves` resolved, ground contact, 1 150 tris (measured from the decoded `kit.glb`; the earlier 1 214 was a stale declaration), placed `(-60, -830)` scale 2.2 | `builds/verify-artifacts/check-landmarks-all.json` |
+| LANDMARK-05 | `check-landmarks.js --all --strict-ground` + `node tools/check-batu-caves.js` | **PARTIAL — see §6 addendum (2026-12-05).** `twr_batu_caves` resolved, ground contact, 1 150 tris (measured; unchanged by the closure), placed `(-60, -830)` scale 2.2. The gold Murugan/gopuram/piers and the green/blue/purple stringers now carry their palette rows at the foot (before: rows `{0:894, 24:256}` only; after: `{0:281, 24:256, 43:447, 48:112, 49:40, 54:14}`) and the gold statue/gopuram are visible in the foot-level frame. `StairRed`/`StairOrange` have **no faces** in the forma source (their boxes are inside the cave solid, CSG-eliminated), so a full six-colour rainbow is not achieved and `check-batu-caves.js` FAILs on exactly those two rows. The original "in frame" PASS below overclaimed the defining features. | `builds/verify-artifacts/landmarks/landmark-twr_batu_caves-foot.png`, `12-BATU-CLOSURE.md` |
 | LANDMARK-06 | `check-landmarks.js --all --strict-ground` + `node tools/check-landmark-pack.js` | PASS — 9/9 landmarks: GLB node = `kit.json towers[].lods[].node` = `map.json landmarks.assets` = `kit.json towers[].name`, `_MATID` present, shared material, in bounds, no hull overlaps, triangle budget asserted on the **decoded** geometry (`lods[].tris` in `kit.json` is measured by `merge-into-kit` from the emitted kit, never copied from a table — review fix CR-01). Registry gate: `npm run check:landmark-kit` is a two-way closure over `kit.json` / `kit.glb` / every map tree, run on the overlay and on the deployed build (review fix CR-02). Pack gate: good copy packs (18 landmark rows), and the three negative fixtures fail as intended (`drop-station` → exit 1 naming `twr_lrt_cahaya`, `rename-tower` → exit 1 naming `twr_kl_tower`, `strip-matid` → exit 1) | `builds/verify-artifacts/check-landmarks-all.json`, `builds/verify-artifacts/landmark-pack.json` |
 | VER-06 | `node tools/check-minimap-landmarks.js --json` + `node tools/check-map-bounds.js mods/ampang/overlay/maps/ampang/map.json --json` | PASS — minimap/landuse regenerated from the same seed; `ampang:9/9` and `metro:9/9` dots within 2 px, `derived=true bounds=true landuse=true` — 9/9 landmarks in each tree match the recorded baseline at the footprint centre **and** over the whole hull footprint, and a landmark with no baseline entry fails hard (review fix CR-03; the baseline is a regression baseline of the generator's output, keyed from the live map); bounds consistent for both the overlay map and the pristine metro map | `builds/verify-artifacts/minimap-landmarks.json`, `builds/verify-artifacts/map-bounds-12.json` |
 
@@ -152,3 +153,42 @@ legible.
 *Re-confirmed 2026-12-05 after the code-review fixes: same gate result (10/10, capture
 unmutated). The items listed in §3 are recorded decisions and measured defects, not failed
 gates.*
+
+## 6. Addendum 2026-12-05 — LANDMARK-05 (Batu Caves) gap closure
+
+**Status downgraded to `gaps_found` for LANDMARK-05 only.** The §1 row above previously
+claimed PASS on "resolved, in frame" evidence; the defining features (gold Murugan,
+rainbow stairs) rendered in row 0 plaster and were not visible in any frame. Full record:
+`12-BATU-CLOSURE.md`.
+
+**What changed.** The normalizer now applies a per-landmark `materialRows` map (forma
+material name → kit row, declared in `tools/landmarks/data.js`) before the height-band
+fallback: `StairGold→43`, `StairRed→60`, `StairOrange→53`, `StairGreen→48`, `StairBlue→49`,
+`StairPurple→54`. Batu Caves was rebuilt and redeployed with **no new triangles** (1,150
+drawn before and after; position-only triangle set hash-identical, only `_MATID` moved).
+The other eight landmarks' row-attributed triangle sets are hash-identical before/after.
+A new deployed-kit gate, `tools/check-batu-caves.js`, asserts the feature rows at the foot
+and in their authored regions, with `--self-check` mutants (foot→plaster, green→plaster,
+gold→plaster) that must fail.
+
+**Before/after (deployed `kit.glb`, `twr_batu_caves`).** Rows `{0:894, 24:256}` →
+`{0:281, 24:256, 43:447, 48:112, 49:40, 54:14}`; tris 1,150 → 1,150. Gold by region:
+statue 98 tris, gopuram 291, piers 141. `node tools/check-batu-caves.js` → **FAIL, exit 1**,
+sole failures: `StairRed→60 has no triangles`, `StairOrange→53 has no triangles`. All
+pre-existing gates still pass (`run-verify-gate` 10/10, `check-landmarks --all
+--strict-ground` 9/9, pack, minimap, `check:lrt`, `check:landmark-kit`, `check:capture`
+unmutated).
+
+**Evidence frame.** `builds/verify-artifacts/landmarks/landmark-twr_batu_caves-foot.png`
+(new named `--pose batu-foot` in `capture-landmarks.js`: 55 m due south of the foot aim,
+elevated). Read by the closure agent: gold Murugan (right, spear shaft off-frame top),
+gold stepped gopuram (centre) and gold pier posts are unmistakable; blue stringers show
+as bloom-whitened cyan blocks beside the tiers; green/purple boxes are behind the
+gopuram tiers from the south (present in the data, not identifiable in frame).
+
+**Why not `passed`.** The forma source census shows StairRed, StairOrange (and the
+yellow band box) have **zero faces** — their boxes lie inside the cave/ridge solid and
+the CSG union eliminates them — so no material mapping within the same-triangles
+constraint can render a six-colour rainbow. Closing that remainder needs a re-authoring
+decision (see `12-BATU-CLOSURE.md` §6); the gate is left red on exactly those two rows
+rather than weakened.
