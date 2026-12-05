@@ -4,10 +4,15 @@
 //      GENERATOR'S OWN projection (projectPlacement / landmarkDotStyle, imported - not
 //      re-implemented), in both map trees;
 //   2. the derivation is real: regenerating with one placement moved 50 m changes the dots;
-//   3. a landmark does not repaint the driving surface: the landuse class under each
-//      footprint matches the pre-landmark reference snapshot;
+//   3. a landmark does not repaint the ground it stands on. Two measurements per landmark,
+//      both against the recorded baseline in assets-src/landmarks/landuse-reference.json:
+//      the landuse class under the footprint CENTRE, and the class mix over the WHOLE hull
+//      footprint. A landmark with no baseline entry is a HARD FAILURE — an unmatched name is
+//      never silently skipped (the three LRT stations once were, by a stale `sign_lrt_*` key);
 //   4. bounds are unchanged and check-map-bounds still passes.
-// Usage: node tools/check-minimap-landmarks.js [--trees ampang,metro] [--json]
+// The baseline is a regression baseline of the generator's own output, recorded with
+//   node tools/check-minimap-landmarks.js --snapshot
+// Usage: node tools/check-minimap-landmarks.js [--trees ampang,metro] [--json] | --snapshot
 // Exit codes: 0 pass, 1 a check failed, 2 harness error.
 const fs = require('node:fs');
 const os = require('node:os');
@@ -17,8 +22,29 @@ const { execFileSync } = require('node:child_process');
 
 const REPO = path.resolve(__dirname, '..');
 const MM = require('./generate-minimap.js');
+const LM = require('./landmarks/data.js');
 
 const REF_FILE = path.join(REPO, 'assets-src', 'landmarks', 'landuse-reference.json');
+
+// The generator's landuse palette (tools/generate-minimap.js), named by the meaning it
+// documents for each colour. A sampled pixel takes the NEAREST of these.
+const LAND_CLASS = {
+  solid: [1, 255, 0], // R=1 off-road, G=255 solid: dark pavement
+  apron: [1, 255, 20], // landmark plaza: solid, near-black pavement
+  park: [1, 255, 60], // KLCC park
+  water: [1, 0, 0], // canal trench
+  curb: [70, 255, 220], // sidewalk / curb
+  line: [132, 255, 128], // painted road edge line
+  asphalt: [158, 255, 128], // driving surface
+};
+// ...unless it is farther than this (squared RGB distance, 15 units) from EVERY colour: then it
+// is a blend of two of them made by the generator's 0.8 px blur, and is reported as `blend`
+// rather than attributed to whichever palette colour happens to be nearest (an apron/curb blend
+// is not "park").
+const BLEND_D2 = 225;
+// A footprint's class share may drift this far from the baseline before it is a repaint
+// (0.5 percentage points: the generator is deterministic, this only absorbs rounding).
+const FOOTPRINT_TOL = 0.005;
 
 function arg(name, def) {
   const i = process.argv.indexOf(name);
@@ -102,9 +128,110 @@ function landmarksOf(map) {
   const assets = l.assets || [];
   const out = [];
   for (let i = 0; i < (l.placements || []).length; i += 6) {
-    out.push({ name: assets[l.placements[i]], x: l.placements[i + 1], z: l.placements[i + 3] });
+    out.push({
+      name: assets[l.placements[i]],
+      x: l.placements[i + 1],
+      z: l.placements[i + 3],
+      rotY: l.placements[i + 4],
+      scale: l.placements[i + 5],
+    });
   }
   return out;
+}
+
+function landClass(rgb) {
+  if (!rgb) return null;
+  let best = null;
+  let bestD = Infinity;
+  for (const [name, c] of Object.entries(LAND_CLASS)) {
+    const d = (rgb[0] - c[0]) ** 2 + (rgb[1] - c[1]) ** 2 + (rgb[2] - c[2]) ** 2;
+    if (d < bestD) { bestD = d; best = name; }
+  }
+  return bestD > BLEND_D2 ? 'blend' : best;
+}
+
+// The class mix over a landmark's WHOLE hull footprint: the table's hull box × the placement
+// scale, centred on the placement. rotY 0 samples the exact rectangle; any other yaw samples
+// the square that circumscribes the rotated rectangle, so the result never depends on a
+// rotation convention. -> { samples, classes: { <class>: share } }, or null when the name is
+// not a table landmark with a hull (unmeasurable — the caller fails that closed).
+function footprintClasses(map, land, l) {
+  const row = LM.byName(l.name);
+  if (!row || !Array.isArray(row.hull) || !row.hull.length) return null;
+  const box = row.hull.reduce((b, h) => ({
+    x0: Math.min(b.x0, h[0]), z0: Math.min(b.z0, h[2]), x1: Math.max(b.x1, h[3]), z1: Math.max(b.z1, h[5]),
+  }), { x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity });
+  const s = l.scale === undefined || l.scale === null ? 1 : l.scale;
+  const r = l.rotY
+    ? Math.hypot(Math.max(Math.abs(box.x0), Math.abs(box.x1)) * s, Math.max(Math.abs(box.z0), Math.abs(box.z1)) * s)
+    : null;
+  const wx0 = r ? l.x - r : l.x + box.x0 * s;
+  const wz0 = r ? l.z - r : l.z + box.z0 * s;
+  const wx1 = r ? l.x + r : l.x + box.x1 * s;
+  const wz1 = r ? l.z + r : l.z + box.z1 * s;
+  const tb = map.texture.bounds;
+  const toTex = (x, z) => [
+    Math.round((x - tb.minX) / (tb.maxX - tb.minX) * (land.w - 1)),
+    Math.round((z - tb.minZ) / (tb.maxZ - tb.minZ) * (land.h - 1)),
+  ];
+  const [px0, pz0] = toTex(wx0, wz0);
+  const [px1, pz1] = toTex(wx1, wz1);
+  const counts = {};
+  let n = 0;
+  for (let z = pz0; z <= pz1; z++) {
+    for (let x = px0; x <= px1; x++) {
+      const c = landClass(px(land, x, z));
+      counts[c] = (counts[c] || 0) + 1;
+      n += 1;
+    }
+  }
+  const classes = {};
+  for (const k of Object.keys(counts).sort()) classes[k] = Math.round((counts[k] / n) * 1e4) / 1e4;
+  return { samples: n, classes };
+}
+
+// Classes whose share moved by more than FOOTPRINT_TOL: ["asphalt: 0.38 -> 0.2", ...].
+function footprintDrift(now, want) {
+  const out = [];
+  for (const k of new Set([...Object.keys(now || {}), ...Object.keys(want || {})])) {
+    const a = (want && want[k]) || 0;
+    const b = (now && now[k]) || 0;
+    if (Math.abs(b - a) > FOOTPRINT_TOL) out.push(`${k}: ${a} -> ${b}`);
+  }
+  return out;
+}
+
+// (Re)record the baseline from the maps as they are now: bounds, the centre class and the
+// footprint class mix of every landmark, per tree. Keys come from the LIVE map, so a renamed
+// landmark cannot leave a stale key behind — and the gate fails hard on a missing one anyway.
+function snapshot(trees) {
+  const ref = {
+    why: 'regression baseline of the generator\'s landuse under every landmark footprint: bounds, the class under the footprint centre, and the class mix over the whole hull footprint. Recorded from the committed maps by `node tools/check-minimap-landmarks.js --snapshot`; it is NOT a pre-landmark capture.',
+    recorded: new Date().toISOString().slice(0, 10),
+    notes: [
+      'A pixel\'s class is the nearest of the generator\'s palette colours (solid, apron, park, water, curb, line, asphalt); a pixel that is a blur blend of two of them (farther than 15 RGB units from every colour) is "blend". Shares are rounded to 1e-4.',
+      'Measured 2026-12-05 against the last pre-station landuse (git 39c6fde, before the LRT stations existed), identical in both trees: under each station footprint (55.1 x 37.2 m, 1536 px) 345-348 px (22.5-22.7%) changed from solid ground [1,255,0] to landmark apron [1,255,20], and 47-56% of the 46 / 52 m clearance square around it. Every changed pixel kept R and G (off-road, solid physics): only B moved (0 -> 20 in the apron, at most 15 on blur edges). The footprint centre is road asphalt before and after, and no road-class pixel changed. The apron is generate-minimap.js\'s deliberate "landmark plazas" paint.',
+    ],
+    trees: {},
+  };
+  for (const tree of trees) {
+    const dir = path.join(REPO, 'mods', 'ampang', 'overlay', 'maps', tree);
+    const map = JSON.parse(fs.readFileSync(path.join(dir, 'map.json'), 'utf8'));
+    const land = readPng(path.join(dir, 'landuse.png'));
+    const tb = map.texture.bounds;
+    const landmarks = {};
+    for (const l of landmarksOf(map)) {
+      const tx = Math.round((l.x - tb.minX) / (tb.maxX - tb.minX) * (land.w - 1));
+      const tz = Math.round((l.z - tb.minZ) / (tb.maxZ - tb.minZ) * (land.h - 1));
+      landmarks[l.name] = { landuse: px(land, tx, tz), footprint: footprintClasses(map, land, l) };
+    }
+    ref.trees[tree] = { bounds: map.bounds, landmarks };
+  }
+  fs.writeFileSync(REF_FILE, JSON.stringify(ref, null, 2) + '\n');
+  for (const [tree, t] of Object.entries(ref.trees)) {
+    console.log(`${tree}: ${Object.entries(t.landmarks).map(([n, v]) => `${n} ${v.landuse.join('/')} ${v.footprint ? `${v.footprint.samples}px` : 'NO FOOTPRINT'}`).join(' | ')}`);
+  }
+  console.log(`baseline written -> ${path.relative(REPO, REF_FILE)}`);
 }
 
 // A deterministic fingerprint of just the landmark dots (a square around each projected
@@ -128,11 +255,12 @@ function dotFingerprint(map, img) {
 
 async function main() {
   const trees = String(arg('--trees', 'ampang,metro')).split(',').map((s) => s.trim()).filter(Boolean);
+  if (process.argv.includes('--snapshot')) return snapshot(trees);
   const failures = [];
 
-  // 3. The pre-landmark reference: the landuse class under each footprint must not move.
+  // 3. The recorded baseline: the landuse under every landmark footprint must not move.
   const ref = fs.existsSync(REF_FILE) ? JSON.parse(fs.readFileSync(REF_FILE, 'utf8')) : null;
-  if (!ref) failures.push({ check: 'reference', message: `missing ${path.relative(REPO, REF_FILE)}` });
+  if (!ref) failures.push({ check: 'reference', message: `missing ${path.relative(REPO, REF_FILE)} (record it with: node tools/check-minimap-landmarks.js --snapshot)` });
 
   const report = [];
   for (const tree of trees) {
@@ -152,24 +280,46 @@ async function main() {
       const style = MM.landmarkDotStyle(map, l.name);
       const hit = nearestDot(mini, cx, cy, style.color, 2, 24);
       if (!hit) failures.push({ tree, name: l.name, check: 'dot', message: `no ${style.kind} dot (${style.color}) within 2 px of ${cx},${cy}; found ${px(mini, cx, cy)}` });
-      // Landuse class under the footprint centre. The generator paints landmark aprons as
-      // (1,255,20); roads are (158,255,128) asphalt, (70,255,220) curb, (1,255,0) solid.
+      // 3. The ground a landmark stands on, measured two ways and compared to the baseline:
+      //    the class under the footprint centre, and the class mix over the whole hull
+      //    footprint. No baseline entry is a hard failure, never a skip.
       const tb = map.texture.bounds;
       const tx = Math.round((l.x - tb.minX) / (tb.maxX - tb.minX) * (land.w - 1));
       const tz = Math.round((l.z - tb.minZ) / (tb.maxZ - tb.minZ) * (land.h - 1));
       const cls = px(land, tx, tz);
-      const want = ref && ref.trees && ref.trees[tree] && ref.trees[tree].landmarks && ref.trees[tree].landmarks[l.name];
+      const want = ref && ref.trees && ref.trees[tree] && ref.trees[tree].landmarks ? ref.trees[tree].landmarks[l.name] : null;
       const near = (a, b) => a && b && Math.abs(a[0] - b[0]) <= 3 && Math.abs(a[1] - b[1]) <= 3 && Math.abs(a[2] - b[2]) <= 3;
-      const classOk = !want || near(cls, want.landuse);
-      if (!classOk) failures.push({ tree, name: l.name, check: 'landuse', message: `class ${JSON.stringify(cls)} under the footprint != pre-landmark ${JSON.stringify(want.landuse)} (a landmark repainted the ground)` });
-      rows.push({ name: l.name, kind: style.kind, projected: [cx, cy], dot: hit ? hit.at : null, delta: hit ? hit.d : null, within2px: Boolean(hit), landuse: cls, landuseUnchanged: classOk });
+      let centreOk = false;
+      let footprint = null;
+      let footprintOk = false;
+      if (!want) {
+        failures.push({ tree, name: l.name, check: 'reference', message: `no landuse baseline for "${l.name}" in ${path.relative(REPO, REF_FILE)} — a renamed or new landmark is never skipped; re-record with: node tools/check-minimap-landmarks.js --snapshot` });
+      } else {
+        centreOk = near(cls, want.landuse);
+        if (!centreOk) failures.push({ tree, name: l.name, check: 'landuse', message: `class ${JSON.stringify(cls)} under the footprint centre != baseline ${JSON.stringify(want.landuse)} (a landmark repainted the ground)` });
+        footprint = footprintClasses(map, land, l);
+        if (!footprint) {
+          failures.push({ tree, name: l.name, check: 'footprint', message: `"${l.name}" is not a table landmark with a hull: its footprint cannot be measured` });
+        } else if (!want.footprint) {
+          failures.push({ tree, name: l.name, check: 'reference', message: `the baseline for "${l.name}" has no footprint record (it predates the footprint check); re-record with: node tools/check-minimap-landmarks.js --snapshot` });
+        } else {
+          const moved = footprintDrift(footprint.classes, want.footprint.classes);
+          if (moved.length) failures.push({ tree, name: l.name, check: 'landuseFootprint', message: `class mix under the footprint moved vs baseline: ${moved.join(', ')} (a landmark repainted the ground)` });
+          footprintOk = moved.length === 0;
+        }
+      }
+      rows.push({
+        name: l.name, kind: style.kind, projected: [cx, cy], dot: hit ? hit.at : null, delta: hit ? hit.d : null, within2px: Boolean(hit),
+        landuse: cls, landuseUnchanged: centreOk && footprintOk,
+        centreUnchanged: centreOk, footprint: footprint ? footprint.classes : null, footprintUnchanged: footprintOk,
+      });
     }
 
-    // Bounds: the pre-landmark bounds recorded in the reference, and the live checker.
+    // Bounds: those recorded in the baseline, and the live checker.
     const bounds = map.bounds;
     const refBounds = ref && ref.trees && ref.trees[tree] ? ref.trees[tree].bounds : null;
     const boundsEqual = refBounds ? JSON.stringify(bounds) === JSON.stringify(refBounds) : false;
-    if (!boundsEqual) failures.push({ tree, check: 'bounds', message: `bounds ${JSON.stringify(bounds)} != pre-landmark ${JSON.stringify(refBounds)}` });
+    if (!boundsEqual) failures.push({ tree, check: 'bounds', message: `bounds ${JSON.stringify(bounds)} != baseline ${JSON.stringify(refBounds)}` });
     let mapBoundsExit = null;
     try {
       execFileSync(process.execPath, [path.join(REPO, 'tools', 'check-map-bounds.js'), path.join(dir, 'map.json')], { cwd: REPO, stdio: 'pipe' });
@@ -222,7 +372,7 @@ async function main() {
     failures,
   };
   if (process.argv.includes('--json')) console.log(JSON.stringify(out));
-  else console.log(`${out.verdict} ${report.map((r) => `${r.tree}:${r.landmarks.filter((x) => x.within2px).length}/${r.landmarks.length} dots`).join(' ')} derived=${derived} bounds=${out.boundsEqual} landuse=${out.landuseClassesUnchanged}${ok ? '' : ' — ' + failures.map((f) => `${f.name || f.tree || ''}:${f.check}`).join(', ')}`);
+  else console.log(`${out.verdict} ${report.map((r) => `${r.tree}:${r.landmarks.filter((x) => x.within2px).length}/${r.landmarks.length} dots ${r.landmarks.filter((x) => x.landuseUnchanged).length}/${r.landmarks.length} ground`).join(' ')} derived=${derived} bounds=${out.boundsEqual} landuse=${out.landuseClassesUnchanged}${ok ? '' : ' — ' + failures.map((f) => `${f.name || f.tree || ''}:${f.check}`).join(', ')}`);
   return ok ? 0 : 1;
 }
 

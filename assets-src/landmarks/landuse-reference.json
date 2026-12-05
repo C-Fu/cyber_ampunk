@@ -1,5 +1,10 @@
 {
-  "why": "pre-landmark snapshot: bounds and the landuse class under each footprint",
+  "why": "regression baseline of the generator's landuse under every landmark footprint: bounds, the class under the footprint centre, and the class mix over the whole hull footprint. Recorded from the committed maps by `node tools/check-minimap-landmarks.js --snapshot`; it is NOT a pre-landmark capture.",
+  "recorded": "2026-12-05",
+  "notes": [
+    "A pixel's class is the nearest of the generator's palette colours (solid, apron, park, water, curb, line, asphalt); a pixel that is a blur blend of two of them (farther than 15 RGB units from every colour) is \"blend\". Shares are rounded to 1e-4.",
+    "Measured 2026-12-05 against the last pre-station landuse (git 39c6fde, before the LRT stations existed), identical in both trees: under each station footprint (55.1 x 37.2 m, 1536 px) 345-348 px (22.5-22.7%) changed from solid ground [1,255,0] to landmark apron [1,255,20], and 47-56% of the 46 / 52 m clearance square around it. Every changed pixel kept R and G (off-road, solid physics): only B moved (0 -> 20 in the apron, at most 15 on blur edges). The footprint centre is road asphalt before and after, and no road-class pixel changed. The apron is generate-minimap.js's deliberate \"landmark plazas\" paint."
+  ],
   "trees": {
     "ampang": {
       "bounds": {
@@ -14,63 +19,145 @@
             1,
             255,
             60
-          ]
+          ],
+          "footprint": {
+            "samples": 7546,
+            "classes": {
+              "apron": 0.013,
+              "park": 0.8442,
+              "solid": 0.1429
+            }
+          }
         },
         "twr_klcc_2": {
           "landuse": [
             1,
             255,
             60
-          ]
+          ],
+          "footprint": {
+            "samples": 7546,
+            "classes": {
+              "apron": 0.013,
+              "park": 0.8442,
+              "solid": 0.1429
+            }
+          }
         },
         "twr_kl_tower": {
           "landuse": [
             1,
             255,
             20
-          ]
+          ],
+          "footprint": {
+            "samples": 3721,
+            "classes": {
+              "apron": 0.9237,
+              "solid": 0.0763
+            }
+          }
         },
         "twr_saloma_link": {
           "landuse": [
             158,
             255,
             128
-          ]
+          ],
+          "footprint": {
+            "samples": 5476,
+            "classes": {
+              "apron": 0.5411,
+              "asphalt": 0.2268,
+              "blend": 0.1373,
+              "curb": 0.0694,
+              "line": 0.0002,
+              "solid": 0.0252
+            }
+          }
         },
         "twr_ampang_point": {
           "landuse": [
             70,
             255,
             220
-          ]
+          ],
+          "footprint": {
+            "samples": 8300,
+            "classes": {
+              "apron": 0.4692,
+              "asphalt": 0.2217,
+              "blend": 0.1417,
+              "curb": 0.0908,
+              "line": 0.0005,
+              "solid": 0.0761
+            }
+          }
         },
-        "sign_lrt_cempaka": {
+        "twr_lrt_cempaka": {
           "landuse": [
             158,
             255,
             128
-          ]
+          ],
+          "footprint": {
+            "samples": 1536,
+            "classes": {
+              "apron": 0.2266,
+              "asphalt": 0.3893,
+              "blend": 0.2474,
+              "curb": 0.1354,
+              "line": 0.0013
+            }
+          }
         },
-        "sign_lrt_cahaya": {
+        "twr_lrt_cahaya": {
           "landuse": [
             158,
             255,
             128
-          ]
+          ],
+          "footprint": {
+            "samples": 1536,
+            "classes": {
+              "apron": 0.2266,
+              "asphalt": 0.3893,
+              "blend": 0.2474,
+              "curb": 0.1354,
+              "line": 0.0013
+            }
+          }
         },
-        "sign_lrt_pandan_indah": {
+        "twr_lrt_pandan_indah": {
           "landuse": [
             158,
             255,
             128
-          ]
+          ],
+          "footprint": {
+            "samples": 1536,
+            "classes": {
+              "apron": 0.2266,
+              "asphalt": 0.3893,
+              "blend": 0.2474,
+              "curb": 0.1354,
+              "line": 0.0013
+            }
+          }
         },
         "twr_batu_caves": {
           "landuse": [
             1,
             255,
             20
-          ]
+          ],
+          "footprint": {
+            "samples": 12080,
+            "classes": {
+              "apron": 0.6769,
+              "solid": 0.3231
+            }
+          }
         }
       }
     },
@@ -87,63 +174,145 @@
             1,
             255,
             60
-          ]
+          ],
+          "footprint": {
+            "samples": 7546,
+            "classes": {
+              "apron": 0.013,
+              "park": 0.8442,
+              "solid": 0.1429
+            }
+          }
         },
         "twr_klcc_2": {
           "landuse": [
             1,
             255,
             60
-          ]
+          ],
+          "footprint": {
+            "samples": 7546,
+            "classes": {
+              "apron": 0.013,
+              "park": 0.8442,
+              "solid": 0.1429
+            }
+          }
         },
         "twr_kl_tower": {
           "landuse": [
             1,
             255,
             20
-          ]
+          ],
+          "footprint": {
+            "samples": 3721,
+            "classes": {
+              "apron": 0.9237,
+              "solid": 0.0763
+            }
+          }
         },
         "twr_saloma_link": {
           "landuse": [
             158,
             255,
             128
-          ]
+          ],
+          "footprint": {
+            "samples": 5476,
+            "classes": {
+              "apron": 0.5411,
+              "asphalt": 0.2268,
+              "blend": 0.1373,
+              "curb": 0.0694,
+              "line": 0.0002,
+              "solid": 0.0252
+            }
+          }
         },
         "twr_ampang_point": {
           "landuse": [
             70,
             255,
             220
-          ]
+          ],
+          "footprint": {
+            "samples": 8300,
+            "classes": {
+              "apron": 0.4692,
+              "asphalt": 0.2217,
+              "blend": 0.1417,
+              "curb": 0.0908,
+              "line": 0.0005,
+              "solid": 0.0761
+            }
+          }
         },
-        "sign_lrt_cempaka": {
+        "twr_lrt_cempaka": {
           "landuse": [
             158,
             255,
             128
-          ]
+          ],
+          "footprint": {
+            "samples": 1536,
+            "classes": {
+              "apron": 0.2266,
+              "asphalt": 0.3893,
+              "blend": 0.2474,
+              "curb": 0.1354,
+              "line": 0.0013
+            }
+          }
         },
-        "sign_lrt_cahaya": {
+        "twr_lrt_cahaya": {
           "landuse": [
             158,
             255,
             128
-          ]
+          ],
+          "footprint": {
+            "samples": 1536,
+            "classes": {
+              "apron": 0.2266,
+              "asphalt": 0.3893,
+              "blend": 0.2474,
+              "curb": 0.1354,
+              "line": 0.0013
+            }
+          }
         },
-        "sign_lrt_pandan_indah": {
+        "twr_lrt_pandan_indah": {
           "landuse": [
             158,
             255,
             128
-          ]
+          ],
+          "footprint": {
+            "samples": 1536,
+            "classes": {
+              "apron": 0.2266,
+              "asphalt": 0.3893,
+              "blend": 0.2474,
+              "curb": 0.1354,
+              "line": 0.0013
+            }
+          }
         },
         "twr_batu_caves": {
           "landuse": [
             1,
             255,
             20
-          ]
+          ],
+          "footprint": {
+            "samples": 12080,
+            "classes": {
+              "apron": 0.6769,
+              "solid": 0.3231
+            }
+          }
         }
       }
     }
