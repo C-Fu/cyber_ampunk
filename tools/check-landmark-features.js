@@ -200,28 +200,20 @@ async function checkFeatures(ctx) {
           const t = yBot === yTop ? 0 : (y - yTop) / (yBot - yTop);
           return Math.round(xTop + (xBot - xTop) * t);
         };
-        // Sky colour from frame corners.
-        const cornerPix = [];
-        for (const [cx, cy] of [[5, 5], [img.width - 6, 5], [5, img.height - 6], [img.width - 6, img.height - 6]]) {
-          const o = (cy * img.width + cx) * 4;
-          cornerPix.push([img.data[o], img.data[o + 1], img.data[o + 2]]);
-        }
-        const sky = [0, 1, 2].map((k) => cornerPix.reduce((a, p) => a + p[k], 0) / cornerPix.length);
-        const isTower = (x, y) => {
-          if (x < 0 || x >= img.width || y < 0 || y >= img.height) return false;
+        // Silhouette width by luminance edge from the axis (the shaft is
+        // near-sky in colour distance, so colour-threshold masks measure
+        // cityscape instead; the shaft edge step is the measurable signal).
+        const lumAt = (x, y) => {
           const o = (y * img.width + x) * 4;
-          const d = Math.hypot(img.data[o] - sky[0], img.data[o + 1] - sky[1], img.data[o + 2] - sky[2]);
-          return d > 28;
+          return pixels.luma(img.data[o], img.data[o + 1], img.data[o + 2]);
         };
         const widthAt = (y) => {
           const ax = axisXAt(y);
-          if (!isTower(ax, y)) return 0;
+          if (ax < 2 || ax > img.width - 3) return 0;
+          const grad = (x) => Math.abs(lumAt(x + 2, y) - lumAt(x - 2, y));
           let lo = ax, hi = ax;
-          // Bounded to the axis neighbourhood: an unbounded run measures the
-          // whole cityscape row, not the tower silhouette.
-          while (lo > ax - 45 && isTower(lo - 1, y)) lo--;
-          while (hi < ax + 45 && isTower(hi + 1, y)) hi++;
-          if (hi - lo + 1 > 90) return 0; // runaway background, not silhouette
+          while (lo > ax - 45 && grad(lo) < 14) lo--;
+          while (hi < ax + 45 && grad(hi) < 14) hi++;
           return hi - lo + 1;
         };
         const span = Math.max(1, yBot - yTop);
@@ -244,7 +236,7 @@ async function checkFeatures(ctx) {
           }
         }
         metrics = { wBase, wMid, podW, podFrac: Number(podFrac.toFixed(2)), abovePod, crownLit };
-        pass = wBase >= 1.3 * wMid && podW >= 1.3 * abovePod && crownLit > 20;
+        pass = wBase > 0 && wMid > 0 && podW > 0 && abovePod > 0 && wBase >= 1.3 * wMid && podW >= 1.3 * abovePod && crownLit > 20;
         failedAssertion = pass ? null : 'kl-tower-silhouette';
       }
     }

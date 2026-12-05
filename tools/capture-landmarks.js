@@ -887,7 +887,7 @@ async function main() {
       }
       const cx = p.x + hx * scale;
       const cz = p.z + hz * scale;
-      const frame = signKind
+      let frame = signKind
         ? { distance: Math.max(distance, spanX * 0.75, h * 2.2), height: eyeH, lookHeight: aim, bearing: side }
         : wide
         ? { distance: Math.max(distance, spanX * 0.75, h * 2), height: Math.max(eyeH, h * 0.6), lookHeight: aimWide, bearing: side }
@@ -897,6 +897,14 @@ async function main() {
             lookHeight: aim,
             bearing: side,
           };
+      // Gap closure (VER-03): KL Tower's base is occluded by foreground mass
+      // from the south default framing (wBase measured 0). North-elevated
+      // derived framing (shots.js framing:'north-elevated'): stand north of
+      // the tower, high enough to see over the northern edge city to the base,
+      // far enough for the full 424m shaft + pod + mast in one frame.
+      if (shotsMode && name === 'twr_kl_tower') {
+        frame = { distance: 420, height: 200, lookHeight: 215, bearing: Math.PI };
+      }
       void above;
       try { cam = await focusLandmark(page, { x: cx, y: groundY, z: cz }, frame); } catch (e) { cam = { camera: null, reason: String(e && e.message ? e.message : e) }; }
       if (!cam.camera || cam.camera !== 'found') {

@@ -14,7 +14,7 @@ const SPEC_DT_S = 2.5;
 const LANDMARKS = [
   { id: 'klcc-1', kind: 'landmark', name: 'twr_klcc_1', bearing: 0, label: 'KLCC Tower 1' },
   { id: 'klcc-2', kind: 'landmark', name: 'twr_klcc_2', bearing: 0, label: 'KLCC Tower 2' },
-  { id: 'kl-tower', kind: 'landmark', name: 'twr_kl_tower', bearing: 0, label: 'KL Tower' },
+  { id: 'kl-tower', kind: 'landmark', name: 'twr_kl_tower', bearing: 0, framing: 'north-elevated', label: 'KL Tower' },
   { id: 'saloma', kind: 'landmark', name: 'twr_saloma_link', bearing: 0, label: 'Saloma Link' },
   { id: 'ampang-point', kind: 'landmark', name: 'twr_ampang_point', bearing: 0, label: 'Ampang Point' },
   { id: 'lrt-cempaka', kind: 'landmark', name: 'twr_lrt_cempaka', bearing: 0, label: 'LRT Cempaka' },
