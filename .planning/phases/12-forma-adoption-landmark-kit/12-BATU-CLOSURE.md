@@ -150,3 +150,64 @@ Gates, all re-run on the redeployed build:
    from the south approach. Same re-authoring decision as (1) if they must read in-frame.
 3. The stations' duplicate index stream and Saloma's rotation were explicitly out of
    scope and are untouched.
+
+## 7. Round 2 (2026-12-05, later) — re-authoring decision executed, LANDMARK-05 closed
+
+**Decision:** option (b)+(c) from §6 above — re-author the rainbow onto visible faces;
+the same-triangles constraint was lifted for Batu Caves by the orchestrator.
+
+**Geometry change** (`89e1e81` forma + `5092d55` gap tuning): the six band boxes are now
+full-width stripes across the cave mouth — `box(20.8, 2.4, 1.0)` at `(0,-22.6,zc)`,
+zc = 0.875…8.125 in ascending order (red, orange, gold/yellow, green, blue, purple).
+South face at forma y −23.8 (proud of cave face −22 and pier faces −22.7, embedded 0.6
+into the cave so CSG retains faces; 0.1 clear of the gopuram pylons' north faces), ends
+at x ±10.4 between the jambs (±10.5), stack top 8.625 below the gopuram tiers (z ≥ 9) so
+all six read through the gateway bay from the south. Bands are 1.0 tall on a 1.45 pitch:
+0.45 dark cave-face gaps separate the stripes. The yellow band is its own `StairGold`
+box and joins row 43's count. Statue/gopuram/piers/ridge/town untouched.
+
+**Capture iterations (why the rows changed).** (1) Contiguous bands on the original
+kind-5 rows (60/53/48/49/54): bloom-merged into one white slab in the foot frame.
+(2) All kind-2 counterparts (26/25/18/16/17 + gold 43): blaze gone, green/blue/purple
+read, but red/orange (white base colour) washed salmon and merged. (3) Gapped bands
+with kind-5 red/orange restored: those two stripes blew white-yellow. (4) Final:
+gapped bands, red 26 / orange 25 / green 18 / blue 16 / purple 17 / gold 43 — the frame
+in §Evidence below. Commits: `89e1e81` (forma+data+gate regions), `b8fc9ba` (rebuild,
+1,008 tris contiguous), `5092d55` (gapped forma), `3929db6` (final row choices +
+gate minima), `743c1bf` (rebuild, 1,518 tris), plus this docs commit.
+
+**Before → after (deployed kit.glb).** Drawn tris 1,150 → **1,518** (table in
+`data.js` updated to the measured 1,518; `kit.json` re-measured by the merge).
+Rows `{0:281, 24:256, 43:447, 48:112, 49:40, 54:14}` →
+`{0:480, 24:256, 43:512, 26:52, 25:55, 18:55, 16:55, 17:53}`.
+Per-band emit is balanced (52–55 tris per rainbow row; gold 512 incl. statue/gopuram/
+piers/yellow band). Other eight landmarks (lod0) and measured lod1 nodes: tris, rows
+and row-attributed triangle hashes identical before/after (their `.opt.glb` inputs
+were not rebuilt).
+
+**Gate verdicts.** `check-batu-caves.js` **PASS** (each rainbow row present at the foot
+above its stated minimum — minima are half the measured emit: red 26, orange 27,
+green 27, blue 27, purple 26, gold 256 — gold in statue/gopuram/piers/band_gold
+regions, row 24 town-only ≥ 60, tris = table); `--self-check`: deployed PASS, mutants
+foot→0 / green→0 / gold→0 each FAIL naming the correct row. `build.js` PASS incl.
+`material-rows` (`missing: []`). Full set: verify-gate 10/10, landmarks 9/9 strict,
+pack, minimap, `check:lrt`, `check:landmark-kit` PASS, `check:capture` unmutated.
+
+**Evidence frames (read by the agent).**
+- `landmark-twr_batu_caves-foot.png` (elevated `batu-foot` pose): gold Murugan at right
+  (full figure + spear shaft), gold gopuram tiers + pier posts centre; rainbow stripes
+  between the pylons with green/gold clearest and blue/purple as pale slivers under
+  the tier edge at this height.
+- `landmark-twr_batu_caves-street.png` (same pose, `--close 60:-8:-14:0`, street level;
+  copied from that run's `-foot.png` output which the pose machinery names uniformly):
+  **six stripes countable in ascending order** — bottom→top salmon-red (26),
+  pale orange (25), gold-yellow (43), green (18), pale grey-blue (16), pink (17) —
+  separated by dark gaps, no bloom slab. Statue is partially cropped behind a
+  foreground building at right in this frame (full statue in the elevated frame).
+- Per-colour honesty: purple renders pink ✓; green renders pale lime-green ✓;
+  gold/yellow saturated ✓; blue renders washed pale grey-teal (distinct stripe,
+  weakest hue); orange renders pale pink-orange; red renders salmon. Red↔orange and
+  the washed blue are the residue of the kind-2 white base colour; the alternative
+  (kind-5) blew the same stripes white, which was worse. Order and count are
+  unambiguous in the street frame; on gate PASS + this frame, LANDMARK-05 is recorded
+  passed in `12-VERIFICATION.md` §7.

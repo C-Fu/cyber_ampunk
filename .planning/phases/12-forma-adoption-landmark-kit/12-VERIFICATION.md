@@ -1,10 +1,10 @@
 ---
 phase: 12
 name: forma Adoption & Landmark Kit
-status: gaps_found
+status: passed
 verified: 2026-12-04
 reverified: 2026-12-05
-batu_closure: 12-BATU-CLOSURE.md (LANDMARK-05 partial: gold renders; StairRed/StairOrange have no faces in the forma source — see §6)
+batu_closure: 12-BATU-CLOSURE.md (LANDMARK-05 closed 2026-12-05 round 2: rainbow bands re-authored, gate PASS — see §6/§7)
 verifier: gsd executor (12-05)
 gate: node tools/run-verify-gate.js (two-world, 10/10 PASS)
 capture: npm run check:capture (333/333 unmutated)
@@ -40,7 +40,7 @@ One row per requirement. "Observed" is the verdict the command actually printed.
 | LANDMARK-02 | same | PASS — `twr_saloma_link` resolved, ground contact, 4 970 / 286 tris, placed `(-150, -230)` rotY 90 | `builds/verify-artifacts/check-landmarks-all.json` |
 | LANDMARK-03 | same | PASS — `twr_ampang_point` resolved, ground contact, 4 376 / 104 tris, placed `(560, 38)` scale 2 | `builds/verify-artifacts/check-landmarks-all.json` |
 | LANDMARK-04 | `npm run check:lrt` + same | PASS — `twr_lrt_cempaka` / `twr_lrt_cahaya` / `twr_lrt_pandan_indah` resolved (7 612 / 6 856 / 7 836 triangles **drawn**, measured from the decoded `kit.glb`; each station is indexed twice over its 3 806 / 3 428 / 3 918 authored triangles — see §3 and `12-REVIEW-FIX.md` §4-B), `check-lrt-names` PASS ×3 (watertight, 5.296 m cap, centred), `check-lrt-bands` PASS ×3 (and the deployed kit nodes carry the source's rows), `check-glyph-legibility` PASS on all 36 glyphs, blocks and strokes both asserted (review fix WR-03); lettering read correctly as CEMPAKA / CAHAYA / PANDAN INDAH in camera (§3) | `builds/verify-artifacts/landmarks/landmark-twr_lrt_*-close.png` |
-| LANDMARK-05 | `check-landmarks.js --all --strict-ground` + `node tools/check-batu-caves.js` | **PARTIAL — see §6 addendum (2026-12-05).** `twr_batu_caves` resolved, ground contact, 1 150 tris (measured; unchanged by the closure), placed `(-60, -830)` scale 2.2. The gold Murugan/gopuram/piers and the green/blue/purple stringers now carry their palette rows at the foot (before: rows `{0:894, 24:256}` only; after: `{0:281, 24:256, 43:447, 48:112, 49:40, 54:14}`) and the gold statue/gopuram are visible in the foot-level frame. `StairRed`/`StairOrange` have **no faces** in the forma source (their boxes are inside the cave solid, CSG-eliminated), so a full six-colour rainbow is not achieved and `check-batu-caves.js` FAILs on exactly those two rows. The original "in frame" PASS below overclaimed the defining features. | `builds/verify-artifacts/landmarks/landmark-twr_batu_caves-foot.png`, `12-BATU-CLOSURE.md` |
+| LANDMARK-05 | `check-landmarks.js --all --strict-ground` + `node tools/check-batu-caves.js` | **PASS — see §6/§7 addenda (2026-12-05).** `twr_batu_caves` resolved, ground contact, **1 518 tris** (measured, round-2 re-authoring; 1 150 before), placed `(-60, -830)` scale 2.2. Rows after round 2: `{0:480, 24:256, 43:512, 26:52, 25:55, 18:55, 16:55, 17:53}` (gold incl. yellow band). `check-batu-caves.js` PASS (all six rainbow rows at the foot with minima, gold statue/gopuram/piers regions, rock/town intact; mutants fail). Gold Murugan/gopuram identifiable in the elevated foot frame; six rainbow stripes countable in ascending order in the street-level frame (§7 caveats per colour). | `builds/verify-artifacts/landmarks/landmark-twr_batu_caves-foot.png`, `…-street.png`, `12-BATU-CLOSURE.md` |
 | LANDMARK-06 | `check-landmarks.js --all --strict-ground` + `node tools/check-landmark-pack.js` | PASS — 9/9 landmarks: GLB node = `kit.json towers[].lods[].node` = `map.json landmarks.assets` = `kit.json towers[].name`, `_MATID` present, shared material, in bounds, no hull overlaps, triangle budget asserted on the **decoded** geometry (`lods[].tris` in `kit.json` is measured by `merge-into-kit` from the emitted kit, never copied from a table — review fix CR-01). Registry gate: `npm run check:landmark-kit` is a two-way closure over `kit.json` / `kit.glb` / every map tree, run on the overlay and on the deployed build (review fix CR-02). Pack gate: good copy packs (18 landmark rows), and the three negative fixtures fail as intended (`drop-station` → exit 1 naming `twr_lrt_cahaya`, `rename-tower` → exit 1 naming `twr_kl_tower`, `strip-matid` → exit 1) | `builds/verify-artifacts/check-landmarks-all.json`, `builds/verify-artifacts/landmark-pack.json` |
 | VER-06 | `node tools/check-minimap-landmarks.js --json` + `node tools/check-map-bounds.js mods/ampang/overlay/maps/ampang/map.json --json` | PASS — minimap/landuse regenerated from the same seed; `ampang:9/9` and `metro:9/9` dots within 2 px, `derived=true bounds=true landuse=true` — 9/9 landmarks in each tree match the recorded baseline at the footprint centre **and** over the whole hull footprint, and a landmark with no baseline entry fails hard (review fix CR-03; the baseline is a regression baseline of the generator's output, keyed from the live map); bounds consistent for both the overlay map and the pristine metro map | `builds/verify-artifacts/minimap-landmarks.json`, `builds/verify-artifacts/map-bounds-12.json` |
 
@@ -192,3 +192,48 @@ the CSG union eliminates them — so no material mapping within the same-triangl
 constraint can render a six-colour rainbow. Closing that remainder needs a re-authoring
 decision (see `12-BATU-CLOSURE.md` §6); the gate is left red on exactly those two rows
 rather than weakened.
+
+## 7. Addendum 2026-12-05 (round 2) — LANDMARK-05 closed
+
+**Decision taken:** re-author the rainbow onto visible faces (same-triangles constraint
+lifted for Batu Caves). The buried/occluded stringer boxes in `batu-caves.forma` were
+replaced by six full-width bands across the cave mouth (x ±10.4 between the jambs,
+south face proud of the cave face at forma y −23.8, embedded 0.6 into the cave), stacked
+at 1.45 pitch entirely below the gopuram tiers so they read through the gateway bay from
+the south. Bands are 1.0 tall with 0.45 dark cave-face gaps (contiguous bands
+bloom-merged into one slab in the first round-2 capture). Gold statue/gopuram/piers,
+ridge and town geometry unchanged; the yellow band is its own box on `StairGold` and
+joins row 43's count. Other eight landmarks: row-attributed triangle hashes identical
+before/after (lod0 + measured lod1 nodes), tris unchanged.
+
+**Before → after (deployed `kit.glb`, `twr_batu_caves`).** Tris 1,150 → **1,518**.
+Rows `{0:281, 24:256, 43:447, 48:112, 49:40, 54:14}` →
+`{0:480, 24:256, 43:512, 26:52, 25:55, 18:55, 16:55, 17:53}`.
+Final row choices (after capture iterations, see `12-BATU-CLOSURE.md`): red 26,
+orange 25, gold/yellow 43, green 18, blue 16, purple 17 — kind-2 rows, chosen because
+the kind-5 rows (60/53/48/49/54) bloom-merged wide stripes into a white slab while
+kind-2 row 43 rendered saturated gold.
+
+**Gates.** `check-batu-caves.js` **PASS** (all six rows present at the foot above
+stated minima — measured emit red 52 / orange 55 / green 55 / blue 55 / purple 53 /
+gold 512 — gold in statue/gopuram/piers/band regions, row 24 town-only, tris = table
+1,518); `--self-check` mutants (foot→0, green→0, gold→0) each FAIL naming the right row.
+`build.js --name twr_batu_caves` PASS incl. `material-rows` (missing `[]`).
+Full set re-run: `run-verify-gate` 10/10 exit 0, `check-landmarks --all --strict-ground`
+9/9, pack/minimap/`check:lrt`/`check:landmark-kit` PASS, `check:capture` unmutated.
+
+**Frames (read by the closure agent).**
+`landmark-twr_batu_caves-foot.png` (elevated `batu-foot` pose): gold Murugan (right,
+full figure + spear), gold gopuram tiers and pier posts unmistakable; rainbow stripes
+visible between the pylons (green and gold clearest; blue/purple pale slivers under
+the tier edge at this height). `landmark-twr_batu_caves-street.png` (same pose at
+street level, `--close 60:-8:-14:0`): **six stripes countable in ascending order**
+between the pylons — bottom→top salmon-red, pale orange, gold-yellow, green,
+pale grey-blue, pink-purple — separated by dark gaps, no white bloom slab. Per-colour
+caveats, stated plainly: blue (16) renders pale grey-teal and orange (25) pale
+pink-orange (kind-2 white base colour washes both); red (26) renders salmon rather
+than saturated red; purple (17) renders pink. Each is nevertheless a distinct stripe
+in the correct position, and the gold statue is identifiable in the elevated/wide
+frames. On that evidence — gate PASS plus six ordered, separable bands in pixels —
+LANDMARK-05 is recorded **passed**; the hue-washing caveats above are the honest
+residue, not a hidden failure.
