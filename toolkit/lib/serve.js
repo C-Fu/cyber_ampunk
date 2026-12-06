@@ -211,7 +211,14 @@ const MIME = {
   '.hdr': 'application/octet-stream', '.glb': 'model/binary.gltf', '.gltf': 'model/gltf+json',
   '.ktx2': 'image/ktx2',
   '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.txt': 'text/plain',
+  '.pbf': 'application/octet-stream',
 };
+
+const REPO_ROOT = path.join(__dirname, '..', '..');
+const VIEWER_MOUNTS = [
+  ['/__viewer/', path.join(REPO_ROOT, 'toolkit', 'viewer')],
+  ['/__extract/', path.join(REPO_ROOT, 'mods', 'putrajaya_test', 'extract')],
+];
 
 const WORLDS = new Set(['metro', 'ampang']);
 
@@ -283,6 +290,31 @@ function serve(dirArg, portArg, hostArg, probeArg) {
     // extension test below is what decides "this request is a document".
     const dirSpelling = p === '/' || p.endsWith('/');
     if (dirSpelling) p += 'index.html';
+
+    // Viewer mounts (VIEW-05): two immutable static prefixes resolved
+    // per-request from the normalized path. No pin state is kept here; the
+    // viewer page reads the pointer itself.
+    for (const [prefix, mountRoot] of VIEWER_MOUNTS) {
+      if (p === prefix.slice(0, -1)) p += '/index.html';
+      if (!p.startsWith(prefix)) continue;
+      const rel = p.slice(prefix.length);
+      const mountFile = path.resolve(mountRoot, rel);
+      let mReal = mountRoot;
+      try { mReal = fs.realpathSync.native(mountRoot); } catch { /* mount may not exist yet */ }
+      let mountFileReal = mountFile;
+      try { mountFileReal = fs.realpathSync.native(mountFile); } catch { /* path may not exist yet */ }
+      const inMount = (x) => x === mReal || x.toLowerCase().startsWith(mReal.toLowerCase() + path.sep);
+      if (!inMount(path.resolve(mountFile)) || (fs.existsSync(mountFile) && !inMount(mountFileReal))) { res.writeHead(403); res.end(); return; }
+      fs.readFile(mountFile, (err, data) => {
+        if (err) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('404 ' + p); return; }
+        res.writeHead(200, {
+          'Content-Type': MIME[path.extname(mountFile)] || 'application/octet-stream',
+          'Cache-Control': 'no-store',
+        });
+        res.end(data);
+      });
+      return;
+    }
 
     // The *file* (not the spelling) decides what the request is. On a
     // case-insensitive FS (Windows/macOS) `/INDEX.HTML` reads the same on-disk
