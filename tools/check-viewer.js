@@ -19,7 +19,10 @@
 // exists and contains BSD. serve-fetch — starts toolkit serve programmatically
 // (builds/ampang root; mounts are root-independent) and asserts the viewer
 // shell, controller, vendor files, pin pointer, and features all serve 200
-// with manifest-equal kind counts. style-expressions — static literal
+// with manifest-equal kind counts, plus raw-path traversal probes
+// (%2e%2e, ..%2f, backslash %5c, and dot-segment spellings against both
+// mounts) that must return 403/404 without leaking pin or app signatures
+// (plan 15-05 hardening, T-15-15). style-expressions — static literal
 // assertions over app.js (ramp/source/family colours, frozen-property
 // expressions, glyph template tokens, bbox constants equal to the active
 // manifest within 1e-6, NavigationControl option subset, the
@@ -46,8 +49,14 @@
 //   --self-check runs the parity comparator over an in-memory fixture with
 //   one mutated geometry coordinate and requires the mismatch to be detected
 //   (house negative-fixture law), plus a name-only control that must pass,
-//   plus scan fixtures: a clean string must pass the token scan and a dirty
-//   string must be flagged.
+//   plus per-class scan fixtures run through the SAME scan helpers as the
+//   default run: a clean control must pass, and each injected violation
+//   (hosted-CDN URL, key token, elevation token, second allowlist URL
+//   breaking the count<=1 rule, external fetch argument) must be detected
+//   (plan 15-05). It also evals the honestyPct function extracted from
+//   app.js source in isolation — honestyPct(0,0) must be finite 0,
+//   honestyPct(464,485) must be 95.7, honestyPct(5,10) must be 50
+//   (Advisory 7 denominator guard, T-15-17).
 // Exit codes: 0 pass, 1 a check failed, 2 harness error.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -265,6 +274,56 @@ function constStringLiteral(src, name) {
   return m[3];
 }
 
+// Fetch-argument resolution, shared by the default run and --self-check
+// fixtures (plan 15-05): every fetch( argument must resolve — through its
+// const definition when it is a bare identifier — to a same-origin /__
+// URL, and a template pin URL must start with /__extract/${. Returns the
+// violation labels plus the fetch-call count.
+function fetchArgViolations(text) {
+  const violations = [];
+  const fetchArgs = [...text.matchAll(/fetch\(([^)]*)\)/g)].map((m) => m[1].trim());
+  for (const arg of fetchArgs) {
+    let resolvedFetch = null;
+    if (arg.startsWith("'") || arg.startsWith('"') || arg.startsWith('`')) {
+      resolvedFetch = arg.slice(1);
+    } else if (/^[A-Za-z_$][\w$]*$/.test(arg)) {
+      resolvedFetch = constStringLiteral(text, arg);
+    }
+    if (resolvedFetch === null || !resolvedFetch.startsWith('/__')) {
+      violations.push(`fetch argument ${arg} must resolve to a same-origin /__ URL (got ${resolvedFetch})`);
+    } else if (resolvedFetch.includes('${') && !resolvedFetch.startsWith('/__extract/${')) {
+      violations.push('template pin URL must start with /__extract/${');
+    }
+  }
+  return { violations, count: fetchArgs.length };
+}
+
+// Attribution allowlist accounting, shared by the default run and
+// --self-check fixtures (plan 15-05, Advisory 5 hardened): the copyright
+// URL occurs at most once across the first-party files, never in
+// index.html, and its single app.js occurrence sits inside the
+// customAttribution string span. Violation messages name count/position.
+function allowlistViolations(appPart, htmlPart) {
+  const violations = [];
+  const inApp = countOccurrences(appPart, COPYRIGHT_URL);
+  const inHtml = countOccurrences(htmlPart, COPYRIGHT_URL);
+  const total = inApp + inHtml;
+  if (total > 1) {
+    violations.push(`copyright URL must occur at most once across first-party files (got count ${total}: app.js ${inApp}, index.html ${inHtml})`);
+  }
+  if (inHtml !== 0) {
+    violations.push(`index.html must carry no copyright URL (got ${inHtml}; the single occurrence lives in app.js)`);
+  }
+  if (inApp > 0) {
+    const urlIndex = appPart.indexOf(COPYRIGHT_URL);
+    const attrIndex = appPart.indexOf('customAttribution');
+    if (!(attrIndex !== -1 && urlIndex > attrIndex && urlIndex < attrIndex + 400)) {
+      violations.push(`copyright URL at app.js index ${urlIndex} must sit inside the customAttribution span (anchor index ${attrIndex})`);
+    }
+  }
+  return violations;
+}
+
 // --- Plan 15-04 additions: glyph-coverage enumeration + hand decode. ---
 // Required codepoints are enumerated here from the active pin features (the
 // same rule the generator uses, implemented independently): roads whose
@@ -384,19 +443,70 @@ async function main() {
         `name-only difference must pass masked parity (got: ${control.join('; ')})`);
       mark('fresh-pin-parity-self-check', before);
 
-      // Scan fixtures (house negative-fixture law): the same token scan used
-      // on the real viewer files must pass a clean string and flag a dirty
-      // one carrying injected hosted-CDN, elevation, and external-URL tokens.
+      // Scan fixtures (house negative-fixture law, plan 15-05 completion):
+      // the SAME scan helpers used on the real viewer files must pass clean
+      // controls and flag every injected violation class — hosted-CDN URL,
+      // key token, elevation token (assembled from fragments so check-bake's
+      // offline-scan stays green, Pitfall 7), a second allowlist URL, and
+      // an external fetch argument.
       before = failures.length;
       const cleanFixture = "const u = '/__extract/active.json';\n";
       const cleanViolations = scanViewerText(cleanFixture);
       expect(cleanViolations.length === 0, 'zero-network-scan-self-check',
         `clean scan fixture must pass (got: ${cleanViolations.join('; ')})`);
-      const dirtyFixture = `a '${CDN_TOKENS[0]}example.invalid' b '${ELEVATION_TOKENS[0]}' c 'http://example.invalid/'`;
-      const dirtyViolations = scanViewerText(dirtyFixture);
-      expect(dirtyViolations.length > 0, 'zero-network-scan-self-check',
-        'dirty scan fixture must be flagged by the token scan');
+      const cdnFixture = `const s = 'https://${CDN_TOKENS[0]}example.invalid/x.js';`;
+      expect(scanViewerText(cdnFixture).length > 0, 'zero-network-scan-self-check',
+        'CDN-URL injection fixture must be detected by the token scan');
+      const keyFixture = `const s = 'https://tiles.example.invalid/?${KEY_TOKENS[0]}SECRET';`;
+      expect(scanViewerText(keyFixture).length > 0, 'zero-network-scan-self-check',
+        'key-token injection fixture must be detected by the token scan');
+      const contourFixture = `const s = '${ELEVATION_TOKENS[0]}';`;
+      expect(scanViewerText(contourFixture).length > 0, 'zero-network-scan-self-check',
+        'elevation-token injection fixture must be detected by the token scan');
+      const doubleUrlFixture = `const c = { customAttribution: '<a href="${COPYRIGHT_URL}">a</a> <a href="${COPYRIGHT_URL}">b</a>' };`;
+      expect(allowlistViolations(doubleUrlFixture, '').length > 0, 'zero-network-scan-self-check',
+        'second-copyright-URL fixture must fail the count<=1 allowlist rule');
+      const singleUrlFixture = `const c = { customAttribution: '<a href="${COPYRIGHT_URL}">a</a>' };`;
+      expect(allowlistViolations(singleUrlFixture, '').length === 0, 'zero-network-scan-self-check',
+        'single allowlisted copyright URL inside customAttribution must pass');
+      const extFetchFixture = "fetch('https://example.invalid/data.json');";
+      expect(fetchArgViolations(extFetchFixture).violations.length > 0, 'zero-network-scan-self-check',
+        'external fetch-argument fixture must be detected');
+      const localFetchFixture = "const U = '/__extract/active.json'; fetch(U);";
+      expect(fetchArgViolations(localFetchFixture).violations.length === 0, 'zero-network-scan-self-check',
+        'same-origin fetch fixture must pass fetch-argument resolution');
       mark('zero-network-scan-self-check', before);
+
+      // honestyPct denominator guard (Advisory 7, T-15-17): extract the
+      // pure function source from app.js and eval that source only — app.js
+      // itself is never imported or executed in Node.
+      before = failures.length;
+      let appSrcForHonesty = '';
+      try { appSrcForHonesty = fs.readFileSync(path.join(REPO, 'toolkit', 'viewer', 'app.js'), 'utf8'); } catch { appSrcForHonesty = ''; }
+      const honestyMatch = appSrcForHonesty.match(/export\s+function\s+honestyPct\s*\([^)]*\)\s*\{[\s\S]*?\n\}/);
+      expect(honestyMatch !== null, 'honesty-pct-self-check',
+        'honestyPct function source must be extractable from app.js');
+      let honestyFn = null;
+      if (honestyMatch !== null) {
+        try {
+          const fnSrc = honestyMatch[0].replace(/^export\s+/, '');
+          honestyFn = new Function(`${fnSrc}\nreturn honestyPct;`)();
+        } catch { honestyFn = null; }
+      }
+      expect(typeof honestyFn === 'function', 'honesty-pct-self-check',
+        'extracted honestyPct source must eval to a function');
+      if (typeof honestyFn === 'function') {
+        const v00 = honestyFn(0, 0);
+        expect(v00 === 0 && Number.isFinite(v00), 'honesty-pct-self-check',
+          `honestyPct(0,0) must be finite 0 (got ${v00})`);
+        const vCensus = honestyFn(464, 485);
+        expect(vCensus === 95.7, 'honesty-pct-self-check',
+          `honestyPct(464,485) must be 95.7 (got ${vCensus})`);
+        const vHalf = honestyFn(5, 10);
+        expect(vHalf === 50, 'honesty-pct-self-check',
+          `honestyPct(5,10) must be 50 (got ${vHalf})`);
+      }
+      mark('honesty-pct-self-check', before);
     } else {
       // fresh-pin-parity: active pin vs historical pin, road name masked.
       let before = failures.length;
@@ -569,6 +679,29 @@ async function main() {
             expect(glyphRes.body.length > 0, 'serve-fetch',
               `GET ${glyphUrl} must return a non-empty body`);
           }
+          // Traversal probes (T-15-15, plan 15-05): raw-path spellings sent
+          // verbatim — http.request path is NOT canonicalised client-side,
+          // so the server sees exactly what an attacker would send. Each
+          // spelling must return 403/404 AND leak neither the pin-pointer
+          // signature (the active pin name / "pin" key) nor the app.js
+          // signature (setWorkerUrl) in its body.
+          const traversalProbes = [
+            '/__viewer/%2e%2e/extract/active.json',
+            '/__viewer/..%2fextract%2factive.json',
+            '/__extract/../viewer/app.js',
+            '/__extract/%2e%2e/viewer/app.js',
+            '/__viewer%5c..%5cextract%5cactive.json',
+            '/__viewer/glyphs/system-sans/../../active.json',
+          ];
+          for (const probePath of traversalProbes) {
+            const probeRes = await rawGet(port, probePath);
+            expect(probeRes.status === 403 || probeRes.status === 404, 'serve-fetch',
+              `traversal probe ${probePath} must return 403/404 (got ${probeRes.status})`);
+            const leakedPin = activePin !== '' && probeRes.body.includes(activePin);
+            const leakedSig = probeRes.body.includes('"pin"') || probeRes.body.includes('setWorkerUrl');
+            expect(!leakedPin && !leakedSig, 'serve-fetch',
+              `traversal probe ${probePath} must not leak pin/app content signatures`);
+          }
         }
       } catch (e) {
         expect(false, 'serve-fetch', `serve-fetch raised: ${e && e.message ? e.message : e}`);
@@ -700,30 +833,13 @@ async function main() {
       expect(appViolations.length === 0, 'zero-network-scan', `app.js scan violations: ${appViolations.join('; ')}`);
       const htmlViolations = scanViewerText(htmlText);
       expect(htmlViolations.length === 0, 'zero-network-scan', `index.html scan violations: ${htmlViolations.join('; ')}`);
-      const urlCountTotal = countOccurrences(appText, COPYRIGHT_URL) + countOccurrences(htmlText, COPYRIGHT_URL);
-      expect(urlCountTotal <= 1, 'zero-network-scan', `copyright URL must occur at most once across first-party files (got ${urlCountTotal})`);
-      const urlIndex = appText.indexOf(COPYRIGHT_URL);
-      const attrIndex = appText.indexOf('customAttribution');
-      expect(urlCountTotal === 0 || (attrIndex !== -1 && urlIndex > attrIndex && urlIndex < attrIndex + 400),
-        'zero-network-scan', 'copyright URL must sit inside the customAttribution string span');
-      expect(countOccurrences(htmlText, COPYRIGHT_URL) === 0, 'zero-network-scan',
-        'index.html must carry no copyright URL (the single occurrence lives in app.js)');
-      const fetchArgs = [...appText.matchAll(/fetch\(([^)]*)\)/g)].map((m) => m[1].trim());
-      expect(fetchArgs.length >= 2, 'zero-network-scan', `expected at least two fetch calls (got ${fetchArgs.length})`);
-      for (const arg of fetchArgs) {
-        let resolvedFetch = null;
-        if (arg.startsWith("'") || arg.startsWith('"') || arg.startsWith('`')) {
-          resolvedFetch = arg.slice(1);
-        } else if (/^[A-Za-z_$][\w$]*$/.test(arg)) {
-          resolvedFetch = constStringLiteral(appText, arg);
-        }
-        expect(resolvedFetch !== null && resolvedFetch.startsWith('/__'), 'zero-network-scan',
-          `fetch argument ${arg} must resolve to a same-origin /__ URL (got ${resolvedFetch})`);
-        if (resolvedFetch !== null && resolvedFetch.includes('${')) {
-          expect(resolvedFetch.startsWith('/__extract/${'), 'zero-network-scan',
-            'template pin URL must start with /__extract/${');
-        }
-      }
+      const allowlistProblems = allowlistViolations(appText, htmlText);
+      expect(allowlistProblems.length === 0, 'zero-network-scan',
+        `attribution allowlist violations: ${allowlistProblems.join('; ')}`);
+      const fetchScan = fetchArgViolations(appText);
+      expect(fetchScan.count >= 2, 'zero-network-scan', `expected at least two fetch calls (got ${fetchScan.count})`);
+      expect(fetchScan.violations.length === 0, 'zero-network-scan',
+        `fetch-argument violations: ${fetchScan.violations.join('; ')}`);
       expect(appText.includes("setWorkerUrl('./vendor/maplibre-gl-worker.mjs')"), 'zero-network-scan',
         'worker must be wired to the vendored relative path');
       expect(appText.includes('{fontstack}') && appText.includes('{range}'), 'zero-network-scan',
