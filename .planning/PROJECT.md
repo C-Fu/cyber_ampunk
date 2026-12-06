@@ -6,7 +6,7 @@ A modding project for the captured "Threejs-Punk Drive" cyberpunk driving game (
 
 ## Core Value
 
-Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the captured game build — the map must load and be playable in the existing game without rebuilding it; map/content changes stay data-driven (the one exception is the guarded, revertible D-16 train-animator splice in the overlay entry).
+Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the captured game build — the map must load and be playable in the existing game without rebuilding it; map/content changes stay data-driven (exceptions are guarded, revertible overlay-entry splices only: the D-16 train animator and the v2.1 world-routing splice; the capture stays byte-pristine).
 
 ## Current State
 
@@ -100,7 +100,7 @@ Carried v2.0 candidates (deferred, not in v2.1 scope): moving train colliders; M
 - Detailed cyberpunk 3D models for putrajaya_test (landmark meshes, neon signage, street props, traffic) — v2.1 uses cyberpunk *colours on plain polygons* only; authored detail is a later milestone
 - Live tile streaming / API-key TileJSON in the shipped viewer or game world — data is baked to a pinned offline extract (captured build must run with zero network)
 - Import-a-location UI / geocoder (type a place → world) — v2.1 generator is parameterized by center/bbox; the creation-tool UI is the future milestone it enables
-- Patching the game's minified bundle logic beyond the single guarded D-16 splice — map/content changes go through data + assets (kit.glb, map.json); the train animator (`tools/patch-train-animator.js`) is the one exception: overlay-entry only, `--check`/`--revert`, `?notrains` kill switch, capture byte-pristine
+- Patching the game's minified bundle logic beyond the guarded overlay-entry splices — map/content changes go through data + assets (kit.glb, map.json); the train animator (`tools/patch-train-animator.js`, D-16) and the v2.1 world-routing splice (`Rm`, Shape B) are the exceptions: overlay-entry only, anchor counted, `--check`/`--revert`, capture byte-pristine. Shape A (per-world builds, zero splice) was considered in v2.1 research and rejected by the user in favour of one title shell with three worlds; the pristine `builds/metro` is not promised the new world
 - New missions/dialogue/NPC content — deferred beyond v2.0; v2.0 shipped boot flow + map visuals only
 - Vehicle mods (Malaysian liveries, custom car rigs) — deferred beyond v2.0
 - Rewriting existing metro mission/sigil lore into KL flavour — deferred
@@ -131,7 +131,7 @@ Carried v2.0 candidates (deferred, not in v2.1 scope): moving train colliders; M
 - **Fragility**: Hashed filenames and WASM decoders are version-pinned; a future live-site rebuild invalidates bundle-derived knowledge — docs must record bundle offsets/names alongside semantic meaning.
 - **Performance (v2.0)**: Map v2 additions must stay within the captured build's draw-call budget — the title screen must not pay for world loading, and new kit pieces use instancing + KTX2 or GLB PBR.
 - **Tooling license**: forma is GPL-3.0 — used as a dev/build tool only; nothing from it is redistributed inside the game build.
-- **Bundle boundary (amended by D-16)**: the captured build in `captures/live/` is never modified. The sole bundle-logic change is the guarded, revertible train-animator splice in the overlay entry (`tools/patch-train-animator.js` with `--check`/`--revert`; `?notrains` kill switch), authorized to supersede the earlier no-patch rule for train motion only.
+- **Bundle boundary (amended by D-16, extended by v2.1 Shape B)**: the captured build in `captures/live/` is never modified. Bundle-logic changes exist only as guarded, revertible splices in the overlay entry: the train-animator splice (`tools/patch-train-animator.js` with `--check`/`--revert`; `?notrains` kill switch) and the v2.1 world-routing `Rm` splice (`tools/patch-worlds.js` with `--check`/`--revert`, anchor counted before write), which supersede the earlier no-patch rule for train motion and world selection only. Research measured that a third world in one build is impossible by data alone (hardcoded map root), so the routing splice is the recorded Shape B decision.
 
 ## Key Decisions
 
@@ -153,6 +153,7 @@ Carried v2.0 candidates (deferred, not in v2.1 scope): moving train colliders; M
 | Per-adapter perf ceilings (schema 2, tamper-refusing recompute) | Intel and NVIDIA frames are not comparable; one shared ceiling would be fiction on one side | ✓ Good — Intel (`intel/gen-9`) + NVIDIA (`nvidia/ampere`) entries; unknown adapter fails closed until re-recorded |
 | D-16: guarded bundle splice for train motion (supersedes D-12 no-patch rule) | No stateless data path animates a new instance; user authorized revisiting D-12 | ✓ Good — motion measured (centroidDx 42px, 3.89 m/s); limitation: colliders static |
 | Never weaken a gate to ship — record the gap, fix the contract (tree D-10b) | Pack landmark gate rejected the non-landmark `twr_tree`; weakening it would devalue every other gate | ✓ Good — trees shipped later via the `byName`/`extraByName` split with pack green |
+| v2.1 routing Shape B: one title shell, three worlds via guarded overlay `Rm` splice | Research measured the map root is hardcoded (`Rm`); data alone cannot add a third world to one build — per-world-builds Shape A rejected by user | — Pending (Phase-16 spike measures splice surface; capture stays pristine) |
 
 ## Evolution
 
