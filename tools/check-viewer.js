@@ -407,7 +407,7 @@ function enumerateRequiredCodepoints(features) {
     const p = f && f.properties ? f.properties : {};
     if (p.kind !== 'road') continue;
     if (!DRIVABLE_CLASSES.has(parentClass(p.class))) continue;
-    if (typeof p.name !== 'string' || p.name.trim() === '') continue;
+    if (typeof p.name !== 'string' || p.name === '') continue;
     for (const ch of p.name) required.add(ch.codePointAt(0));
   }
   return required;
@@ -1107,6 +1107,11 @@ async function main() {
             stacks = null;
           }
           if (stacks === null) continue;
+          const bucketMatch = bucketName.match(/^(\d+)-(\d+)$/);
+          expect(bucketMatch !== null, 'glyph-coverage',
+            `glyph bucket ${bucketFile} filename must be a numeric start-end range`);
+          const bucketStart = bucketMatch ? Number(bucketMatch[1]) : 0;
+          const bucketEnd = bucketMatch ? Number(bucketMatch[2]) : -1;
           expect(stacks.length === 1, 'glyph-coverage',
             `glyph bucket ${bucketFile} must contain exactly one fontstack (got ${stacks.length})`);
           for (const stack of stacks) {
@@ -1121,8 +1126,14 @@ async function main() {
               expect(!decodedIds.has(glyph.id), 'glyph-coverage',
                 `glyph id ${glyph.id} is duplicated across shipped buckets`);
               decodedIds.add(glyph.id);
+              if (bucketMatch !== null) {
+                expect(glyph.id >= bucketStart && glyph.id <= bucketEnd, 'glyph-coverage',
+                  `glyph id ${glyph.id} must lie inside its bucket range ${bucketName} (IN-05)`);
+              }
               if (glyph.id === 0x20) {
                 spaceAdvance = glyph.advance;
+                expect(glyph.bitmapLength === 0 && glyph.width === 0 && glyph.height === 0 && glyph.advance > 0, 'glyph-coverage',
+                  `space glyph must carry an empty zero-size bitmap with advance > 0 (got bitmap ${glyph.bitmapLength}, ${glyph.width}x${glyph.height}, advance ${glyph.advance}) (IN-05)`);
               } else {
                 expect(glyph.width > 0 && glyph.height > 0 && glyph.advance > 0, 'glyph-coverage',
                   `non-space glyph id ${glyph.id} must carry positive width/height/advance (got ${glyph.width}/${glyph.height}/${glyph.advance})`);
