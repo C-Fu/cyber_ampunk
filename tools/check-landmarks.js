@@ -132,6 +132,10 @@ async function readKit(glbPath) {
       let referenced = 0;
       let minY = Infinity;
       let maxY = -Infinity;
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
       for (const p of n.getMesh().listPrimitives()) {
         const a = p.getAttribute('POSITION');
         const idx = p.getIndices();
@@ -146,12 +150,16 @@ async function readKit(glbPath) {
           referenced += a.getCount();
         }
         for (let i = 0; i < a.getCount(); i++) {
-          const y = a.getElement(i, [])[1];
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
+          const e = a.getElement(i, []);
+          if (e[0] < minX) minX = e[0];
+          if (e[0] > maxX) maxX = e[0];
+          if (e[1] < minY) minY = e[1];
+          if (e[1] > maxY) maxY = e[1];
+          if (e[2] < minZ) minZ = e[2];
+          if (e[2] > maxZ) maxZ = e[2];
         }
       }
-      out = Number.isFinite(minY) && Number.isFinite(maxY) ? { tris, verts, referenced, minY, maxY } : null;
+      out = Number.isFinite(minY) && Number.isFinite(maxY) ? { tris, verts, referenced, minY, maxY, minX, maxX, minZ, maxZ } : null;
     }
     cache.set(nodeName, out);
     return out;
@@ -330,6 +338,34 @@ async function mainAsync() {
           const lowest = lowestLod;
           groundContact = lowest >= groundY - groundTol && lowest <= groundY + groundTol;
           if (!groundContact) failures.push({ name, check: 'groundContact', message: `lowest point lands at y=${lowest.toFixed(3)} (want groundY ${groundY} ± ${groundTol}); per-LOD ${lodLowest.map((v) => v.toFixed(2)).join(',')}` });
+        }
+
+        // Hull footprint vs decoded geometry (browser report 2026-12-06: twr_klcc_2's
+        // hull carried a podium box its shaft-only mesh doesn't have — a 42 m
+        // invisible wall beside the real podium). The bundle builds colliders from
+        // hull × placement, so a hull larger than the mesh is a wall you can hit
+        // where nothing is drawn. Hull must sit inside the lod0 geometry footprint
+        // (+0.75 m tolerance); geometry may lead the hull by ≤3.5 m (scenery tips).
+        if (hull) {
+          const ext0 = kitGlb.node(lods[0].node);
+          if (!ext0) {
+            failures.push({ name, check: 'hullFootprint', message: `could not decode "${lods[0].node}" for hull comparison` });
+          } else {
+            const gMinX = ext0.minX * num(lod0Node.scale, 0, 1) + num(lod0Node.translation, 0, 0);
+            const gMaxX = ext0.maxX * num(lod0Node.scale, 0, 1) + num(lod0Node.translation, 0, 0);
+            const gMinZ = ext0.minZ * num(lod0Node.scale, 2, 1) + num(lod0Node.translation, 2, 0);
+            const gMaxZ = ext0.maxZ * num(lod0Node.scale, 2, 1) + num(lod0Node.translation, 2, 0);
+            const hMinX = Math.min(...tower.hull.map((h) => h[0]));
+            const hMaxX = Math.max(...tower.hull.map((h) => h[3]));
+            const hMinZ = Math.min(...tower.hull.map((h) => h[2]));
+            const hMaxZ = Math.max(...tower.hull.map((h) => h[5]));
+            if (hMinX < gMinX - 0.75 || hMaxX > gMaxX + 0.75 || hMinZ < gMinZ - 0.75 || hMaxZ > gMaxZ + 0.75) {
+              failures.push({ name, check: 'hullFootprint', message: `hull footprint x[${hMinX}..${hMaxX}] z[${hMinZ}..${hMaxZ}] exceeds geometry x[${gMinX.toFixed(1)}..${gMaxX.toFixed(1)}] z[${gMinZ.toFixed(1)}..${gMaxZ.toFixed(1)}] by >0.75m — invisible collider` });
+            }
+            if (gMinX < hMinX - 3.5 || gMaxX > hMaxX + 3.5 || gMinZ < hMinZ - 3.5 || gMaxZ > hMaxZ + 3.5) {
+              failures.push({ name, check: 'hullCoverage', message: `geometry footprint x[${gMinX.toFixed(1)}..${gMaxX.toFixed(1)}] z[${gMinZ.toFixed(1)}..${gMaxZ.toFixed(1)}] extends >3.5m beyond hull x[${hMinX}..${hMaxX}] z[${hMinZ}..${hMaxZ}] — visible mesh with no collider` });
+            }
+          }
         }
 
         // Bounds: the placed footprint must be inside bounds ± 20 m. A `mountain` is a

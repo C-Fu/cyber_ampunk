@@ -85,10 +85,14 @@ const KLCC_TOWERS = [
     source: 'twr_klcc_2',
     model: 'klcc_towers',
     sourceNode: 'twr_klcc_2',
-    width: 95,
-    depth: 75,
+    // Mesh is the shaft ONLY (model x 6.5..28.5, z -11..11 — measured from the
+    // deployed GLB node transform; the podium slab lives in twr_klcc_1's mesh).
+    // The old hull added a full podium box here: a 42 m invisible wall east of
+    // the real podium (browser report 2026-12-06). Hull = shaft box only.
+    width: 22,
+    depth: 22,
     height: 150,
-    hull: [[-47.5, 0, -37.5, 47.5, 8, 37.5], [6.5, 0, -11, 28.5, 150, 11]],
+    hull: [[6.5, 0, -11, 28.5, 150, 11]],
     lods: [
       { node: 'twr_klcc_2', tris: 140 },
       { node: 'twr_klcc_2_lod1', tris: 28 },
@@ -294,7 +298,7 @@ const LANDMARKS = [
     width: 96,
     depth: 64,
     height: 73.5,
-    hull: [[-24, 0, -32, 24, 26.4, 26]],
+    hull: [[-24, 0, -22, 24, 20.5, 16]],
     lods: [
       { node: 'twr_ampang_point', tris: 5440 },
       { node: 'twr_ampang_point_lod1', tris: 456 },
