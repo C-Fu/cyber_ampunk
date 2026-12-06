@@ -91,7 +91,14 @@ Research (`SUMMARY.md`) suggested four phases (14 bake+geo, 15 viewer, 16 genera
   3. Player spawns deterministically on a real drivable road — long, straight, land-side, inside the bbox, heading respecting `oneway`, never on a bridge segment or roundabout — with the chosen way recorded and spawn-to-road distance ≈ 0 measured
   4. Player can pick PUTRAJAYA_TEST from the same title shell and boot the new world in the one build: directory, `map.json.name`, `data-world`, and URL world all read `putrajaya_test`, delivered by the guarded overlay `Rm` splice (unique anchor counted before write, `node --check`, `--check`/`--revert` tooling; the routing spike measuring the actual `Rm` string opens this phase as a recorded go/no-go gate), and the three-world allowlist is single-sourced across serve, serve-contract, deploy, verify, and shell
   5. Parameterising the landuse/minimap rasteriser leaves Ampang output byte-stable (existing Ampang hashes and minimap/landmark checks unchanged and green); after all splice tooling runs, `captures/live/` is byte-pristine (333/333) and reverting the routing splice restores the overlay entry byte-identically (recorded hashes)
-**Plans**: TBD
+**Plans**: 5 plans
+
+Plans:
+- [ ] 16-01-PLAN.md — Routing spike go/no-go (16-SPIKE-RECORD.md), guarded Rm splice tooling, single-sourced worlds allowlist
+- [ ] 16-02-PLAN.md — Rasteriser parameterisation with legacy-identical defaults, Ampang byte-stability scaffold check, sharp declaration
+- [ ] 16-03-PLAN.md — generate-world verb: roads graph (SNAP_TOL 2.0, same-layer splits), deterministic spawn, square bounds, frozen generation-record sidecar
+- [ ] 16-04-PLAN.md — deployThreeWorld (pristine-metro sourcing), third title card per UI-SPEC, game-camera still capture
+- [ ] 16-05-PLAN.md — Full check-putrajaya-world + --self-check negatives, title-layout backstops, CDP boot/walk/drive/select proof + regression
 
 ### Phase 17: Building Fillers & Parameterization Proof
 **Goal**: Player drives among collidable building boxes faithfully occupying the extracted footprints at resolved heights, and the maintainer has proof the pipeline is parameterized rather than Putrajaya-only
