@@ -679,6 +679,18 @@ async function main() {
             expect(glyphRes.body.length > 0, 'serve-fetch',
               `GET ${glyphUrl} must return a non-empty body`);
           }
+          // NUL-byte probes (CR-01): a decoded %00 must be rejected with 400
+          // on both the mount and build-root branches, and the server must
+          // survive to answer the next request (pre-fix it threw
+          // synchronously inside the handler and killed the process).
+          for (const nulPath of ['/__viewer/%00', '/%00.js']) {
+            const nulRes = await rawGet(port, nulPath);
+            expect(nulRes.status === 400, 'serve-fetch',
+              `NUL probe ${nulPath} must return 400 (got ${nulRes.status})`);
+          }
+          const afterNul = await rawGet(port, '/__viewer/');
+          expect(afterNul.status === 200, 'serve-fetch',
+            `server must survive the NUL probes (GET /__viewer/ after got ${afterNul.status})`);
           // Traversal probes (T-15-15, plan 15-05): raw-path spellings sent
           // verbatim — http.request path is NOT canonicalised client-side,
           // so the server sees exactly what an attacker would send. Each

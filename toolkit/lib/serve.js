@@ -278,6 +278,13 @@ function serve(dirArg, portArg, hostArg, probeArg) {
       res.end('bad path');
       return;
     }
+    // A decoded NUL (%00) would make the fs calls below throw synchronously
+    // and kill the process; reject it before any path or fs use (CR-01).
+    if (p.includes('\0')) {
+      res.writeHead(400, { 'Content-Type': 'text/plain' });
+      res.end('bad path');
+      return;
+    }
     // Canonicalise the request path before it is used for any decision, so every
     // spelling that reaches the same file gets the same treatment (CR-01):
     // decode once (above), backslashes → '/', posix-normalise (collapses `./`,
