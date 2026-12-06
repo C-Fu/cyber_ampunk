@@ -1,0 +1,234 @@
+{
+  "pin": "2026-12-06T150400Z__pbf",
+  "source": "geofabrik-osmium-pbf",
+  "pathTaken": "pbf",
+  "tilejsonUrl": "",
+  "tilejsonVersion": "",
+  "tileVersionSegment": "",
+  "tileUrlTemplate": "",
+  "fetchedAt": "2026-12-06T15:04:00.949Z",
+  "center": {
+    "lat": 2.934,
+    "lon": 101.681
+  },
+  "bbox": {
+    "west": 101.67019399067402,
+    "south": 2.9250067963627546,
+    "east": 101.69180600932597,
+    "north": 2.9429932036372457
+  },
+  "bboxM": {
+    "w": 2400,
+    "h": 2000
+  },
+  "zoom": 14,
+  "origin": {
+    "lat0": 2.934,
+    "lon0": 101.681
+  },
+  "projection": {
+    "model": "equirectangular-sphere",
+    "R": 6371008.8,
+    "mPerDegLat": 111195.08023353292,
+    "mPerDegLon": 111049.32115086148,
+    "quantizationMPerUnit": 0.5957149805770834
+  },
+  "tiles": [],
+  "pbfArtifact": {
+    "file": "raw/window.geojson",
+    "bytes": 906541,
+    "sha256": "f22c96ab5dbbe87dfbbf34e4a22ddc58d71ffa2e2b21f475ed5ae6a90dadc1d1"
+  },
+  "heightResolver": {
+    "defaultM": 5,
+    "clamp": [
+      3,
+      300
+    ],
+    "levelsFactorM": 3.66,
+    "lockedFrom": "toolkit/lib/geo/heights.js census-locked constants",
+    "quarantined": 464
+  },
+  "widthTable": {
+    "motorway": {
+      "width": 20,
+      "type": "boulevard"
+    },
+    "trunk": {
+      "width": 16,
+      "type": "boulevard"
+    },
+    "primary": {
+      "width": 14,
+      "type": "avenue"
+    },
+    "secondary": {
+      "width": 11,
+      "type": "avenue"
+    },
+    "tertiary": {
+      "width": 9,
+      "type": "street"
+    },
+    "minor": {
+      "width": 8,
+      "type": "street"
+    },
+    "residential": {
+      "width": 8,
+      "type": "street"
+    },
+    "unclassified": {
+      "width": 8,
+      "type": "street"
+    },
+    "service": {
+      "width": 4,
+      "type": "street"
+    }
+  },
+  "thresholds": {
+    "artifactTolerancePct": 1,
+    "droppedFailPct": 2,
+    "droppedWarnPct": 0.5
+  },
+  "scan": {
+    "denominator": 4980,
+    "affected": 378,
+    "affectedPct": 7.590361,
+    "perDetector": {
+      "straightCut": 17,
+      "sliver": 2,
+      "duplicate": 288,
+      "truncated": 352
+    },
+    "stitched": 1012,
+    "residualSplits": 398,
+    "duplicatesRemoved": 244,
+    "pathDecision": "pbf",
+    "tolerancePct": 1
+  },
+  "counts": {
+    "buildings": 485,
+    "roads": 1442,
+    "water": 4,
+    "roadsByClass": {
+      "motorway": 6,
+      "trunk": 0,
+      "primary": 67,
+      "secondary": 122,
+      "tertiary": 180,
+      "minor": 0,
+      "service": 640,
+      "residential": 130,
+      "unclassified": 52,
+      "path": 15,
+      "track": 0,
+      "rail": 0,
+      "transit": 0,
+      "ferry": 0,
+      "pier": 0,
+      "bridge": 0,
+      "construction": 2,
+      "other": 228
+    },
+    "drivableRoads": 1197,
+    "roundabouts": {
+      "count": 12,
+      "method": "closed-ring-proxy"
+    },
+    "oneway": 670,
+    "tunnels": 6,
+    "bridges": 28,
+    "heights": {
+      "measured": 7,
+      "levels": 14,
+      "default": 464,
+      "tileCertain": 0,
+      "tileSuspectDefault5m": 0,
+      "quarantined": 464,
+      "clamped": 0,
+      "histogramTop": [
+        [
+          5,
+          464
+        ],
+        [
+          29,
+          4
+        ],
+        [
+          76.86,
+          4
+        ],
+        [
+          7.32,
+          3
+        ],
+        [
+          10.98,
+          3
+        ],
+        [
+          43.92,
+          2
+        ],
+        [
+          18.3,
+          1
+        ],
+        [
+          20,
+          1
+        ],
+        [
+          36.6,
+          1
+        ],
+        [
+          84,
+          1
+        ]
+      ]
+    },
+    "validity": {
+      "ok": 485,
+      "repaired": 0,
+      "windingFixed": 0,
+      "dedupedPoints": 0,
+      "holesDropped": 0,
+      "ringClosed": 0,
+      "holeCrossingShell": 0,
+      "multipolygonFeatures": 0,
+      "dropped": 2,
+      "preValidityDroppedBuildings": 0,
+      "clippedHolesDropped": 0,
+      "droppedPct": 0.41067761806981523,
+      "droppedIdsSample": [
+        371135435,
+        610066995
+      ]
+    },
+    "dissolve": {
+      "duplicatesRemoved": 0,
+      "stitched": 0,
+      "residualSplits": 0,
+      "polygonRoadsNormalized": 38,
+      "vanishedBuildings": 0,
+      "vanishedRoads": 0,
+      "vanishedWater": 0
+    },
+    "clippedAtBboxEdge": {
+      "buildings": 42,
+      "roads": 138
+    },
+    "waterAreaM2": 15504.43,
+    "hide3dBuildings": 0
+  },
+  "attribution": "© OpenStreetMap contributors (ODbL) — https://www.openstreetmap.org/copyright",
+  "featuresSha256": "94b0322ab95ee84ef4a10be884aaff5a2f81558a79d14bf68bdb9a35c8683b59",
+  "software": {
+    "node": "v26.13.1",
+    "verb": "bake-extract"
+  }
+}

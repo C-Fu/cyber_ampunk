@@ -1,24 +1,25 @@
 {
   "denominator": 4980,
-  "affected": 699,
-  "affectedPct": 14.0361,
+  "affected": 378,
+  "affectedPct": 7.590361,
   "perDetector": {
     "straightCut": 17,
     "sliver": 2,
-    "duplicate": 615,
+    "duplicate": 288,
     "truncated": 352
   },
   "stitched": 1012,
   "residualSplits": 398,
-  "duplicatesRemoved": 240,
+  "duplicatesRemoved": 244,
   "containmentRemoved": 206,
   "pathDecision": "pbf",
   "tolerancePct": 1,
-  "recordedFromPin": "2026-12-06T101444Z__pbf",
+  "recordedFromPin": "2026-12-06T150400Z__pbf",
   "supersedes": [
-    "2026-12-06T095124Z__pbf"
+    "2026-12-06T095124Z__pbf",
+    "2026-12-06T101444Z__pbf"
   ],
-  "recordedAt": "2026-12-06T09:52:10.658Z",
+  "recordedAt": "2026-12-06T15:04:00.949Z",
   "prerequisites": {
     "osmiumVersion": "osmium version 1.19.1",
     "pbfFilePath": "C:\\Users\\C-Fu\\AppData\\Local\\Temp\\opencode\\bake14-pbf\\malaysia-singapore-brunei-latest.osm.pbf",
@@ -26,5 +27,5 @@
     "resolution": "osmium",
     "installNotes": "winget install osmium-tool.osmium failed (No package found matching input criteria, exit -1978335212) and choco install osmium failed (package not found); installed osmium-tool 1.19.1 from conda-forge via a micromamba bootstrap (win-64) into a user-local temp env outside the repo and prepended its Library/bin to PATH for the live bake. Geofabrik file downloaded with curl -O into the same temp scratch outside the repo before the live bake."
   },
-  "why": "Tile scan of 4980 dissolved buildings+roads across the 12 fetched tiles found 699 artifact-affected features (14.0361%, perDetector straightCut 17, sliver 2, duplicate 615, truncated 352), exceeding the pre-recorded 1 percent tolerance, so the whole window switched in the same bake invocation to the Geofabrik PBF/osmium leg (pathTaken pbf); the active PBF pin embeds this tile scan as manifest.scan, with containmentRemoved 206 recorded here only."
+  "why": "Tile scan of 4980 dissolved buildings+roads across the 12 fetched tiles found 378 artifact-affected features (7.590361%, perDetector straightCut 17, sliver 2, duplicate 288, truncated 352), exceeding the pre-recorded 1 percent tolerance, so the whole window switched in the same bake invocation to the Geofabrik PBF/osmium leg (pathTaken pbf); the active PBF pin 2026-12-06T150400Z__pbf embeds this tile scan as manifest.scan, with containmentRemoved 206 recorded here only. Refreshed in Phase 15 task 1 (fresh pin with WR-09 road names populated); scan duplicate-detector count drifted from the Phase 14 recording (615 -> 288) while features/counts parity with 2026-12-06T101444Z__pbf holds except road name (Pitfall 8: scan numbers refreshed from the new manifest, never asserted equal)."
 }
