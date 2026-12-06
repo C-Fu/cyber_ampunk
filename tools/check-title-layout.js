@@ -37,7 +37,7 @@ const { spawn } = require('node:child_process');
 const process = require('node:process');
 const { chromium } = require('playwright-core');
 
-const WORLDS = ['metro', 'ampang'];
+const { WORLDS } = require('../toolkit/lib/worlds.js');
 
 // Desktop rows assert "in view without scrolling"; phone rows assert "not
 // clipped and reachable" and only record what was in view. The last row is
@@ -531,6 +531,11 @@ function staticContract(html, build, entry) {
   try { manifest = JSON.parse(fs.readFileSync(path.join(build, 'mod-manifest.json'), 'utf8')); } catch { /* optional */ }
   const hasMap = (w) => fs.existsSync(path.join(build, 'maps', w, 'map.json'));
   const worlds = WORLDS.filter(hasMap);
+  // Present button count: the cards this build's shell actually carries
+  // (2 on today's ampang/metro shells, 3 after the 16-04 shell lands) —
+  // derived from the served build, never hardcoded to either number.
+  const buttonWorlds = [...html.matchAll(/<button\b[^>]*\bdata-world="([^"]+)"/g)].map((m) => m[1]);
+  const expectedButtonCount = buttonWorlds.length || worlds.length;
   if (!worlds.length) harnessError(`${build} ships no maps/<world>/map.json — Recover cannot boot a world`);
   const world = hasMap(manifest.buildDefaultMap) ? manifest.buildDefaultMap : (worlds.includes('ampang') ? 'ampang' : worlds[0]);
   // The second pick (from the error state) switches world; it only proves that
@@ -543,7 +548,7 @@ function staticContract(html, build, entry) {
     check: 'title-layout',
     build: build.split(path.sep).join('/'),
     htmlSha256: crypto.createHash('sha256').update(html).digest('hex'),
-    world, entry,
+    world, entry, buttonWorlds, expectedButtonCount,
     ports: { http: null, cdp: null },
     viewports: [],
     markers: {},
@@ -664,11 +669,11 @@ function staticContract(html, build, entry) {
         await page.setViewportSize({ width: vp.w, height: vp.h });
         await page.emulateMedia({ reducedMotion: 'no-preference', forcedColors: 'none' });
         await page.goto(baseUrl, { waitUntil: 'load' });
-        const gate = await page.waitForFunction(() => {
+        const gate = await page.waitForFunction((n) => {
           const s = document.querySelector('#title-shell[data-shell="static"][data-ready="true"]');
           const b = document.querySelectorAll('button.intro-button[data-world]');
-          return !!s && b.length === 2 && [].every.call(b, (x) => !x.disabled);
-        }, null, { timeout: 15000 }).then(() => true).catch(() => false);
+          return !!s && b.length === n && [].every.call(b, (x) => !x.disabled);
+        }, expectedButtonCount, { timeout: 15000 }).then(() => true).catch(() => false);
         await page.evaluate(() => document.fonts.ready.then(() => true));
         await page.evaluate(INSTALL_AUDIT);
         // Requests are counted per document: the server's tally is cumulative
@@ -681,7 +686,7 @@ function staticContract(html, build, entry) {
         rec.ready.docScrollWidth = st.docScrollWidth;
         rec.ready.brand = { font: st.brandFont, box: st.brandBox, spans: st.brandSpans.map((s) => ({ text: s.text, x: s.rect.x, right: s.rect.right, w: s.rect.w })) };
         rec.ready.buttons = st.buttons.map((b) => ({ world: b.world, y: b.rect.y, bottom: b.rect.bottom, inView: b.inView, hit: b.hit }));
-        mark(`${key}.ready.shellReady`, gate && st.dataShell === 'static' && st.dataReady === 'true' && st.buttons.length === 2
+        mark(`${key}.ready.shellReady`, gate && st.dataShell === 'static' && st.dataReady === 'true' && st.buttons.length === expectedButtonCount
           && st.buttons.every((b) => !b.disabled) && st.canvases === 0 && st.statusState === 'ready' && !!st.shell,
           `gate=${gate} data-shell=${st.dataShell} data-ready=${st.dataReady} buttons=${st.buttons.length} disabled=${JSON.stringify(st.buttons.map((b) => b.disabled))} canvases=${st.canvases} state=${st.statusState}`);
         if (out.markers[`${key}.ready.shellReady`] !== true) {
@@ -709,7 +714,7 @@ function staticContract(html, build, entry) {
           `shell scrollWidth=${st.shell.scrollWidth} clientWidth=${st.shell.clientWidth} document.scrollWidth=${st.docScrollWidth} viewport=${st.vw}`);
         const reach = await page.evaluate(REACHABILITY);
         rec.ready.reachable = reach.map((r) => ({ world: r.world, inView: r.inView, hit: r.hit, neededScroll: r.neededScroll }));
-        mark(`${key}.ready.buttonsReachable`, reach.length === 2 && reach.every((r) => r.inView && r.hit), JSON.stringify(rec.ready.reachable));
+        mark(`${key}.ready.buttonsReachable`, reach.length === expectedButtonCount && reach.every((r) => r.inView && r.hit), JSON.stringify(rec.ready.reachable));
 
         // Keyboard: Tab lands on the first ENTER, arrows rove without activating.
         await page.evaluate(() => { const a = document.activeElement; if (a && a.blur) a.blur(); });
@@ -777,7 +782,7 @@ function staticContract(html, build, entry) {
             liveRegions: live,
           };
           const shown = cs.hintText === COPY.loading && !cs.hintHidden && cs.statusState === 'chosen' && cs.statusText === 'Loading world'
-            && cs.buttons.length === 2 && cs.buttons.every((b) => b.disabled && b.ariaDisabled === 'true')
+            && cs.buttons.length === expectedButtonCount && cs.buttons.every((b) => b.disabled && b.ariaDisabled === 'true')
             && cs.chosen.length === 1 && cs.chosen[0] === pick;
           mark(`${key}.loading${cycle + 1}.loadingShown`, shown, `hint=${JSON.stringify(cs.hintText)} hidden=${cs.hintHidden} state=${cs.statusState} statusText=${JSON.stringify(cs.statusText)} chosen=${JSON.stringify(cs.chosen)} disabled=${JSON.stringify(cs.buttons)}`);
           mark(`${key}.loading${cycle + 1}.loadingInView`, arrived && inView(tri.atPick.hint) && tri.atPick.hint.hit === true,
@@ -820,7 +825,7 @@ function staticContract(html, build, entry) {
             await page.emulateMedia({ forcedColors: 'none' });
             rec.loading.chosenCue.forcedColors = { chosen: fc.chosen && { outlineStyle: fc.chosen.outlineStyle, outlineWidth: fc.chosen.outlineWidth, outlineColor: fc.chosen.outlineColor }, otherOutlines: fc.otherOutlines, band: fc.band, ref: fc.ref, bandPainted: fc.bandPainted };
             mark(`${key}.loading1.chosenPerceivableInForcedColors`, !!fc.chosen && fc.chosen.outlineStyle === 'solid' && parseFloat(fc.chosen.outlineWidth) >= 2
-              && fc.bandPainted === true && fc.otherOutlines.length === 1 && fc.otherOutlines[0] === 'none',
+              && fc.bandPainted === true && fc.otherOutlines.length === expectedButtonCount - 1 && fc.otherOutlines.every((o) => o === 'none'),
             `chosen card outline=${JSON.stringify(rec.loading.chosenCue.forcedColors.chosen)}, band pixel=${JSON.stringify(fc.band)} background=${JSON.stringify(fc.ref)}, other card outline=${JSON.stringify(fc.otherOutlines)}`);
             await shot(page, `${key}-2-loading.png`);
           }
@@ -839,7 +844,7 @@ function staticContract(html, build, entry) {
           };
           if (cycle === 0) rec.error.first = erec; else rec.error.second = erec;
           const shownErr = !es.errorHidden && es.errorRole === 'alert' && es.heading === COPY.errorHeading && es.body === COPY.errorBody && es.retry === COPY.retry
-            && es.hintHidden && es.statusState === 'error' && es.buttons.length === 2 && es.buttons.every((b) => !b.disabled && b.ariaDisabled === null);
+            && es.hintHidden && es.statusState === 'error' && es.buttons.length === expectedButtonCount && es.buttons.every((b) => !b.disabled && b.ariaDisabled === null);
           mark(`${key}.error${cycle + 1}.errorShown`, shownErr && errored,
             `state=${es.statusState} hidden=${es.errorHidden} role=${es.errorRole} heading=${JSON.stringify(es.heading)} hintHidden=${es.hintHidden} buttons=${JSON.stringify(es.buttons)}`);
           mark(`${key}.error${cycle + 1}.headingInView`, inView(etri.atPick.heading), `LINK FAILED ${range(etri.atPick.heading)} in a ${vp.h} px viewport (scrollTop ${etri.atPick.scrollTop})`);
@@ -875,7 +880,7 @@ function staticContract(html, build, entry) {
             // under the docked alert.
             const ereach = await page.evaluate(REACHABILITY);
             rec.error.reachable = ereach.map((r) => ({ world: r.world, inView: r.inView, hit: r.hit }));
-            mark(`${key}.error1.enterButtonsReachable`, ereach.length === 2 && ereach.every((r) => r.inView && r.hit), JSON.stringify(rec.error.reachable));
+            mark(`${key}.error1.enterButtonsReachable`, ereach.length === expectedButtonCount && ereach.every((r) => r.inView && r.hit), JSON.stringify(rec.error.reachable));
             await shot(page, `${key}-3-error.png`);
           }
         }

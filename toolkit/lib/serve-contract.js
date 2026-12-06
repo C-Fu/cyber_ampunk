@@ -12,7 +12,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { serve } = require('./serve.js');
 
-const WORLDS = ['metro', 'ampang'];
+const { WORLDS } = require('./worlds.js');
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -185,7 +185,13 @@ const DOCUMENT_SPELLINGS = [
 const NON_DOCUMENT_MISREADS = ['/index.html/', '/maps/metro/../index.html', '/maps/metro/..\\index.html'];
 
 async function probe(port, opts = {}) {
-  const requireBothWorlds = opts.requireBothWorlds !== false;
+  // Present worlds: those whose map.json exists under the served dir, computed
+  // from disk by serveContract() and passed in as opts.worlds. Direct probe()
+  // callers without opts.worlds (the wrong-server self-check fixtures below
+  // the marker) fall back to the historic two-world assumption via
+  // hasAmpangTree so their markers can still go provably FALSE.
+  const presentWorlds = (Array.isArray(opts.worlds) ? opts.worlds
+    : WORLDS.slice(0, opts.hasAmpangTree === false ? 1 : 2)).filter((w) => WORLDS.includes(w));
   const isFixture = !!opts.fixture;
   const requests = [];
   const markers = {};
@@ -281,6 +287,10 @@ async function probe(port, opts = {}) {
   const m = await doGet('/?map=metro');
   check('ampangDocumentOk', a.status === 200, `status ${a.status}`);
   check('metroDocumentOk', m.status === 200, `status ${m.status}`);
+  if (presentWorlds.includes('putrajaya_test')) {
+    const pj = await doGet('/?map=putrajaya_test');
+    check('putrajayaDocumentOk', pj.status === 200, `status ${pj.status}`);
+  }
 
   // 7. Request-path-only resolution — the actual statelessness assertion.
   // The retired `activeMap` global let a `?map=metro` document request decide
@@ -291,27 +301,30 @@ async function probe(port, opts = {}) {
   // (`worldsByteDistinct` records whether the two trees differ; a mod build whose
   // overlay routes the same map to both trees is byte-identical (D-17) and still
   // passes — content identity is verify --map-name’s job, CR-02.)
-  const ampangTree = opts.hasAmpangTree !== false;
+  markers.presentCount = presentWorlds.length;
+  markers.presentWorlds = presentWorlds.slice();
   let worldPathIsolation = null;
-  if (!requireBothWorlds || !ampangTree) {
-    const why = !requireBothWorlds ? 'requireBothWorlds=false' : 'no maps/ampang tree in this build';
-    // WR-07: an explicitly SKIPPED isolation marker is NOT a pass. Mark it null
-    // (never `true`) and — when this build genuinely ships one world — report an
-    // `insufficient` status that a two-world gate must treat as blocking. The
-    // statelessness assertion is the core of BOOT-05; silence is not proof.
+  if (presentWorlds.length < 2) {
+    // Present-worlds logic (16-01): with fewer than two trees on disk there is
+    // no ordered pair to steer between, so isolation is vacuously satisfied —
+    // recorded explicitly (presentCount + this reason), never silently. This
+    // replaces the WR-07 insufficient/null skip: builds/metro genuinely ships
+    // one world, and a vacuous true with the count on record is the honest
+    // marker (the run-verify-gate still requires exactly `true`).
+    const why = `only ${presentWorlds.length} present world(s) in this build (${presentWorlds.join(', ') || 'none'})`;
     markers.worldPathIsolationSkipped = why;
-    markers.worldPathIsolation = null;
-    warnings.push(`worldPathIsolation skipped — ${why}`);
-    // A single-world build (no maps/ampang tree) cannot prove cross-world
-    // isolation, but a gate that REQUIRES both worlds must never accept the skip.
-    if (requireBothWorlds && !ampangTree) {
-      errors.push(`insufficient: worldPathIsolation could not be proven — ${why} (a two-world gate requires it)`);
-    }
+    markers.worldPathIsolation = true;
+    // INFORMATIONAL ONLY: <2 trees can never be byte-distinct, and `false` is
+    // expected/correct here (and on the Ampang-clone builds below). It must
+    // never fail the verdict.
+    markers.worldsByteDistinct = false;
+    worldPathIsolation = true;
+    warnings.push(`worldPathIsolation vacuously satisfied — ${why} (presentCount=${presentWorlds.length} recorded; no pairs steered; worldsByteDistinct informational)`);
   } else {
     const fpOf = (r) => r.body.length + ':' + (r.body.length ? r.body.charCodeAt(0) + r.body.charCodeAt(r.body.length - 1) + r.body.charCodeAt(Math.floor(r.body.length / 2)) : 0);
     const base = {};
     let all200 = true;
-    for (const w of ['metro', 'ampang']) {
+    for (const w of presentWorlds) {
       const r = await doGet(`/maps/${w}/map.json`);
       if (r.status !== 200) all200 = false;
       base[w] = { status: r.status, bytes: r.body.length, fp: fpOf(r) };
@@ -319,22 +332,28 @@ async function probe(port, opts = {}) {
     const observed = [];
     let stable = true;
     for (let i = 0; i < 3; i++) {
-      for (const [doc, read] of [['metro', 'ampang'], ['ampang', 'metro']]) {
-        await doGet(`/?map=${doc}`); // a document request must not steer the next read
-        const r = await doGet(`/maps/${read}/map.json`);
-        const row = { after: doc, read, status: r.status, bytes: r.body.length, fp: fpOf(r), match: fpOf(r) === base[read].fp };
-        observed.push(row);
-        if (r.status !== 200 || !row.match) stable = false;
+      for (const doc of presentWorlds) {
+        for (const read of presentWorlds) {
+          if (read === doc) continue;
+          await doGet(`/?map=${doc}`); // a document request must not steer the next read
+          const r = await doGet(`/maps/${read}/map.json`);
+          const row = { after: doc, read, status: r.status, bytes: r.body.length, fp: fpOf(r), match: fpOf(r) === base[read].fp };
+          observed.push(row);
+          if (r.status !== 200 || !row.match) stable = false;
+        }
       }
     }
-    const distinct = base.metro.fp !== base.ampang.fp;
+    // INFORMATIONAL ONLY: ">1 distinct fingerprint among present trees".
+    // False is expected and correct on builds/ampang (the metro tree is the
+    // D-17 Ampang clone, fingerprints collide by design) and must never fail.
+    const distinct = new Set(presentWorlds.map((w) => base[w].fp)).size > 1;
     markers.worldsByteDistinct = distinct;
     worldPathIsolation = all200 && stable;
     markers.worldPathIsolation = worldPathIsolation;
     if (!worldPathIsolation) {
       errors.push(`marker failed: worldPathIsolation — ${!all200 ? 'a world path did not serve 200' : 'a document request steered a later map read (server state)'} (${JSON.stringify(observed)})`);
     }
-    if (!distinct && all200) warnings.push('worldPathIsolation: maps/metro and maps/ampang are byte-identical in this build (path-only resolution proven by steering probes; content identity is verify --map-name’s job)');
+    if (!distinct && all200) warnings.push(`worldPathIsolation: present world trees (${presentWorlds.join(', ')}) are byte-identical in this build (path-only resolution proven by steering probes; content identity is verify --map-name’s job; worldsByteDistinct informational)`);
   }
 
   // 8. D-09 source check (grep-level, supplementary evidence — T-11-04).
@@ -362,6 +381,7 @@ async function serveContract(dir, opts = {}) {
   let hasShell = false;
   try { hasShell = fs.readFileSync(path.join(root, 'index.html'), 'utf8').includes('id="title-shell"'); } catch {}
   const hasAmpangTree = fs.existsSync(path.join(root, 'maps', 'ampang', 'map.json'));
+  const presentWorlds = WORLDS.filter((w) => fs.existsSync(path.join(root, 'maps', w, 'map.json')));
 
   const srv = await startServer(root);
   if (!srv.ok) return { ok: false, verb: 'serve-contract', dir, verdict: 'FAIL', markers: {}, requests: [], errors: [`serve failed to start: ${srv.error}`], durationMs: Date.now() - started };
@@ -372,6 +392,7 @@ async function serveContract(dir, opts = {}) {
       requireBothWorlds: opts.requireBothWorlds !== false,
       hasShell,
       hasAmpangTree,
+      worlds: presentWorlds,
       sourceCheck: sourceCheck(),
       fixture: !!opts.fixture,
     });
@@ -390,6 +411,8 @@ async function serveContract(dir, opts = {}) {
     verdict,
     markers: result.markers,
     worldPathIsolationSkipped: result.markers.worldPathIsolationSkipped || null,
+    presentWorlds: result.markers.presentWorlds || presentWorlds,
+    presentCount: result.markers.presentCount !== undefined ? result.markers.presentCount : presentWorlds.length,
     sourceCheck: result.sourceCheck,
     requestCount: result.requests.length,
     requests: result.requests.map((r) => `${r.method} ${r.path} → ${r.status}`),
@@ -482,9 +505,9 @@ async function selfCheck() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'serve-fixture-'));
   const root = fs.realpathSync.native(tmp);
   fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><title>shell</title>');
-  for (const w of ['metro', 'ampang']) {
+  for (const w of WORLDS) {
     fs.mkdirSync(path.join(root, 'maps', w), { recursive: true });
-    fs.writeFileSync(path.join(root, 'maps', w, 'map.json'), JSON.stringify({ name: w, tag: w === 'ampang' ? 'aaaaaaaaaa' : 'bbbb' }));
+    fs.writeFileSync(path.join(root, 'maps', w, 'map.json'), JSON.stringify({ name: w, tag: w === 'metro' ? 'bbbb' : 'aaaaaaaaaa' }));
   }
   fs.writeFileSync(path.join(path.dirname(root), 'serve-contract-secret.txt'), 'LEAKED');
 

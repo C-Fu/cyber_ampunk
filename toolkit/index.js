@@ -58,6 +58,7 @@ const { pack } = require('./lib/pack.js');
 const { deploy, deployPristine, deployShell, deployAmpangBase } = require('./lib/deploy.js');
 const { serve } = require('./lib/serve.js');
 const { serveContract } = require('./lib/serve-contract.js');
+const { WORLDS } = require('./lib/worlds.js');
 const { verify } = require('./lib/verify.js');
 const { doctor } = require('./lib/doctor.js');
 const { lintGlb, selftest: lintSelftest } = require('./lib/lintglb.js');
@@ -134,8 +135,8 @@ verbs.deploy = (args) => {
   // WR-03: pass --map through UNCONDITIONALLY so deploy() validates it. Previously
   // only `--map ampang` was routed and every other value was silently dropped,
   // letting `--map bogus` exit 0 with the default build. deploy() rejects any
-  // value outside metro|ampang and routes `ampang` to the Ampang base.
-  if (!(args.pos[0] && args.pos[1])) return { ok: false, error: 'usage: deploy <mod-dir> <build-dir> [--map metro|ampang] | deploy --ampang <build-dir> | deploy --pristine [--from <dir>] <build-dir> | deploy --shell <build-dir>' };
+  // value outside the worlds allowlist and routes `ampang` to the Ampang base.
+  if (!(args.pos[0] && args.pos[1])) return { ok: false, error: `usage: deploy <mod-dir> <build-dir> [--map ${WORLDS.join('|')}] | deploy --ampang <build-dir> | deploy --pristine [--from <dir>] <build-dir> | deploy --shell <build-dir>` };
   return deploy(args.pos[0], args.pos[1], args.flags.map !== undefined ? { map: args.flags.map } : {});
 };
 verbs.serve = async (args) => {

@@ -20,10 +20,10 @@ const { spawn, execFileSync } = require('node:child_process');
 const process = require('node:process');
 const { chromium } = require('playwright-core');
 
-// The toolkit's two worlds. `--map-name` must be one of them; each expects the
-// world it names (CR-02: content identity is a fixed expectation, never a
-// self-comparison against the tree's own map.json).
-const WORLDS = ['metro', 'ampang'];
+// The toolkit's worlds (single-sourced in ./worlds.js). `--map-name` must be
+// one of them; each expects the world it names (CR-02: content identity is a
+// fixed expectation, never a self-comparison against the tree's own map.json).
+const { WORLDS } = require('./worlds.js');
 
 // The ONE predicate behind every `mapNameMatches` marker (VER-02, D-17). It used to exist as
 // three copies - one of them dead, one referencing a name out of scope - so an edit to one
@@ -43,8 +43,10 @@ function servedMapNameMatches(observed, expectedWorld, modName, servedPath) {
   return expectedWorld === 'metro' && modName !== null && observed === modName && servedPath === '/maps/metro/map.json';
 }
 
-// The worlds a `--direct-url` run exercises (BOOT-04: both, in this order).
-const DIRECT_URL_WORLDS = ['metro', 'ampang'];
+// The worlds a `--direct-url` run exercises (BOOT-04). Fallback only: the
+// direct-url scenario normally passes the build-present worlds (line ~1735),
+// never a fixed pair — a pristine build must not be probed into a 404 FAIL.
+const DIRECT_URL_WORLDS = WORLDS;
 
 const BROWSERS = [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -327,13 +329,18 @@ async function waitForShellReady(page, wantedWorld, timeoutMs = 30000) {
       dataShell: shell ? shell.getAttribute('data-shell') : null,
       dataReady: shell ? shell.getAttribute('data-ready') : null,
       buttonCount: buttons.length,
-      bothWorldButtonsEnabled: buttons.length === 2 && buttons.every((b) => !b.disabled) && buttons.some((b) => b.getAttribute('data-world') === w),
+      buttonWorlds: buttons.map((b) => b.getAttribute('data-world')),
+      // Gate-compatible name kept; generalised to present buttons: every
+      // present button enabled && the wanted world present && count >= 2.
+      // Exactly-3 is asserted only where the build is a known 3-card shell
+      // (check-title-layout / check-putrajaya-world), never here.
+      bothWorldButtonsEnabled: buttons.length >= 2 && buttons.every((b) => !b.disabled) && buttons.some((b) => b.getAttribute('data-world') === w),
       bootStatusState: bootStatus ? bootStatus.getAttribute('data-state') : null,
       canvases: document.querySelectorAll('canvas').length,
     };
     try { snap.probeAppends = window.__shellProbe ? window.__shellProbe.appends : null; } catch { /* probeAppends stays unset */ }
     return snap;
-  }, wantedWorld).catch(() => ({ hasShell: false, shellCount: 0, dataShell: null, dataReady: null, buttonCount: 0, bothWorldButtonsEnabled: false, bootStatusState: null, canvases: 0 }));
+  }, wantedWorld).catch(() => ({ hasShell: false, shellCount: 0, dataShell: null, dataReady: null, buttonCount: 0, buttonWorlds: [], bothWorldButtonsEnabled: false, bootStatusState: null, canvases: 0 }));
 }
 
 async function readGpuProbe(page) {
@@ -1064,7 +1071,7 @@ async function runScenario(page, scenario, screenshotDir, opts = {}, shellExpect
       shellReady = await page.evaluate((w) => {
         const shell = document.querySelector('#title-shell[data-shell="static"][data-ready="true"]');
         const all = [].slice.call(document.querySelectorAll('button.intro-button[data-world]'));
-        return !!shell && all.length === 2 && all.every((b) => !b.disabled) && all.some((b) => b.getAttribute('data-world') === w);
+        return !!shell && all.length >= 2 && all.every((b) => !b.disabled) && all.some((b) => b.getAttribute('data-world') === w);
       }, wantedWorld).catch(() => false);
       zwspMarkers = await page.evaluate(() => {
         const names = [].slice.call(document.querySelectorAll('.intro-card__name'));
@@ -1275,7 +1282,7 @@ function bodyOf(resp) {
 async function runSelectScenario(page, servePort, screenshotDir, opts, collector) {
   const mapName = opts.mapName || 'ampang';
   const settleMs = opts.settleMs || 3000;
-  const preShell = { shellReady: false, shellDataShell: null, shellDataReady: null, bothWorldButtonsEnabled: false, bootStatusStateAtReady: null, shellWasPresentAtPick: false };
+  const preShell = { shellReady: false, shellDataShell: null, shellDataReady: null, bothWorldButtonsEnabled: false, buttonWorlds: null, bootStatusStateAtReady: null, shellWasPresentAtPick: false };
   const mapFetches = [];
   // CR-01: count bundle fetches from the RAW request stream, NOT the URL-deduped
   // collector. `singleBundleRequest` must count *executions* of the hashed entry
@@ -1302,7 +1309,8 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
   });
   await page.goto(`http://localhost:${servePort}/`, { waitUntil: 'domcontentloaded' });
   const shell = await waitForShellReady(page, mapName, 60000);
-  preShell.shellReady = shell.hasShell === true && shell.buttonCount === 2;
+  preShell.shellReady = shell.hasShell === true && shell.buttonCount >= 2;
+  preShell.buttonWorlds = Array.isArray(shell.buttonWorlds) ? shell.buttonWorlds : null;
   preShell.shellDataShell = shell.dataShell;
   preShell.shellDataReady = shell.dataReady;
   preShell.bothWorldButtonsEnabled = shell.bothWorldButtonsEnabled === true;
@@ -1398,12 +1406,17 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
     })
     .catch(() => true); // a failed read must not pass: fail closed
   const engineNodes = audioProbe.counts.worklet + audioProbe.counts.bufferSource;
-  const otherWorld = mapName === 'metro' ? 'ampang' : 'metro';
+  const otherWorlds = WORLDS.filter((w) => w !== mapName);
+  const capWorld = (w) => w.charAt(0).toUpperCase() + w.slice(1);
   const markers = {
     mapJsonFetches: pathHits.length === 1,
     mapPathMatches: pathHits.length === 1 && pathHits[0] === `/maps/${mapName}/map.json`,
     mapNameMatches: servedMapNameMatches(observedMapName, expected, opts.modDeclaredName === undefined ? null : opts.modDeclaredName, pathHits.length === 1 ? pathHits[0] : null),
-    [`zero${otherWorld === 'metro' ? 'Metro' : 'Ampang'}Fetches`]: otherHits.length === 0,
+    // One generic marker for every other world, PLUS the historic per-world
+    // `zero<Cap>Fetches` keys for each other world in WORLDS (gate scripts
+    // read those marker names).
+    zeroOtherWorldFetches: otherHits.length === 0,
+    ...Object.fromEntries(otherWorlds.map((w) => [`zero${capWorld(w)}Fetches`, !pathHits.some((p) => p.endsWith(`/maps/${w}/map.json`))])),
     titleNotRemounted: appendedShells === 0 && preShell.shellWasPresentAtPick === true && shellRemoved,
     // WR-08: require a positive liveness PROOF, not just an instant snapshot:
     //   - at least one AudioContext was created,
@@ -1432,6 +1445,7 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
       shellDataShell: shell.dataShell,
       shellDataReady: shell.dataReady,
       bothWorldButtonsEnabled: shell.bothWorldButtonsEnabled === true,
+      buttonWorlds: Array.isArray(shell.buttonWorlds) ? shell.buttonWorlds : null,
       bootStatusStateAtReady: shell.bootStatusState,
       bootStatusStateAfterPick,
     },
@@ -1774,10 +1788,10 @@ async function verify(dir, opts = {}) {
     await page.addInitScript(baseInitScript);
     const collector = attachCollector(page);
     page.on('response', async (r) => {
-      // Watch any world's map.json (metro or ampang) so map-path/name matching
+      // Watch any world's map.json so map-path/name matching
       // reflects what the game actually fetched after the world pick. One
       // document, one map load: the count must stay at 1 (BOOT-02).
-      if (/\/maps\/(metro|ampang)\/map\.json$/.test(r.url())) {
+      if (/\/maps\/[^/]+\/map\.json$/.test(r.url())) {
         markers.mapJsonFetches += 1;
         if (r.status() === 200) markers.mapFetch200 = true;
         try {
@@ -1980,6 +1994,8 @@ function titleDetail(name, r) {
     case 'mapNameMatches': return `served body name ${JSON.stringify(r.observedMapName)}, expected ${JSON.stringify(r.expectedMapName)}${r.declaredMapName !== r.expectedMapName ? ` (on disk: ${JSON.stringify(r.declaredMapName)})` : ''}`;
     case 'zeroMetroFetches': return `metro map fetches ${JSON.stringify(r.probe && r.probe.otherWorldFetches)}`;
     case 'zeroAmpangFetches': return `ampang map fetches ${JSON.stringify(r.probe && r.probe.otherWorldFetches)}`;
+    case 'zeroOtherWorldFetches': return `other-world map fetches ${JSON.stringify(r.probe && r.probe.otherWorldFetches)}`;
+    case 'zeroPutrajaya_testFetches': return `putrajaya_test map fetches ${JSON.stringify(r.probe && r.probe.otherWorldFetches)}`;
     case 'titleNotRemounted': return `shell appends by script=${r.probe && r.probe.shellAppends}, present at pick=${r.preShell && r.preShell.shellWasPresentAtPick}, removed after handoff=${r.probe && r.probe.shellRemoved}, in DOM after=${r.probe && r.probe.shellInDom}`;
     case 'audioRunning': return `AudioContext states ${JSON.stringify(r.probe && r.probe.audioStates)} runningSeen ${JSON.stringify((r.probe && r.probe.audioRecords || []).map((a) => a.runningSeen))} nodes ${JSON.stringify(r.probe && r.probe.audioNodeCounts)} (instances ${r.markers.audioInstances})`;
     case 'audioInstances': return `AudioContext instances ${r.probe && r.probe.audioStates ? r.probe.audioStates.length : 0}`;
@@ -1987,7 +2003,7 @@ function titleDetail(name, r) {
     case 'singleBundleRequest': return `bundle fetch executions ${r.probe && r.probe.bundleFetchCount}, distinct URLs ${JSON.stringify(r.probe && r.probe.bundleRequests)} (expected 1 execution)`;
     case 'noRenavigation': return `navigations ${JSON.stringify(r.probe && r.probe.navigations)}; document reloaded=${r.probe && r.probe.documentReloaded}`;
     case 'hudRevealed': return 'the HUD never appeared';
-    default: return '';
+    default: return /^zero.+Fetches$/.test(name) ? `other-world map fetches ${JSON.stringify(r.probe && r.probe.otherWorldFetches)}` : '';
   }
 }
 

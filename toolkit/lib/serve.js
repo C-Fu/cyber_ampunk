@@ -220,7 +220,7 @@ const VIEWER_MOUNTS = [
   ['/__extract/', path.join(REPO_ROOT, 'mods', 'putrajaya_test', 'extract')],
 ];
 
-const WORLDS = new Set(['metro', 'ampang']);
+const { WORLDS_SET } = require('./worlds.js');
 
 // Is this request path a document (the title shell) rather than an asset?
 // Decided by extension — `path.extname` ('.html', '' for extensionless/directory
@@ -358,7 +358,7 @@ function serve(dirArg, portArg, hostArg, probeArg) {
     // is validated and dropped; the bundle re-reads it from its own URL.
     if (isDoc) {
       const w = urlObj.searchParams.get('map');
-      if (w !== null && !WORLDS.has(w)) {
+      if (w !== null && !WORLDS_SET.has(w)) {
         res.writeHead(400, { 'Content-Type': 'text/plain' });
         res.end('bad world: ' + w);
         return;

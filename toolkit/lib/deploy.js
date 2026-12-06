@@ -20,7 +20,7 @@ const path = require('node:path');
 const { log } = require('./output.js');
 
 const CAPTURE = 'captures/live';
-const WORLDS = ['metro', 'ampang'];
+const { WORLDS } = require('./worlds.js');
 
 function walkFiles(dir, base, acc) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -102,7 +102,15 @@ function deploy(modDir, buildDir, opts = {}) {
   // WR-03: reject an unknown --map FIRST. It is a bad argument regardless of the
   // filesystem state, so the error must name the map, not a missing capture.
   if (opts.map !== undefined && !WORLDS.includes(opts.map)) {
-    return { ok: false, error: `unknown --map: ${opts.map} (only metro|ampang)` };
+    return { ok: false, error: `unknown --map: ${opts.map} (only ${WORLDS.join('|')})` };
+  }
+  // Interim guard (16-01, replaced by deployThreeWorld in 16-04): the new
+  // world id is a valid allowlist entry (so serve/verify accept its URL), but
+  // no three-world deploy exists yet. Refuse here — BEFORE the ampang branch
+  // below — so it can never fall through to deployAmpangBase and ship the
+  // overlay metro-clone under the putrajaya_test name.
+  if (opts.map === 'putrajaya_test') {
+    return { ok: false, error: 'deploy --map putrajaya_test is not available until deployThreeWorld lands in plan 16-04 (interim guard — refusing rather than falling through to the Ampang base deploy)' };
   }
   if (!fs.existsSync(modDir)) return { ok: false, error: `mod dir not found: ${modDir}` };
   if (!fs.existsSync(CAPTURE)) return { ok: false, error: `capture not found: ${CAPTURE}` };
@@ -191,7 +199,7 @@ function deploy(modDir, buildDir, opts = {}) {
 // (Phase 11 D-14). It is a copy of the SHELL directory (`mods/ampang/overlay`),
 // whose `data-entry` pins a hashed bundle that this build does not ship — so the
 // title cards render, and NOTHING of the city (map/kit/GPU/bundle) may be fetched
-// before the pick. `?map=` still names metro|ampang in the URL, but no world tree
+// before the pick. `?map=` still names a world in the URL, but no world tree
 // is needed to prove the zero-3D gate.
 function deployShell(dir, buildDir) {
   if (!buildDir) return { ok: false, shell: true, error: 'usage: deploy --shell <build-dir> [--from <shell-dir>]' };
