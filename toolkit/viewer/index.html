@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offline extract viewer</title>
+<link rel="stylesheet" href="./vendor/maplibre-gl.css">
+<style>
+  * { box-sizing: border-box; }
+  html, body, #map { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: #070510;
+    color: #E2E8F0;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  #map { position: absolute; inset: 0; }
+  .panel {
+    position: absolute;
+    top: 16px;
+    left: 16px;
+    width: 224px;
+    max-width: calc(100vw - 32px);
+    padding: 16px;
+    background: #0F172A;
+    border: 1px solid #1E293B;
+    color: #E2E8F0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    z-index: 2;
+  }
+  .panel h1 { font-size: 16px; font-weight: 600; line-height: 1.2; margin: 0; }
+  .panel button {
+    font: inherit;
+    font-size: 14px;
+    min-height: 32px;
+    padding: 4px 8px;
+    background: #1E293B;
+    border: 1px solid #1E293B;
+    border-radius: 4px;
+    color: #E2E8F0;
+    cursor: pointer;
+    text-align: left;
+  }
+  .panel button:focus-visible {
+    outline: #38BDF8 2px solid;
+    outline-offset: 2px;
+  }
+  .legend { display: flex; flex-direction: column; gap: 8px; }
+  .legend-row { display: flex; align-items: center; gap: 8px; }
+  .legend-caption { font-size: 12px; line-height: 1.4; color: #94A3B8; margin: 0; }
+  .ramp-bar {
+    height: 8px;
+    border-radius: 4px;
+    background: linear-gradient(to right, #17677F 0%, #0E8FB5 25%, #4F46E5 50%, #9333EA 75%, #D946EF 100%);
+  }
+  .ramp-ticks { display: flex; justify-content: space-between; font-size: 12px; line-height: 1.4; color: #94A3B8; }
+  .swatch { width: 16px; height: 8px; border-radius: 4px; flex: none; }
+  .swatch--expressway { background: #FF2D95; }
+  .swatch--arterial { background: #A78BFA; }
+  .swatch--collector { background: #38BDF8; }
+  .swatch--service { background: #7D94A8; }
+  .swatch--measured { background: #2EE6A8; }
+  .swatch--levels { background: #FBBF24; }
+  .swatch--default { background: #64748B; }
+  .legend-count { color: #94A3B8; font-size: 12px; line-height: 1.4; margin-left: auto; }
+  .honesty { font-size: 12px; line-height: 1.4; color: #94A3B8; margin: 0; }
+  .overlay {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: calc(100vw - 32px);
+    max-width: 384px;
+    padding: 24px;
+    background: #0F172A;
+    border: 1px solid #1E293B;
+    color: #E2E8F0;
+    z-index: 3;
+  }
+  .overlay h2 { font-size: 16px; font-weight: 600; line-height: 1.2; margin: 0 0 8px; }
+  .overlay p { margin: 0; }
+  .maplibregl-ctrl-attrib {
+    background: #0F172A;
+    color: #94A3B8;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  .maplibregl-ctrl-attrib a { color: #94A3B8; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<section class="panel" aria-label="Buildings and roads">
+  <h1>Buildings</h1>
+  <button id="mode-toggle" type="button" aria-pressed="false">Colour by height source</button>
+
+  <div id="legend-ramp" class="legend">
+    <div class="ramp-bar" aria-hidden="true"></div>
+    <div class="ramp-ticks"><span>5 m</span><span>30 m</span><span>60 m</span><span>100 m</span></div>
+    <p class="legend-caption">Height from the pinned extract — taller is brighter.</p>
+  </div>
+
+  <div id="legend-source" class="legend" hidden>
+    <div class="legend-row"><span class="swatch swatch--measured" aria-hidden="true"></span><span>Measured height</span><span class="legend-count" id="count-measured">(0)</span></div>
+    <div class="legend-row"><span class="swatch swatch--levels" aria-hidden="true"></span><span>Levels-derived</span><span class="legend-count" id="count-levels">(0)</span></div>
+    <div class="legend-row"><span class="swatch swatch--default" aria-hidden="true"></span><span>Default 5 m — no height tag</span><span class="legend-count" id="count-default">(0)</span></div>
+  </div>
+
+  <div id="legend-roads" class="legend" aria-label="Road families">
+    <div class="legend-row"><span class="swatch swatch--expressway" aria-hidden="true"></span><span>Expressway</span><span class="legend-count" id="count-road-expressway">(0)</span></div>
+    <div class="legend-row"><span class="swatch swatch--arterial" aria-hidden="true"></span><span>Arterial</span><span class="legend-count" id="count-road-arterial">(0)</span></div>
+    <div class="legend-row"><span class="swatch swatch--collector" aria-hidden="true"></span><span>Collector/local</span><span class="legend-count" id="count-road-collector">(0)</span></div>
+    <div class="legend-row"><span class="swatch swatch--service" aria-hidden="true"></span><span>Service</span><span class="legend-count" id="count-road-service">(0)</span></div>
+  </div>
+
+  <p id="honesty-caption" class="honesty">…% of buildings in this pin use the 5 m default — the skyline is mostly assumed, not measured.</p>
+</section>
+
+<div id="overlay" class="overlay">
+  <h2 id="overlay-heading">Loading pinned extract…</h2>
+  <p id="overlay-body" hidden></p>
+</div>
+
+<script type="module" src="./app.js"></script>
+</body>
+</html>
