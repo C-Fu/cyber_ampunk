@@ -100,6 +100,7 @@ def render_glyph(font_path, ch):
     image = Image.new('L', (canvas_size, canvas_size), 0)
     draw = ImageDraw.Draw(image)
     # Anchor "la" (left-ascender) is Pillow's default for textbbox/text.
+    draw.text((pad, pad), ch, font=font, fill=255)
     bbox = draw.textbbox((pad, pad), ch, font=font)
     left_rel = bbox[0] - pad
     top_rel = bbox[1] - pad
