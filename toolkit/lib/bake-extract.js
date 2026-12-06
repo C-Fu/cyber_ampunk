@@ -901,6 +901,165 @@ function buildCensus(features, fin, validity, dissolveCounts, clippedAtBboxEdge,
   };
 }
 
+// ---------------------------------------------------------------------------
+// Boundary-artifact scan (14-03, BAKE-02): runs on dissolved pre-clip
+// features against the pre-recorded 1 percent tolerance with four detectors.
+// Denominator is dissolved buildings+roads; a feature counts once in
+// affected even when several detectors fire. pathDecision is pbf when
+// affectedPct exceeds tolerancePct 1, else mvt (whole-window switch).
+// ---------------------------------------------------------------------------
+
+function scanArtifacts(dissolvedFeatures, fetchTiles, ctx) {
+  const c = ctx || {};
+  const originLat = c.origin && Number.isFinite(c.origin.lat0)
+    ? c.origin.lat0
+    : (c.bbox ? (c.bbox.south + c.bbox.north) / 2 : 2.934);
+  const m = metresPerDegree(originLat);
+  const lines = seamTileLines(fetchTiles, c.bbox);
+  const bbox = c.bbox || null;
+  const nearSameLon = (p, q) => lines.lonLines.some(
+    (v) => Math.abs(p[0] - v) * m.lon <= SEAM_TOLERANCE_M && Math.abs(q[0] - v) * m.lon <= SEAM_TOLERANCE_M);
+  const nearSameLat = (p, q) => lines.latLines.some(
+    (v) => Math.abs(p[1] - v) * m.lat <= SEAM_TOLERANCE_M && Math.abs(q[1] - v) * m.lat <= SEAM_TOLERANCE_M);
+  const onBboxEdgeLon = (pt) => !!bbox &&
+    (Math.abs(pt[0] - bbox.west) * m.lon <= SEAM_TOLERANCE_M ||
+     Math.abs(pt[0] - bbox.east) * m.lon <= SEAM_TOLERANCE_M);
+  const onBboxEdgeLat = (pt) => !!bbox &&
+    (Math.abs(pt[1] - bbox.south) * m.lat <= SEAM_TOLERANCE_M ||
+     Math.abs(pt[1] - bbox.north) * m.lat <= SEAM_TOLERANCE_M);
+  const perDetector = { straightCut: 0, sliver: 0, duplicate: 0, truncated: 0 };
+  let denominator = 0;
+  let affected = 0;
+  for (const item of dissolvedFeatures || []) {
+    if (item.kind !== 'building' && item.kind !== 'road') continue;
+    denominator++;
+    let straightCut = false;
+    let sliver = false;
+    let duplicate = !!item._duplicateFlag;
+    let truncated = false;
+    const polys = item.kind === 'building' ? polygonComponentsOf(item.geometry) : [];
+    if (item.kind === 'building') {
+      for (const poly of polys) {
+        if (straightCut && sliver) break;
+        for (const ring of poly) {
+          if (!straightCut && Array.isArray(ring)) {
+            for (let i = 0; i + 1 < ring.length; i++) {
+              const p = ring[i], q = ring[i + 1];
+              if (!Array.isArray(p) || !Array.isArray(q)) continue;
+              if (distM(p, q, m) >= 10 && (nearSameLon(p, q) || nearSameLat(p, q))) {
+                straightCut = true;
+                break;
+              }
+            }
+          }
+        }
+        if (!sliver && Array.isArray(poly) && poly.length) {
+          const shell = poly[0];
+          let areaM2 = Math.abs(shoelaceDeg2(shell)) * m.lon * m.lat;
+          for (let h = 1; h < poly.length; h++) {
+            areaM2 -= Math.abs(shoelaceDeg2(poly[h])) * m.lon * m.lat;
+          }
+          if (areaM2 < 0) areaM2 = 0;
+          let perimeterM = 0;
+          let maxEdgeM = 0;
+          for (let i = 0; i + 1 < shell.length; i++) {
+            const d = distM(shell[i], shell[i + 1], m);
+            perimeterM += d;
+            if (d > maxEdgeM) maxEdgeM = d;
+          }
+          if ((areaM2 < 2 && maxEdgeM > 10) ||
+              (areaM2 > 0 && (perimeterM * perimeterM) / (4 * Math.PI * areaM2) > 25) ||
+              (areaM2 === 0 && perimeterM > 0)) {
+            sliver = true;
+          }
+        }
+      }
+      for (const poly of polys) {
+        if (truncated) break;
+        if (!Array.isArray(poly) || !poly.length) continue;
+        const shell = poly[0];
+        if (!Array.isArray(shell) || shell.length < 4) { truncated = true; break; }
+        const first = shell[0], last = shell[shell.length - 1];
+        if (!last || first[0] !== last[0] || first[1] !== last[1]) { truncated = true; break; }
+        if (Math.abs(shoelaceDeg2(shell)) * m.lon * m.lat < 0.36) { truncated = true; break; }
+      }
+    } else {
+      const parts = item.geometry && item.geometry.type === 'LineString'
+        ? [item.geometry.coordinates]
+        : (item.geometry && item.geometry.type === 'MultiLineString' ? item.geometry.coordinates : []);
+      for (const part of parts) {
+        if (!Array.isArray(part) || part.length < 2) { truncated = true; continue; }
+        if (!straightCut) {
+          const head = part[0], headNext = part[1];
+          const tail = part[part.length - 1], tailPrev = part[part.length - 2];
+          if ((nearSameLon(head, headNext) && !onBboxEdgeLon(head)) ||
+              (nearSameLat(head, headNext) && !onBboxEdgeLat(head)) ||
+              (nearSameLon(tail, tailPrev) && !onBboxEdgeLon(tail)) ||
+              (nearSameLat(tail, tailPrev) && !onBboxEdgeLat(tail))) {
+            straightCut = true;
+          }
+        }
+      }
+      if (item._endpointGap) truncated = true;
+      if (!truncated && parts.length > 1) {
+        let minGap = Infinity;
+        for (let i = 0; i < parts.length; i++) {
+          for (let j = i + 1; j < parts.length; j++) {
+            const a = parts[i], b = parts[j];
+            if (!a.length || !b.length) continue;
+            const ends = [
+              distM(a[a.length - 1], b[0], m), distM(a[a.length - 1], b[b.length - 1], m),
+              distM(a[0], b[0], m), distM(a[0], b[b.length - 1], m),
+            ];
+            for (const d of ends) if (d < minGap) minGap = d;
+          }
+        }
+        if (minGap > SEAM_TOLERANCE_M) truncated = true;
+      }
+    }
+    if (straightCut) perDetector.straightCut++;
+    if (sliver) perDetector.sliver++;
+    if (duplicate) perDetector.duplicate++;
+    if (truncated) perDetector.truncated++;
+    if (straightCut || sliver || duplicate || truncated) affected++;
+  }
+  const rawPct = denominator > 0 ? (affected / denominator) * 100 : 0;
+  const dissolveCounts = c.dissolveCounts || {};
+  return {
+    denominator,
+    affected,
+    affectedPct: Math.round(rawPct * 10000) / 10000,
+    perDetector,
+    stitched: dissolveCounts.stitched || 0,
+    residualSplits: dissolveCounts.residualSplits || 0,
+    duplicatesRemoved: dissolveCounts.duplicatesRemoved || 0,
+    containmentRemoved: c.containmentRemoved || 0,
+    pathDecision: rawPct > THRESHOLDS.artifactTolerancePct ? 'pbf' : 'mvt',
+    tolerancePct: THRESHOLDS.artifactTolerancePct,
+  };
+}
+
+// Manifest form of the scan object: containmentRemoved is recorded only in
+// the phase artifact (14-artifact-scan.json), never in manifest.scan.
+function manifestScanOf(scanFull) {
+  return {
+    denominator: scanFull.denominator,
+    affected: scanFull.affected,
+    affectedPct: scanFull.affectedPct,
+    perDetector: {
+      straightCut: scanFull.perDetector.straightCut,
+      sliver: scanFull.perDetector.sliver,
+      duplicate: scanFull.perDetector.duplicate,
+      truncated: scanFull.perDetector.truncated,
+    },
+    stitched: scanFull.stitched,
+    residualSplits: scanFull.residualSplits,
+    duplicatesRemoved: scanFull.duplicatesRemoved,
+    pathDecision: scanFull.pathDecision,
+    tolerancePct: scanFull.tolerancePct,
+  };
+}
+
 // Shared tail from dissolve through census/serialization. Used by the fetch
 // leg, the fixture/PBF leg (bakeFromFeatures), and --redecode, so all three
 // produce byte-identical features.geojson for identical inputs.
@@ -911,18 +1070,13 @@ function processIntermediates(intermediates, ctx) {
   } catch (e) {
     return fail('dissolve', String(e && e.message ? e.message : e));
   }
-  const denominator = dissolved.items.filter((i) => i.kind === 'building' || i.kind === 'road').length;
-  const scan = {
-    denominator,
-    affected: 0,
-    affectedPct: 0,
-    perDetector: { straightCut: 0, sliver: 0, duplicate: 0, truncated: 0 },
-    stitched: dissolved.counts.stitched,
-    residualSplits: dissolved.counts.residualSplits,
-    duplicatesRemoved: dissolved.counts.duplicatesRemoved,
-    pathDecision: 'mvt',
-    tolerancePct: THRESHOLDS.artifactTolerancePct,
-  };
+  const scan = ctx.scanOverride || scanArtifacts(dissolved.items, ctx.fetchTiles || [], {
+    bbox: ctx.bbox,
+    origin: ctx.origin,
+    dissolveCounts: dissolved.counts,
+    containmentRemoved: dissolved.containmentRemoved || 0,
+  });
+  const manifestScan = manifestScanOf(scan);
   let clipped;
   try {
     clipped = clipStage(dissolved.items, ctx.bbox);
@@ -953,7 +1107,7 @@ function processIntermediates(intermediates, ctx) {
   if (counts.validity.droppedPct > THRESHOLDS.droppedFailPct) {
     warnings.push(`droppedPct ${counts.validity.droppedPct.toFixed(3)} exceeds droppedFailPct ${THRESHOLDS.droppedFailPct} (fail-closed enforcement lands in 14-03)`);
   }
-  return { ok: true, featuresText, featuresSha256, counts, scan, warnings };
+  return { ok: true, featuresText, featuresSha256, counts, scan, manifestScan, warnings };
 }
 
 // ---------------------------------------------------------------------------
@@ -992,7 +1146,7 @@ function renderCoverage(manifest) {
   lines.push(`- Bbox (metres): ${manifest.bboxM.w} x ${manifest.bboxM.h}`);
   lines.push(`- Origin: lat0 ${manifest.origin.lat0}, lon0 ${manifest.origin.lon0}`);
   lines.push('');
-  lines.push('## Boundary-artifact scan (tracer)');
+  lines.push('## Boundary-artifact scan');
   lines.push('');
   lines.push(`- pathDecision: ${manifest.scan.pathDecision} (tolerancePct: ${manifest.scan.tolerancePct})`);
   lines.push(`- denominator: ${manifest.scan.denominator}, affected: ${manifest.scan.affected} (${manifest.scan.affectedPct}%)`);
@@ -1122,7 +1276,7 @@ function writePin(processed, ctx) {
       },
       widthTable: {},
       thresholds: { artifactTolerancePct: THRESHOLDS.artifactTolerancePct, droppedFailPct: THRESHOLDS.droppedFailPct, droppedWarnPct: THRESHOLDS.droppedWarnPct },
-      scan: processed.scan,
+      scan: processed.manifestScan || manifestScanOf(processed.scan),
       counts: processed.counts,
       attribution: ATTRIBUTION,
       featuresSha256: processed.featuresSha256,
@@ -1161,6 +1315,8 @@ function writePin(processed, ctx) {
       manifest: relPosix(path.join(pinDir, 'manifest.json')),
       featuresSha256: processed.featuresSha256,
       counts: processed.counts,
+      scan: processed.scan,
+      pathTaken: ctx.pathTaken,
       warnings: processed.warnings,
     };
   } catch (e) {
@@ -1330,8 +1486,18 @@ async function bakeFromFeatures(features, opts) {
   } catch (e) {
     return fail('dissolve', String(e && e.message ? e.message : e));
   }
-  const processed = processIntermediates(intermediates, { bbox, origin, pathTaken: o.pathTaken || 'pbf' });
+  const processed = processIntermediates(intermediates, {
+    bbox, origin, pathTaken: o.pathTaken || 'pbf',
+    fetchTiles: o.fetchTiles || [], scanOverride: o.scanOverride || null,
+  });
   if (processed.ok === false) return processed;
+  // Tile-path simulation with no PBF input supplied: an over-tolerance scan
+  // fails stage fetch carrying the full scan object, so the path decision is
+  // recordable from the failed attempt. The fixture/PBF ingress itself
+  // (pathTaken pbf) is the supplied-input leg and never fails here.
+  if ((o.pathTaken || 'pbf') !== 'pbf' && !o.pbfInput && processed.scan.pathDecision === 'pbf') {
+    return fail('fetch', `boundary-artifact scan affectedPct ${processed.scan.affectedPct} exceeds tolerancePct ${processed.scan.tolerancePct} (pathDecision pbf) — whole window switches to the Geofabrik PBF/osmium leg; install hint: winget install osmium-tool.osmium`, { scan: processed.scan });
+  }
   return writePin(processed, {
     outDir,
     pin: o.pin || null,
@@ -1486,6 +1652,9 @@ async function bakeExtract(flags, pos) {
   if (!Array.isArray(intermediates)) return intermediates;
   const processed = processIntermediates(intermediates, { bbox, origin, pathTaken: 'mvt', fetchTiles: coordsList });
   if (processed.ok === false) return processed;
+  if (processed.scan.pathDecision === 'pbf' && !f['pbf-geojson']) {
+    return fail('fetch', `boundary-artifact scan affectedPct ${processed.scan.affectedPct} exceeds tolerancePct ${processed.scan.tolerancePct} (pathDecision pbf) — whole window switches to the Geofabrik PBF/osmium leg; install hint: winget install osmium-tool.osmium`, { scan: processed.scan });
+  }
   return writePin(processed, {
     outDir,
     pin: null,

@@ -187,6 +187,136 @@ async function main() {
     }
     mark('dissolve-stitch', before);
 
+    // Four-detector scan (14-03 T2, synthetic only — the live decision bake
+    // and the recorded artifact land in T3): one straight-cut polygon on a
+    // real tileLon line, one hairline sliver, one overlapping duplicate-id
+    // pair and one single-point truncated road must each fire their detector,
+    // with affected equal to the distinct dissolved crafted features.
+    before = failures.length;
+    const TILE_LON = 101.689453125; // tileLon(12820, 14)
+    const crafted = [
+      {
+        type: 'Feature',
+        properties: { kind: 'building', osm_id: 990101, render_height: 10, render_min_height: 0 },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [[
+            [TILE_LON, 2.934], [101.690453125, 2.934], [101.690453125, 2.935], [TILE_LON, 2.935], [TILE_LON, 2.934],
+          ]],
+        },
+      },
+      {
+        type: 'Feature',
+        properties: { kind: 'building', osm_id: 990102, render_height: 8, render_min_height: 0 },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [[
+            [101.68, 2.936], [101.68045, 2.936], [101.68045, 2.9360002], [101.68, 2.9360002], [101.68, 2.936],
+          ]],
+        },
+      },
+      {
+        type: 'Feature',
+        properties: { kind: 'building', osm_id: 990103, render_height: 12, render_min_height: 0 },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [[
+            [101.681, 2.936], [101.682, 2.936], [101.682, 2.937], [101.681, 2.937], [101.681, 2.936],
+          ]],
+        },
+      },
+      {
+        type: 'Feature',
+        properties: { kind: 'building', osm_id: 990103, render_min_height: 0 },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [[
+            [101.6815, 2.9365], [101.6825, 2.9365], [101.6825, 2.9375], [101.6815, 2.9375], [101.6815, 2.9365],
+          ]],
+        },
+      },
+      {
+        type: 'Feature',
+        properties: { kind: 'road', osm_id: 990104, class: 'primary', subclass: null, oneway: 0, brunnel: null, layer: 0, name: null },
+        geometry: { type: 'LineString', coordinates: [[101.683, 2.937]] },
+      },
+    ];
+    const scanOptsBase = {
+      center: { lat: 2.934, lon: 101.681 },
+      bboxM: { w: 2400, h: 2000 },
+      source: 'geofabrik-osmium-pbf',
+      tiles: [],
+      pbfArtifact: null,
+      fetchedAt: '2026-12-06T00:00:00Z',
+      tileVersionSegment: 'fixture',
+      tilejsonVersion: null,
+      tileUrlTemplate: '',
+    };
+    let scanResult = null;
+    let scanManifest = null;
+    if (scratchRoot) {
+      scanResult = await bakeFromFeatures(JSON.parse(JSON.stringify(crafted)), {
+        ...scanOptsBase,
+        outDir: path.join(scratchRoot, 'scan-extract'),
+        pin: 'scan-pin',
+        pathTaken: 'pbf',
+      });
+      expect(scanResult !== null && scanResult.ok === true, 'scan-detectors',
+        `crafted scan bake must succeed on the supplied-input leg (got ${JSON.stringify(scanResult && scanResult.error)})`);
+      if (scanResult && scanResult.ok === true) {
+        scanManifest = readJsonSafe(path.join(scratchRoot, 'scan-extract', 'scan-pin', 'manifest.json'));
+        expect(scanManifest !== null, 'scan-detectors', 'crafted scan pin manifest must exist');
+      }
+    } else {
+      expect(false, 'scan-detectors', 'scratch root missing — scan detector assertions cannot run');
+    }
+    if (scanManifest && scanManifest.scan) {
+      const sc = scanManifest.scan;
+      const pd = sc.perDetector || {};
+      expect(pd.straightCut >= 1, 'scan-detectors', `straightCut detector must fire at least once (got ${pd.straightCut})`);
+      expect(pd.sliver >= 1, 'scan-detectors', `sliver detector must fire at least once (got ${pd.sliver})`);
+      expect(pd.duplicate >= 1, 'scan-detectors', `duplicate detector must fire at least once (got ${pd.duplicate})`);
+      expect(pd.truncated >= 1, 'scan-detectors', `truncated detector must fire at least once (got ${pd.truncated})`);
+      expect(sc.affected === 4, 'scan-detectors', `affected must equal the 4 distinct dissolved crafted features (got ${sc.affected})`);
+      expect(sc.denominator === 4, 'scan-detectors', `denominator must be the 4 dissolved buildings+roads (got ${sc.denominator})`);
+      expect(sc.tolerancePct === 1, 'scan-detectors', `scan tolerancePct must be 1 (got ${sc.tolerancePct})`);
+      expect(!Object.prototype.hasOwnProperty.call(sc, 'containmentRemoved'), 'scan-detectors', 'manifest.scan must not carry containmentRemoved (phase artifact only)');
+      expect(scanResult !== null && scanResult.scan && scanResult.scan.affectedPct === sc.affectedPct, 'scan-detectors', 'success payload scan must carry the same affectedPct as manifest.scan');
+    } else {
+      expect(false, 'scan-detectors', 'crafted scan manifest missing — detector assertions cannot run');
+    }
+    // Over-tolerance on the tile path with no PBF input fails stage fetch
+    // carrying the full scan object (path decision recordable from failure).
+    if (scratchRoot) {
+      const over = await bakeFromFeatures(JSON.parse(JSON.stringify(crafted)), {
+        ...scanOptsBase,
+        outDir: path.join(scratchRoot, 'scan-over-extract'),
+        pin: 'scan-over-pin',
+        pathTaken: 'mvt',
+      });
+      expect(over !== null && over.ok === false && over.stage === 'fetch', 'scan-detectors',
+        `over-tolerance tile-path bake must fail stage fetch (got ok=${over && over.ok} stage=${over && over.stage})`);
+      const osc = over && over.scan ? over.scan : null;
+      expect(osc !== null && osc.affectedPct > 1, 'scan-detectors', `failure payload scan affectedPct must exceed 1 (got ${osc && osc.affectedPct})`);
+      expect(osc !== null && osc.pathDecision === 'pbf', 'scan-detectors', `failure payload scan pathDecision must be pbf (got ${osc && osc.pathDecision})`);
+      expect(osc !== null && osc.tolerancePct === 1 && typeof osc.denominator === 'number' && osc.perDetector && typeof osc.perDetector.straightCut === 'number',
+        'scan-detectors', 'failure payload scan must carry tolerancePct, denominator and perDetector counts');
+      expect(!fs.existsSync(path.join(scratchRoot, 'scan-over-extract', 'scan-over-pin')), 'scan-detectors', 'failed over-tolerance bake must write no pin directory');
+    }
+    // Stage order in the shared tail: dissolve, then scan, then clip.
+    const bakeSrc = readTextSafe(path.join(REPO, 'toolkit/lib/bake-extract.js'));
+    expect(bakeSrc !== null, 'scan-detectors', 'bake-extract source must be readable for stage-order assertion');
+    if (bakeSrc !== null) {
+      const procStart = bakeSrc.indexOf('function processIntermediates');
+      const procSlice = procStart >= 0 ? bakeSrc.slice(procStart, procStart + 4000) : '';
+      const iDiss = procSlice.indexOf('dissolveFragments');
+      const iScan = procSlice.indexOf('scanArtifacts');
+      const iClip = procSlice.indexOf('clipStage');
+      expect(iDiss >= 0 && iScan > iDiss && iClip > iScan, 'scan-detectors',
+        'scan stage must run between dissolve and clip in processIntermediates source order');
+    }
+    mark('scan-detectors', before);
+
     // Live pin resolution (shared by the remaining sections).
     const extractRoot = path.join(REPO, 'mods/putrajaya_test/extract');
     const active = readJsonSafe(path.join(extractRoot, 'active.json'));
