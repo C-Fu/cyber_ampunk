@@ -10,7 +10,11 @@
 //      (GEO-03), asserted over tools/fixtures/geo/heights-junk-table.json;
 //   5. footprint validity classifies ok/repaired/dropped with reasons and
 //      never returns repaired geometry for a bowtie (GEO-05), asserted over
-//      tools/fixtures/geo/rings-validity.json.
+//      tools/fixtures/geo/rings-validity.json;
+//   6. WIDTH_TABLE equals the width-sim locked values per class, every type
+//      stays in the schema roadType vocabulary, *_link resolves to parent,
+//      unknown classes fall back to minor, and the bake verb sources its
+//      manifest widthTable from geo/widths.js (GEO-04).
 // A missing fixture file is a hard entry in failures[], never a skip.
 // Usage: node tools/check-geo-module.js [--self-check]
 // --self-check additionally feeds internally mirrored-x and mirrored-z
@@ -27,6 +31,7 @@ const project = require('../toolkit/lib/geo/project.js');
 const clip = require('../toolkit/lib/geo/clip.js');
 const heights = require('../toolkit/lib/geo/heights.js');
 const validity = require('../toolkit/lib/geo/validity.js');
+const widths = require('../toolkit/lib/geo/widths.js');
 const { toGame, fromGame, metresPerDegree, tileRangeForBbox } = project;
 
 const ORIGIN = { lat0: 2.934, lon0: 101.681 };
@@ -186,6 +191,80 @@ function main() {
     checks.assertions++;
     const bowtieClass = validity.classifyRing(rings.cases.bowtie.feature.geometry.coordinates[0]);
     if (!bowtieClass.selfIntersects) fail('classifyRing', 'bowtie ring must classify selfIntersects=true');
+  }
+
+  // GEO-04: widths.js equals the recorded sim lock per class, types stay in
+  // the schema roadType vocabulary, *_link resolves to the parent class,
+  // unknown classes fall back to the minor entry, and the bake verb sources
+  // its manifest widthTable from geo/widths.js (no local width literals).
+  {
+    const widthsDocPath = path.join(REPO, '.planning/phases/14-bake-spikes-pinned-extract-shared-geo-module/width-sim/widths.json');
+    let widthsDoc = null;
+    if (!fs.existsSync(widthsDocPath)) {
+      fail('widths', 'missing width-sim/widths.json — hard failure, never a skip');
+    } else {
+      try {
+        widthsDoc = JSON.parse(fs.readFileSync(widthsDocPath, 'utf8'));
+      } catch (e) {
+        fail('widths', `width-sim/widths.json is not valid JSON: ${e.message}`);
+      }
+    }
+    let roadTypeValues = null;
+    try {
+      const schema = require('./schemas/map-schema.js');
+      roadTypeValues = schema.roadType && Array.isArray(schema.roadType.options) ? schema.roadType.options : null;
+      if (!roadTypeValues) fail('widths', 'roadType enum options unavailable from tools/schemas/map-schema.js');
+    } catch (e) {
+      fail('widths', `cannot load roadType vocabulary from tools/schemas/map-schema.js: ${e.message}`);
+    }
+    const deepEq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    if (widthsDoc && widthsDoc.classes) {
+      for (const cls of ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service']) {
+        checks.assertions++;
+        const locked = widthsDoc.classes[cls];
+        const entry = widths.WIDTH_TABLE[cls];
+        if (!locked) {
+          fail('widths', `widths.json missing locked class ${cls}`);
+          continue;
+        }
+        if (!entry || entry.width !== locked.lockedWidth || entry.type !== locked.lockedType) {
+          fail('widths', `${cls}: WIDTH_TABLE ${JSON.stringify(entry)} != widths.json locked {width:${locked.lockedWidth}, type:${locked.lockedType}}`);
+        }
+      }
+      checks.assertions++;
+      if (!deepEq(widths.WIDTH_TABLE.residential, widths.WIDTH_TABLE.minor) ||
+          !deepEq(widths.WIDTH_TABLE.unclassified, widths.WIDTH_TABLE.minor)) {
+        fail('widths', 'residential/unclassified must alias the minor WIDTH_TABLE entry');
+      }
+      checks.widthsRecordedFromPin = widthsDoc.recordedFromPin || null;
+    }
+    if (roadTypeValues) {
+      for (const [cls, entry] of Object.entries(widths.WIDTH_TABLE)) {
+        checks.assertions++;
+        if (!entry || !roadTypeValues.includes(entry.type)) {
+          fail('widths', `${cls}: type "${entry && entry.type}" outside roadType vocabulary ${JSON.stringify(roadTypeValues)}`);
+        }
+      }
+    }
+    checks.assertions += 3;
+    if (!deepEq(widths.widthForClass('motorway_link'), widths.widthForClass('motorway'))) {
+      fail('widths', `widthForClass('motorway_link') must deep-equal widthForClass('motorway')`);
+    }
+    if (!deepEq(widths.widthForClass('primary_link'), widths.widthForClass('primary'))) {
+      fail('widths', `widthForClass('primary_link') must deep-equal widthForClass('primary')`);
+    }
+    if (!deepEq(widths.widthForClass('unknown_class'), widths.WIDTH_TABLE.minor) ||
+        !deepEq(widths.widthForClass('not_a_class'), widths.WIDTH_TABLE.minor)) {
+      fail('widths', 'unknown classes must fall back to the minor WIDTH_TABLE entry');
+    }
+    checks.assertions += 2;
+    const bakeSrc = fs.readFileSync(path.join(REPO, 'toolkit/lib/bake-extract.js'), 'utf8');
+    if (!bakeSrc.includes("require('./geo/widths.js')") && !bakeSrc.includes('require("../lib/geo/widths.js")')) {
+      fail('widths', 'bake-extract.js must import WIDTH_TABLE from ./geo/widths.js');
+    }
+    if (!/widthTable:\s*WIDTH_TABLE/.test(bakeSrc)) {
+      fail('widths', 'bake-extract.js manifest widthTable must be sourced from WIDTH_TABLE (no local width literals)');
+    }
   }
 
   // --self-check: deliberately wrong inputs must be detected by the real

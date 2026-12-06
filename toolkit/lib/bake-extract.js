@@ -22,6 +22,7 @@ const { spawnSync } = require('node:child_process');
 const { log } = require('./output.js');
 const { metresPerDegree, tileRangeForBbox, tileLon, tileLat, EARTH_R } = require('./geo/project.js');
 const { resolveHeight, DEFAULT_HEIGHT_M, CLAMP, LEVELS_FACTOR_M } = require('./geo/heights.js');
+const { WIDTH_TABLE } = require('./geo/widths.js');
 const { clipPolygonRing, clipLineString } = require('./geo/clip.js');
 const { repairBuilding, classifyRing } = require('./geo/validity.js');
 
@@ -1292,7 +1293,7 @@ function writePin(processed, ctx) {
         lockedFrom: '14-height-census.json from pin 2026-12-06T095124Z__pbf',
         quarantined: processed.counts.heights.quarantined,
       },
-      widthTable: {},
+      widthTable: WIDTH_TABLE,
       thresholds: { artifactTolerancePct: THRESHOLDS.artifactTolerancePct, droppedFailPct: THRESHOLDS.droppedFailPct, droppedWarnPct: THRESHOLDS.droppedWarnPct },
       scan: processed.manifestScan || manifestScanOf(processed.scan),
       counts: processed.counts,
