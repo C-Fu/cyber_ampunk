@@ -31,7 +31,17 @@
 // the customAttribution string, no hosted-CDN or elevation tokens, no key
 // tokens, every fetch argument same-origin under /__, worker wired locally.
 // attribution — the OSM credit text is present and the copyright URL occurs
-// exactly once across the first-party files.
+// exactly once across the first-party files. glyph-coverage (plan 15-04) —
+// enumerates required codepoints independently from the active pin
+// (drivable classes with *_link stripped, non-empty road names, plus space)
+// and hand-decodes each shipped glyph bucket with a protobuf walker for the
+// fixed 7-field glyphs schema; the decoded id set must EQUAL the enumerated
+// set (exact subset), fontstack name/range must match the filename bucket,
+// non-space glyphs carry positive width/height/advance, and the space glyph
+// carries a positive advance. The style-expressions and query-state marks
+// also assert the road-labels layer (12px-clamped text-size, halo, line
+// placement) and the ?labels= checkbox wiring; serve-fetch GETs each
+// shipped glyph bucket over the /__viewer/ mount.
 // Usage: node tools/check-viewer.js [--self-check]
 //   --self-check runs the parity comparator over an in-memory fixture with
 //   one mutated geometry coordinate and requires the mismatch to be detected
@@ -255,6 +265,99 @@ function constStringLiteral(src, name) {
   return m[3];
 }
 
+// --- Plan 15-04 additions: glyph-coverage enumeration + hand decode. ---
+// Required codepoints are enumerated here from the active pin features (the
+// same rule the generator uses, implemented independently): roads whose
+// class stripped of *_link is drivable, with a non-empty name, plus space.
+function enumerateRequiredCodepoints(features) {
+  const required = new Set([0x20]);
+  if (!Array.isArray(features)) return required;
+  for (const f of features) {
+    const p = f && f.properties ? f.properties : {};
+    if (p.kind !== 'road') continue;
+    if (!DRIVABLE_CLASSES.has(parentClass(p.class))) continue;
+    if (typeof p.name !== 'string' || p.name.trim() === '') continue;
+    for (const ch of p.name) required.add(ch.codePointAt(0));
+  }
+  return required;
+}
+
+function readVarint(buf, pos) {
+  let result = 0;
+  let shift = 0;
+  let p = pos;
+  for (;;) {
+    if (p >= buf.length) throw new Error('varint runs past end of buffer');
+    const byte = buf[p];
+    p += 1;
+    result += (byte & 0x7f) * (2 ** shift);
+    if ((byte & 0x80) === 0) return { value: result, next: p };
+    shift += 7;
+    if (shift > 63) throw new Error('varint too long');
+  }
+}
+
+function zigzagDecode(n) {
+  return (n >>> 1) ^ -(n & 1);
+}
+
+// Walk a protobuf message in buf[start..end): returns [{field, wire, value}]
+// where value is a number for varint fields and a Buffer slice for
+// length-delimited fields. Hand-rolled for the fixed glyphs schema — the
+// decode package import forms are never used (Pitfall 7).
+function walkProtoMessage(buf, start, end) {
+  const fields = [];
+  let p = start;
+  while (p < end) {
+    const tagRead = readVarint(buf, p);
+    p = tagRead.next;
+    const field = Math.floor(tagRead.value / 8);
+    const wire = tagRead.value % 8;
+    if (wire === 0) {
+      const v = readVarint(buf, p);
+      p = v.next;
+      fields.push({ field, wire, value: v.value });
+    } else if (wire === 2) {
+      const lenRead = readVarint(buf, p);
+      p = lenRead.next;
+      if (p + lenRead.value > end) throw new Error('length-delimited field runs past message end');
+      fields.push({ field, wire, value: buf.subarray(p, p + lenRead.value) });
+      p += lenRead.value;
+    } else {
+      throw new Error(`unsupported wire type ${wire} at field ${field}`);
+    }
+  }
+  return fields;
+}
+
+function decodeGlyphBucket(buf) {
+  const stacks = [];
+  for (const top of walkProtoMessage(buf, 0, buf.length)) {
+    if (top.field !== 1 || top.wire !== 2) continue;
+    const stackBuf = top.value;
+    const stack = { name: null, range: null, glyphs: [] };
+    for (const sf of walkProtoMessage(stackBuf, 0, stackBuf.length)) {
+      if (sf.field === 1 && sf.wire === 2) stack.name = sf.value.toString('utf8');
+      else if (sf.field === 2 && sf.wire === 2) stack.range = sf.value.toString('utf8');
+      else if (sf.field === 3 && sf.wire === 2) {
+        const glyph = { id: null, bitmapLength: 0, width: 0, height: 0, left: 0, top: 0, advance: 0 };
+        for (const gf of walkProtoMessage(sf.value, 0, sf.value.length)) {
+          if (gf.field === 1 && gf.wire === 0) glyph.id = gf.value;
+          else if (gf.field === 2 && gf.wire === 2) glyph.bitmapLength = gf.value.length;
+          else if (gf.field === 3 && gf.wire === 0) glyph.width = gf.value;
+          else if (gf.field === 4 && gf.wire === 0) glyph.height = gf.value;
+          else if (gf.field === 5 && gf.wire === 0) glyph.left = zigzagDecode(gf.value);
+          else if (gf.field === 6 && gf.wire === 0) glyph.top = zigzagDecode(gf.value);
+          else if (gf.field === 7 && gf.wire === 0) glyph.advance = gf.value;
+        }
+        stack.glyphs.push(glyph);
+      }
+    }
+    stacks.push(stack);
+  }
+  return stacks;
+}
+
 async function main() {
   let scratchRoot = null;
   try {
@@ -398,7 +501,8 @@ async function main() {
       // serve-fetch: programmatic toolkit serve on a free loopback port.
       // Rooted at builds/ampang when present; the mounts are independent of
       // the root, so a scratch fixture root is an equivalent fallback.
-      // Glyph payloads are not asserted here (later plan owns that lane).
+      // Glyph buckets are asserted here too (plan 15-04): each shipped
+      // bucket must serve 200 over the /__viewer/ mount.
       before = failures.length;
       let serverToClose = null;
       try {
@@ -449,6 +553,21 @@ async function main() {
             } else {
               expect(false, 'serve-fetch', 'active manifest counts must load for the served-count comparison');
             }
+          }
+          const glyphDirForServe = path.join(REPO, 'toolkit', 'viewer', 'glyphs', 'system-sans');
+          let shippedBuckets = [];
+          try {
+            shippedBuckets = fs.readdirSync(glyphDirForServe).filter((n) => n.endsWith('.pbf')).sort();
+          } catch { shippedBuckets = []; }
+          expect(shippedBuckets.length > 0, 'serve-fetch',
+            'at least one shipped glyph bucket must exist under toolkit/viewer/glyphs/system-sans/');
+          for (const bucketFile of shippedBuckets) {
+            const glyphUrl = `/__viewer/glyphs/system-sans/${bucketFile}`;
+            const glyphRes = await rawGet(port, glyphUrl);
+            expect(glyphRes.status === 200, 'serve-fetch',
+              `GET ${glyphUrl} must be 200 (got ${glyphRes.status})`);
+            expect(glyphRes.body.length > 0, 'serve-fetch',
+              `GET ${glyphUrl} must return a non-empty body`);
           }
         }
       } catch (e) {
@@ -510,6 +629,34 @@ async function main() {
       }
       expect(!appText.includes('95.7') && !appText.includes('464'), 'style-expressions',
         'app.js must not hard-code census percentage/count literals');
+      // Road-labels layer lane (plan 15-04): locked symbol layer over the
+      // roads source, line placement, halo paint, and the Advisory 4 clamp —
+      // text-size stops 12->12 / 14->12 / 16->14, so no zoom renders below
+      // the 12px Label token and no smaller stop exists anywhere in app.js.
+      expect(appText.includes("id: 'road-labels'") && appText.includes("type: 'symbol'"),
+        'style-expressions', 'road-labels symbol layer missing');
+      expect(appText.includes('minzoom: 13') && appText.includes('maxzoom: 18'),
+        'style-expressions', 'road-labels minzoom 13 / maxzoom 18 tokens missing');
+      expect(appText.includes("['in', ['get', 'class'], ['literal', DRIVABLE]]")
+        && appText.includes("['!=', ['get', 'name'], null]")
+        && appText.includes("['!=', ['get', 'name'], '']"),
+        'style-expressions', 'road-labels filter (drivable class + non-empty name) tokens missing');
+      expect(appText.includes("'text-font': ['system-sans']"),
+        'style-expressions', "road-labels text-font ['system-sans'] token missing");
+      expect(appText.includes("'text-field': ['get', 'name']"),
+        'style-expressions', "road-labels text-field ['get', 'name'] token missing");
+      expect(appText.includes("'symbol-placement': 'line'"),
+        'style-expressions', "road-labels symbol-placement 'line' token missing");
+      expect(appText.includes("'text-allow-overlap': false") && appText.includes("'text-ignore-placement': false"),
+        'style-expressions', 'road-labels overlap tokens (allow false / ignore false) missing');
+      expect(appText.includes("'text-color': '#E2E8F0'") && appText.includes("'text-halo-color': '#070510'"),
+        'style-expressions', 'road-labels text/halo colour tokens missing');
+      expect(appText.includes("'text-halo-width': 1.5") && appText.includes("'text-halo-blur': 0.4"),
+        'style-expressions', 'road-labels halo width 1.5 / blur 0.4 tokens missing');
+      expect(appText.includes("'text-size': ['interpolate', ['linear'], ['zoom'], 12, 12, 14, 12, 16, 14]"),
+        'style-expressions', 'road-labels clamped text-size stops 12->12 / 14->12 / 16->14 missing');
+      expect(!appText.includes('12, 10'),
+        'style-expressions', 'no 12, 10 text-size stop may exist anywhere in app.js (12px clamp, Advisory 4)');
       mark('style-expressions', before);
 
       // query-state: mode read, hash-preserving replaceState sync, the
@@ -523,6 +670,25 @@ async function main() {
         'paint-property swap tokens missing');
       expect(appText.includes("'source'") && appText.includes("'ramp'"), 'query-state', 'mode value tokens missing');
       expect(htmlText.includes('aria-pressed="false"'), 'query-state', 'toggle must start aria-pressed=false in index.html');
+      // Labels lane (plan 15-04): ?labels= read once at load, visibility
+      // swap through setLayoutProperty, and the panel checkbox (after the
+      // honesty caption, checked by default) wired to the same state.
+      expect(appText.includes("params.get('labels')"), 'query-state', 'labels param read token missing');
+      expect(appText.includes("setLayoutProperty('road-labels', 'visibility'"), 'query-state',
+        'road-labels visibility setLayoutProperty token missing');
+      expect(appText.includes("getElementById('labels-toggle')"), 'query-state',
+        'labels checkbox lookup token missing');
+      expect(/labelsEl\.addEventListener\('change'/.test(appText) && appText.includes('labelsEl.checked'),
+        'query-state', 'labels checkbox change wiring tokens missing');
+      expect(appText.includes('applyLabels'), 'query-state', 'applyLabels wiring token missing');
+      expect(htmlText.includes('Road labels'), 'query-state', 'index.html must carry the Road labels checkbox label');
+      expect(/id="labels-toggle"[^>]*type="checkbox"[^>]*checked/.test(htmlText)
+        || /id="labels-toggle"[^>]*checked[^>]*type="checkbox"/.test(htmlText),
+        'query-state', 'labels checkbox must be a native checked-by-default checkbox in index.html');
+      const honestyIdx = htmlText.indexOf('honesty-caption');
+      const labelsIdx = htmlText.indexOf('Road labels');
+      expect(honestyIdx !== -1 && labelsIdx > honestyIdx, 'query-state',
+        'Road labels checkbox must sit after the honesty caption in the panel');
       mark('query-state', before);
 
       // zero-network-scan: first-party files only (vendor dist is pinned by
@@ -563,6 +729,71 @@ async function main() {
       expect(appText.includes('{fontstack}') && appText.includes('{range}'), 'zero-network-scan',
         'glyphs template must contain both {fontstack} and {range}');
       mark('zero-network-scan', before);
+
+      // glyph-coverage: independently enumerate required codepoints from
+      // the active pin, hand-decode every shipped glyph bucket, and assert
+      // the decoded id set EQUALS the enumerated set (exact subset).
+      before = failures.length;
+      {
+        const required = enumerateRequiredCodepoints(
+          freshFc !== null && Array.isArray(freshFc.features) ? freshFc.features : null);
+        const glyphDir = path.join(REPO, 'toolkit', 'viewer', 'glyphs', 'system-sans');
+        let bucketFiles = [];
+        try {
+          bucketFiles = fs.readdirSync(glyphDir).filter((n) => n.endsWith('.pbf')).sort();
+        } catch { bucketFiles = []; }
+        expect(bucketFiles.length > 0, 'glyph-coverage',
+          'at least one shipped glyph bucket must exist under toolkit/viewer/glyphs/system-sans/');
+        const decodedIds = new Set();
+        let spaceAdvance = 0;
+        for (const bucketFile of bucketFiles) {
+          const bucketName = bucketFile.slice(0, -'.pbf'.length);
+          let stacks = null;
+          try {
+            stacks = decodeGlyphBucket(fs.readFileSync(path.join(glyphDir, bucketFile)));
+          } catch (e) {
+            expect(false, 'glyph-coverage',
+              `glyph bucket ${bucketFile} must hand-decode (${e && e.message ? e.message : e})`);
+            stacks = null;
+          }
+          if (stacks === null) continue;
+          expect(stacks.length === 1, 'glyph-coverage',
+            `glyph bucket ${bucketFile} must contain exactly one fontstack (got ${stacks.length})`);
+          for (const stack of stacks) {
+            expect(stack.name === 'system-sans', 'glyph-coverage',
+              `glyph bucket ${bucketFile} fontstack name must be system-sans (got ${stack.name})`);
+            expect(stack.range === bucketName, 'glyph-coverage',
+              `glyph bucket ${bucketFile} range string must equal the filename bucket (got ${stack.range} vs ${bucketName})`);
+            for (const glyph of stack.glyphs) {
+              expect(glyph.id !== null && glyph.id !== undefined, 'glyph-coverage',
+                `glyph bucket ${bucketFile} carries a glyph with no id`);
+              if (glyph.id === null || glyph.id === undefined) continue;
+              expect(!decodedIds.has(glyph.id), 'glyph-coverage',
+                `glyph id ${glyph.id} is duplicated across shipped buckets`);
+              decodedIds.add(glyph.id);
+              if (glyph.id === 0x20) {
+                spaceAdvance = glyph.advance;
+              } else {
+                expect(glyph.width > 0 && glyph.height > 0 && glyph.advance > 0, 'glyph-coverage',
+                  `non-space glyph id ${glyph.id} must carry positive width/height/advance (got ${glyph.width}/${glyph.height}/${glyph.advance})`);
+                expect(glyph.bitmapLength === glyph.width * glyph.height, 'glyph-coverage',
+                  `non-space glyph id ${glyph.id} bitmap length must equal width*height (got ${glyph.bitmapLength} vs ${glyph.width * glyph.height})`);
+              }
+            }
+          }
+        }
+        const missingIds = [...required].filter((cp) => !decodedIds.has(cp)).sort((a, b) => a - b);
+        const extraIds = [...decodedIds].filter((cp) => !required.has(cp)).sort((a, b) => a - b);
+        expect(missingIds.length === 0, 'glyph-coverage',
+          `decoded glyph id set must cover every enumerated codepoint (missing: ${missingIds.join(',')})`);
+        expect(extraIds.length === 0, 'glyph-coverage',
+          `decoded glyph id set must contain no extras beyond the enumerated set (extra: ${extraIds.join(',')})`);
+        expect(decodedIds.size === required.size, 'glyph-coverage',
+          `decoded glyph id set size must equal enumerated size (got ${decodedIds.size} vs ${required.size})`);
+        expect(decodedIds.has(0x20) && spaceAdvance > 0, 'glyph-coverage',
+          `space glyph (id 32) must be present with advance > 0 (got ${spaceAdvance})`);
+      }
+      mark('glyph-coverage', before);
 
       // attribution: credit text present, exactly one copyright URL across
       // the first-party files, inside the customAttribution configuration.

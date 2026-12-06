@@ -67,6 +67,11 @@
   .swatch--default { background: #64748B; }
   .legend-count { color: #94A3B8; font-size: 12px; line-height: 1.4; margin-left: auto; }
   .honesty { font-size: 12px; line-height: 1.4; color: #94A3B8; margin: 0; }
+  .labels-row { display: flex; align-items: center; gap: 8px; min-height: 24px; cursor: pointer; }
+  .panel input[type="checkbox"]:focus-visible {
+    outline: #38BDF8 2px solid;
+    outline-offset: 2px;
+  }
   .overlay {
     position: absolute;
     top: 50%;
@@ -121,6 +126,8 @@
   </div>
 
   <p id="honesty-caption" class="honesty">…% of buildings in this pin use the 5 m default — the skyline is mostly assumed, not measured.</p>
+
+  <label class="labels-row"><input id="labels-toggle" type="checkbox" checked> Road labels</label>
 </section>
 
 <div id="overlay" class="overlay">

@@ -119,6 +119,7 @@ const toggleEl = document.getElementById('mode-toggle');
 const legendRampEl = document.getElementById('legend-ramp');
 const legendSourceEl = document.getElementById('legend-source');
 const honestyEl = document.getElementById('honesty-caption');
+const labelsEl = document.getElementById('labels-toggle');
 const overlayEl = document.getElementById('overlay');
 const overlayHeadingEl = document.getElementById('overlay-heading');
 const overlayBodyEl = document.getElementById('overlay-body');
@@ -147,6 +148,10 @@ function syncQuery(patch) {
 
 const params = new URLSearchParams(location.search);
 const startMode = params.get('mode') === 'source' ? 'source' : 'ramp';
+// ?labels= read once at load: '0' hides, anything else (incl. invalid or
+// absent) defaults to visible, silently.
+const startLabels = params.get('labels') !== '0';
+let currentLabels = startLabels;
 let currentMode = startMode;
 let map = null;
 let mapReady = false;
@@ -169,6 +174,21 @@ function applyMode(mode) {
 
 toggleEl.addEventListener('click', () => {
   applyMode(currentMode === 'source' ? 'ramp' : 'source');
+});
+
+labelsEl.checked = startLabels;
+
+function applyLabels(on) {
+  currentLabels = on;
+  if (map && mapReady) {
+    map.setLayoutProperty('road-labels', 'visibility', on ? 'visible' : 'none');
+  }
+  labelsEl.checked = on;
+  syncQuery({ labels: on ? '1' : '0' });
+}
+
+labelsEl.addEventListener('change', () => {
+  applyLabels(labelsEl.checked);
 });
 
 async function main() {
@@ -271,6 +291,33 @@ async function main() {
           'fill-extrusion-opacity': 0.9,
         },
       },
+      {
+        // Road-name labels (QA aid only; offline glyph subset, plan 15-04).
+        // Text-size floor is clamped at 12px at every zoom: the 12px Label
+        // token is the minimum, so the lowest stop repeats 12px rather than
+        // shrinking below it (Advisory 4 disposition, supersedes the UI-SPEC
+        // 10px-at-z12 stop).
+        id: 'road-labels', type: 'symbol', source: 'roads', minzoom: 13, maxzoom: 18,
+        filter: ['all',
+          ['in', ['get', 'class'], ['literal', DRIVABLE]],
+          ['!=', ['get', 'name'], null],
+          ['!=', ['get', 'name'], '']],
+        layout: {
+          'symbol-placement': 'line',
+          'text-font': ['system-sans'],
+          'text-field': ['get', 'name'],
+          'text-size': ['interpolate', ['linear'], ['zoom'], 12, 12, 14, 12, 16, 14],
+          'text-allow-overlap': false,
+          'text-ignore-placement': false,
+          visibility: startLabels ? 'visible' : 'none',
+        },
+        paint: {
+          'text-color': '#E2E8F0',
+          'text-halo-color': '#070510',
+          'text-halo-width': 1.5,
+          'text-halo-blur': 0.4,
+        },
+      },
     ],
   };
 
@@ -307,6 +354,7 @@ async function main() {
       map.jumpTo({ pitch: 50, bearing: -20 });
     }
     applyMode(currentMode);
+    map.setLayoutProperty('road-labels', 'visibility', currentLabels ? 'visible' : 'none');
     if (byKind.building.length === 0) {
       showOverlay('No buildings in this extract', 'This pin contains no building polygons. Roads and water still render — bake a pin that includes buildings, then reload.');
     } else {
