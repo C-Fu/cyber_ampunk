@@ -2,11 +2,28 @@
 
 ## What This Is
 
-A modding project for the captured "Threejs-Punk Drive" cyberpunk driving game (Three.js/WebGPU/Rapier production build, offline in `captures/live/`). The goal is to (1) fully reverse-engineer and document the game engine, (2) build modding tooling (MCP server + CLI + Blender authoring pipeline) on top of that understanding, and (3) ship a localized Kuala Lumpur map — Ampang district with KLCC Petronas Twin Towers, Ampang streets/LRT rail, and other KL icons — keeping the game's futuristic cyberpunk theme. For the modder/agent working on it and the player who ultimately drives the result.
+A modding project for the captured "Threejs-Punk Drive" cyberpunk driving game (Three.js/WebGPU/Rapier production build, offline in `captures/live/`). The goal is to (1) fully reverse-engineer and document the game engine, (2) build modding tooling (MCP server + CLI + forma authoring pipeline) on top of that understanding, and (3) ship a localized Kuala Lumpur map — Ampang district with KLCC Petronas Twin Towers, Ampang streets/LRT rail, and other KL icons — keeping the game's futuristic cyberpunk theme. For the modder/agent working on it and the player who ultimately drives the result.
 
 ## Core Value
 
-Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the unmodified captured game build — the map must load and be playable in the existing game without patching its bundle logic.
+Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the captured game build — the map must load and be playable in the existing game without rebuilding it; map/content changes stay data-driven (the one exception is the guarded, revertible D-16 train-animator splice in the overlay entry).
+
+## Current State
+
+**v2.0 "Title-First Boot & Ampang Map v2" shipped 2026-12-06** (Phases 10–13, 18 plans, 57 tasks; audit passed 30/30 on re-audit — see `.planning/milestones/v2.0-MILESTONE-AUDIT.md`).
+
+- **Boot & serve:** stateless path-only `toolkit serve` (no process-global map state) + import-once static title shell. The title renders with zero pre-pick WebGPU/map/kit fetches; picking a world boots it in place — one bundle import, one map load, deterministic content. Display copy reads **ENTER AMPUNK**; the internal world id remains `ampang`.
+- **Verification contract:** named gates for title/select/direct-url/boot/walk/drive/serve/perf — an 11-row two-world gate (`npm run verify:gate`) over the Ampang shell build and a pristine capture-only metro build, with fail-closed probes and negative fixtures on every marker.
+- **Authoring pipeline:** `forma-3d` (dev dependency + global MCP) replaces Blender for landmarks — `forma-build` verb (strict eval → normalize → lintglb → optional gltf-validator), merge by entry name from the single landmark table, measured-triangle gates.
+- **Content shipped:** nine `twr_` landmarks (KLCC twins, KL Tower, Saloma Link, Ampang Point, Cempaka/Cahaya/Pandan Indah LRT stations with stroke-font signage, Batu Caves); seed-deterministic density — 493 signs, 886 buildings, 6,219 props, 272 cables, 197 trees; per-adapter perf ceilings (schema 2: `intel|gen-9|`, `nvidia|ampere|`); Saloma LED breath measured at 4.0 s; moving LRT trains via the guarded D-16 bundle splice (`tools/patch-train-animator.js`, `?notrains` kill switch).
+- **Known limitations carried forward:** train colliders stay static while consists move; MCP surface lags CLI (no perf/serve scenarios); station kit nodes need vertex compaction; Intel perf repeat artifacts were overwritten unrecoverably; evidence PNGs are gitignored (re-capture on a fresh clone); no Nyquist VALIDATION.md artifacts exist for v2.0 phases.
+
+## Next Milestone Goals
+
+Not yet scoped. Candidates recorded during v2.0 close-out (see Active requirements): moving train colliders, MCP/CLI parity, station vertex compaction, and rerunning validate-phase if Nyquist coverage is wanted. New missions/vehicle content remains deferred unless explicitly brought into scope.
+
+<details>
+<summary>Archived: v2.0 milestone framing (shipped 2026-12-06)</summary>
 
 ## Current Milestone: v2.0 Title-First Boot & Ampang Map v2
 
@@ -21,6 +38,8 @@ Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the unmodifi
 - New landmarks: KL Tower, Saloma Link, Ampang streetscape (Ampang Point, LRT station signage), Batu Caves (Murugan statue + rainbow stairs)
 - Polish: neon & signage density, building density & variation, detailed LRT stations with moving trains, street props & ambience
 - Minimap/landuse regenerated to match new geometry; bounds and placement remain valid
+
+</details>
 
 ## Requirements
 
@@ -43,26 +62,32 @@ Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the unmodifi
 - ✓ Title screen dual-world selector (`ENTER METRO` / `ENTER AMPANG`) + `?map=` world routing — Phase 7
 - ✓ Ampang bounds snapping for 17 missions, 23 races, 54 sigils to navigable road centerlines — Phase 8
 - ✓ End-to-end verification of dual-world boot and bounds (100% of v1.1 requirements) — Phase 9
+- ✓ Title-first boot: static title shell with zero pre-pick 3D/map fetches, import-once in-place world pick, deterministic content — v2.0 (Phases 10–11)
+- ✓ Stateless path-only serve + import-once overlay; pristine `builds/metro` and Ampang-base `builds/ampang` deploy shapes — v2.0 (Phases 10–11)
+- ✓ Display-only ENTER AMPUNK label over the internal `ampang` id — v2.0 (Phase 10)
+- ✓ Verification contract: title/select/direct-url/boot/walk/drive/serve/perf gates; 11-row two-world gate with fail-closed probes and negative fixtures — v2.0 (Phases 11, 13)
+- ✓ forma-3d authoring pipeline (devDep + MCP, `forma-build` verb, normalize→merge, measured-tri gates) replacing Blender for landmarks — v2.0 (Phase 12)
+- ✓ Nine `twr_` landmarks with stroke-font LRT signage (incl. A/N glyph fix) — v2.0 (Phases 12–13)
+- ✓ Seed-deterministic density: 493 signs, 886 buildings, 6,219 props, 272 cables, 197 trees — v2.0 (Phase 13)
+- ✓ Per-adapter perf ceilings (schema 2) and Saloma LED breath measured at 4.0 s — v2.0 (Phase 13)
+- ✓ Moving LRT trains via guarded D-16 overlay splice (`?notrains` kill switch; static colliders — see Context) — v2.0 (Phase 13 gap closure)
 
 ### Active
 
 <!-- Current scope. Building toward these. -->
 
-- [ ] Title-first bootstrap: title renders before any 3D/map initialization
-- [ ] In-place world selection (no page reload / reset), with deterministic map content afterwards
-- [ ] Display-only "AMPUNK" world label (internal id remains `ampang`)
-- [ ] Forma MCP + repo tooling replaces Blender for landmark authoring
-- [ ] KL landmarks: KL Tower, Saloma Link, Ampang streetscape, Batu Caves
-- [ ] Density/ambience polish: neon, signage, buildings, LRT stations + trains, props, rain
-- [ ] Minimap/landuse regeneration matching new geometry
-- [ ] In-browser verification (toolkit verify + screenshots) for boot order and asset routing
+- [ ] Moving train colliders to match the D-16 animated consists (currently static)
+- [ ] MCP parity with CLI: expose perf + serve scenarios; align `pack_deploy` build shape with canonical `--map ampang`
+- [ ] Station kit vertex compaction (duplicate index + bloated buffers on six kit nodes)
+- [ ] Recover/re-record Intel perf repeat artifacts (originals overwritten; entry preserved with annotation)
+- [ ] Nyquist `VALIDATION.md` artifacts for v2.0 phases (validate-phase never run) — if reconciliation is wanted
 
 ### Out of Scope
 
 <!-- Explicit boundaries. Includes reasoning to prevent re-adding. -->
 
-- Patching the game's minified bundle logic — map changes go through data + assets (kit.glb, map.json), keeping the build byte-identical where possible
-- New missions/dialogue/NPC content — deferred; v2.0 is boot flow + map visuals
+- Patching the game's minified bundle logic beyond the single guarded D-16 splice — map/content changes go through data + assets (kit.glb, map.json); the train animator (`tools/patch-train-animator.js`) is the one exception: overlay-entry only, `--check`/`--revert`, `?notrains` kill switch, capture byte-pristine
+- New missions/dialogue/NPC content — deferred beyond v2.0; v2.0 shipped boot flow + map visuals only
 - Vehicle mods (Malaysian liveries, custom car rigs) — deferred beyond v2.0
 - Rewriting existing metro mission/sigil lore into KL flavour — deferred
 - Redistributing the game or mods publicly — captured assets remain the original authors' (Anderson Mancini / Sunag); personal study/mod use only
@@ -80,6 +105,9 @@ Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the unmodifi
 - **Boot order (v2.0 finding):** the bundle sizes the renderer from `?map=` before boot and always fetches `/maps/metro/*` first; `chooseWorld` in the intro overlay sets `?map=<w>` and does `location.href = ...` when the choice differs from the current world, which reloads the whole page. The serve router (`toolkit/lib/serve.js`) keeps a module-level `activeMap` — a process-global — so concurrent or reordered requests can swap worlds mid-load, matching the "wrong content after reload" symptom.
 - The Ampang map is generated by `tools/generate-map.js` (~500 lines, seeded `mulberry32`) which writes `map.json`, minimap and landuse; kit assets live under `mods/ampang/overlay/models/game/city/`.
 - World-facing label is **AMPUNK**; the internal id stays `ampang` so existing URLs, serve routes and data files keep working.
+- **v2.0 shipped 2026-12-06** (Phases 10–13): title-first boot, forma landmark pipeline (nine `twr_` landmarks), seed-deterministic density (493 signs / 886 buildings / 6,219 props / 272 cables / 197 trees), per-adapter perf ceilings (schema 2), measured 4.0 s Saloma LED breath, and moving trains via the guarded D-16 splice. Full record: `.planning/milestones/v2.0-MILESTONE-AUDIT.md`, `.planning/MILESTONES.md`, `.planning/RETROSPECTIVE.md`.
+- **D-16 splice boundary:** only `mods/ampang/overlay/assets/index-BF0aHqAk.js` (the deployed entry) is patched; `captures/live/` remains byte-pristine (capture check 333/333). Train colliders are static — consists move through where their hulls stand. `?notrains` disables animation.
+- **Known v2.0 tech debt:** MCP verify/pack parity gaps (INT-02/03), station vertex compaction (duplicate index, bloated buffers), unrecoverable Intel perf repeat artifacts, gitignored evidence PNGs, missing Nyquist VALIDATION.md artifacts. Details in the v2.0 audit's tech_debt list.
 
 ## Constraints
 
@@ -89,21 +117,28 @@ Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the unmodifi
 - **Fragility**: Hashed filenames and WASM decoders are version-pinned; a future live-site rebuild invalidates bundle-derived knowledge — docs must record bundle offsets/names alongside semantic meaning.
 - **Performance (v2.0)**: Map v2 additions must stay within the captured build's draw-call budget — the title screen must not pay for world loading, and new kit pieces use instancing + KTX2 or GLB PBR.
 - **Tooling license**: forma is GPL-3.0 — used as a dev/build tool only; nothing from it is redistributed inside the game build.
+- **Bundle boundary (amended by D-16)**: the captured build in `captures/live/` is never modified. The sole bundle-logic change is the guarded, revertible train-animator splice in the overlay entry (`tools/patch-train-animator.js` with `--check`/`--revert`; `?notrains` kill switch), authorized to supersede the earlier no-patch rule for train motion only.
 
 ## Key Decisions
 
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
-| Author new map data + assets instead of patching the bundle | Game logic untouched = compatible across rebuilds, mods stay declarative | — Pending |
-| Tooling shape: MCP server + CLI core + Blender authoring pipeline | Agent-driven modding workflow; Blender for landmark model creation | — Pending |
-| Full engine reference docs (not just map pipeline) | Deep understanding enables feature/expansion work beyond v1 | — Pending |
-| Docs as Markdown + machine-readable JSON schemas | Schemas let tooling validate mods; docs readable by agents and humans | — Pending |
-| Map-first sequencing: build map pipeline + just-in-time tooling, deepen docs in parallel | Sees the Ampang map working ASAP while building the foundation | — Pending |
+| Author new map data + assets instead of patching the bundle | Game logic untouched = compatible across rebuilds, mods stay declarative | ✓ Good (sole exception: guarded D-16 train splice) |
+| Tooling shape: MCP server + CLI core + Blender authoring pipeline | Agent-driven modding workflow; Blender for landmark model creation | ⚠️ Revisit — forma replaced Blender for landmarks in v2.0; MCP + CLI core retained |
+| Full engine reference docs (not just map pipeline) | Deep understanding enables feature/expansion work beyond v1 | ✓ Good |
+| Docs as Markdown + machine-readable JSON schemas | Schemas let tooling validate mods; docs readable by agents and humans | ✓ Good |
+| Map-first sequencing: build map pipeline + just-in-time tooling, deepen docs in parallel | Sees the Ampang map working ASAP while building the foundation | ✓ Good |
 | Map only for v1 (missions/vehicles deferred to v2) | Reduce risk; prove the map pipeline before expanding content scope | ✓ Good |
-| Author landmarks with forma instead of Blender in v2.0 | ~90% smaller install, faster eval, first-class MCP + CLI, deterministic GLB export; B-rep boolean/subsurf coverage is enough for architectural kit | — Pending |
-| Title-first boot: defer all 3D/map init until a world is chosen | Removes wasted metro preload and makes world choice explicit | — Pending |
-| Display-only AMPUNK rename; keep `ampang` as the internal id | Avoids churn across URLs, serve routes, data files and tests | — Pending |
-| Minimap/landuse regenerated from generator data | Keeps in-game maps faithful to new geometry | — Pending |
+| Author landmarks with forma instead of Blender in v2.0 | ~90% smaller install, faster eval, first-class MCP + CLI, deterministic GLB export; B-rep boolean/subsurf coverage is enough for architectural kit | ✓ Good — shipped v2.0 (nine landmarks via the forma-build pipeline) |
+| Title-first boot: defer all 3D/map init until a world is chosen | Removes wasted metro preload and makes world choice explicit | ✓ Good — shipped v2.0 |
+| Display-only AMPUNK rename; keep `ampang` as the internal id | Avoids churn across URLs, serve routes, data files and tests | ✓ Good — shipped v2.0 |
+| Minimap/landuse regenerated from generator data | Keeps in-game maps faithful to new geometry | ✓ Good — regenerated and gate-checked against new geometry in v2.0 |
+| Stateless path-only serve (kill the process-global `activeMap` router) | Concurrent/reordered requests could swap worlds mid-load ("wrong content after reload") | ✓ Good — proven by serve-contract + concurrency probes |
+| Measured-not-declared gates: fail-closed probes + negative fixtures on every marker | Declared PASSes repeatedly hid broken builds (empty-build title PASS, false-PASS markers) | ✓ Good — 11-row gate; each marker fails for the right reason on its fixture |
+| Seed-deterministic generator as single source for density | Signs/buildings/props/cables/trees must regenerate byte-identically and stay gate-checkable | ✓ Good — identical hashes across runs; checkers recompute from `map.json` |
+| Per-adapter perf ceilings (schema 2, tamper-refusing recompute) | Intel and NVIDIA frames are not comparable; one shared ceiling would be fiction on one side | ✓ Good — Intel (`intel/gen-9`) + NVIDIA (`nvidia/ampere`) entries; unknown adapter fails closed until re-recorded |
+| D-16: guarded bundle splice for train motion (supersedes D-12 no-patch rule) | No stateless data path animates a new instance; user authorized revisiting D-12 | ✓ Good — motion measured (centroidDx 42px, 3.89 m/s); limitation: colliders static |
+| Never weaken a gate to ship — record the gap, fix the contract (tree D-10b) | Pack landmark gate rejected the non-landmark `twr_tree`; weakening it would devalue every other gate | ✓ Good — trees shipped later via the `byName`/`extraByName` split with pack green |
 
 ## Evolution
 
@@ -123,4 +158,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-03 for Milestone v2.0 initialization*
+*Last updated: 2026-12-06 after v2.0 milestone*

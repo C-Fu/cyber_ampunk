@@ -32,6 +32,15 @@ eye, and the optional `gltf-validator`).
 - Stations carry platforms, canopies and stairs over an open carriageway, a lit 4-car consist stands at every platform (motion unmet per D-12), and the Saloma LED now breathes in cyan/magenta kind-2 rows — measured period 4.0 s at R² 0.98, superseding the research estimate of 6.73 s. Colour is present (cyan 4.1%, magenta 2.6%); near-white 1.07% sits just over the plan's 1% probe line and is recorded, not threshold-tuned.
 - Eleven catalogued landmark shots plus derived detail poses are captured through the game's own camera and judged on defining features (Batu gold/rainbow passes; Saloma/Ampang/KL-tower/station-letter assertions fail on measured misses, recorded plainly); the LED motion pair shows real breath motion under the plan threshold and the train pair reads `train_static` by the D-12 decision. The gate is now eleven rows — perf included — and passes 11/11 from fresh deploys.
 
+**Known gaps / tech debt (carried forward, non-blocking):**
+
+- Train colliders are static while the D-16 consists move — hulls do not follow the animation.
+- MCP parity: `verify_boot` lacks the perf and serve scenarios (INT-02), and MCP `pack_deploy` builds a different shape than canonical `--map ampang` (INT-03).
+- Station vertex compaction deferred: duplicate index push (7,612 submitted tris for 3,806 distinct) and 4–6× bloated vertex buffers on six kit nodes.
+- Intel perf baseline repeat artifacts are unrecoverable (overwritten by the NVIDIA re-record under the same `builds/` filenames); the Intel ceiling entry is preserved with annotation, NVIDIA repeats are committed.
+- Evidence PNGs are gitignored — a fresh clone must re-capture to re-judge VER-03 frames; the committed evidence is JSON under `assets-src/evidence/phase-13/`.
+- No Nyquist `*-VALIDATION.md` artifacts exist for v2.0 phases (validate-phase was never run).
+
 ---
 
 ## Milestone v1.1: Title World Selector & Gameplay Bounds Fixes
