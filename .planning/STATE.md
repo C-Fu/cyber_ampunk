@@ -4,13 +4,13 @@ milestone: v2.1
 milestone_name: Putrajaya Test World
 status: executing
 last_updated: "2026-12-06T08:43:58.926Z"
-last_activity: 2026-12-06 -- Phase 14 planning complete
+last_activity: 2026-12-06 -- Phase 14 complete (verified passed; code review fixes applied)
 progress:
   total_phases: 5
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 5
-  completed_plans: 0
-  percent: 0
+  completed_plans: 5
+  percent: 20
 ---
 
 # Project State
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-03)
 
 **Core value:** Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the captured game build — the map must load and be playable in the existing game without rebuilding it; map/content changes stay data-driven (exceptions are guarded, revertible overlay-entry splices only: the D-16 train animator and the v2.1 world-routing splice; the capture stays byte-pristine).
-**Current focus:** v2.1 "Putrajaya Test World" — roadmap created (Phases 14–18, 33/33 requirements mapped); Phase 14 (bake spikes, pinned extract & shared geo module) is next to plan.
+**Current focus:** v2.1 "Putrajaya Test World" — Phase 14 complete (pinned PBF extract, geo module, census-locked heights/widths; verified passed). Phase 15 (Offline MapLibre Viewer) is next.
 
 ## Current Position
 
-Phase: 14 — Bake Spikes, Pinned Extract & Shared Geo Module (not started)
+Phase: 15 — Offline MapLibre Viewer (not started)
 Plan: —
-Status: Ready to execute
-Last activity: 2026-12-06 -- Phase 14 planning complete
+Status: Ready to discuss
+Last activity: 2026-12-06 -- Phase 14 complete (verified passed; code review fixes applied)
 
 ## Performance Metrics
 

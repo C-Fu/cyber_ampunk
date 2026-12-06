@@ -120,7 +120,7 @@ Research (`SUMMARY.md`) suggested four phases (14 bake+geo, 15 viewer, 16 genera
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 14. Bake Spikes, Pinned Extract & Shared Geo Module | 0/0 | Not started | - |
+| 14. Bake Spikes, Pinned Extract & Shared Geo Module | 5/5 | Complete   | 2026-12-06 |
 | 15. Offline MapLibre Viewer | 0/0 | Not started | - |
 | 16. Generator Roads, Spawn & Three-World Routing | 0/0 | Not started | - |
 | 17. Building Fillers & Parameterization Proof | 0/0 | Not started | - |
