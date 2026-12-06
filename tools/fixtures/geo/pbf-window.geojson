@@ -1,0 +1,129 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": 101,
+      "properties": { "tags": { "building": "yes", "height": "18", "name": "Fixture Height Hall" } },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [101.68, 2.934],
+            [101.6805, 2.934],
+            [101.6805, 2.9345],
+            [101.68, 2.9345],
+            [101.68, 2.934]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": 102,
+      "properties": { "tags": { "building": "yes", "building:levels": "4" } },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [101.681, 2.934],
+            [101.6815, 2.934],
+            [101.6815, 2.9345],
+            [101.681, 2.9345],
+            [101.681, 2.934]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": 103,
+      "properties": { "tags": { "building": "yes" } },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [101.682, 2.934],
+            [101.6825, 2.934],
+            [101.6825, 2.9345],
+            [101.682, 2.9345],
+            [101.682, 2.934]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": 104,
+      "properties": { "tags": { "building": "yes", "height": "high" } },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [101.683, 2.934],
+            [101.6835, 2.934],
+            [101.6835, 2.9345],
+            [101.683, 2.9345],
+            [101.683, 2.934]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": 201,
+      "properties": { "tags": { "highway": "primary", "oneway": "yes", "name": "Fixture Primary" } },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [101.679, 2.933],
+          [101.681, 2.9335],
+          [101.683, 2.934]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": 202,
+      "properties": { "tags": { "highway": "service", "layer": "1" } },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [101.679, 2.935],
+          [101.681, 2.9355],
+          [101.684, 2.936]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": 203,
+      "properties": { "tags": { "highway": "motorway_link", "oneway": "true" } },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [101.68, 2.932],
+          [101.682, 2.9325],
+          [101.684, 2.933]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": 301,
+      "properties": { "tags": { "natural": "water" } },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [101.685, 2.932],
+            [101.686, 2.932],
+            [101.686, 2.933],
+            [101.685, 2.933],
+            [101.685, 2.932]
+          ]
+        ]
+      }
+    }
+  ]
+}

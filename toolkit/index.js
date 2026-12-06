@@ -18,7 +18,8 @@ const FLAGS_WITH_VALUE = new Set(['--port', '--host', '--map', '--scenario', '--
   '--out', '--name', '--lod1', '--mode', '--matid', '--validator-bin', '--entries',
   // bake-extract (BAKE-01): --center/--bbox/--redecode take values (WR-01); --out is
   // already registered above and must not be duplicated. --force-pbf stays boolean.
-  '--center', '--bbox', '--redecode']);
+  // 14-03 PBF leg: --pbf-geojson/--pbf-file take values; --force-pbf stays boolean.
+  '--center', '--bbox', '--redecode', '--pbf-geojson', '--pbf-file']);
 function splitArgs(argv) {
   const flags = {};
   const pos = [];

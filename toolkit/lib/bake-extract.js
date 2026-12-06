@@ -9,12 +9,16 @@
 // Stage order: fetch, decode, dissolve, scan, clip, validity, heights, write.
 //
 //   node toolkit/index.js bake-extract --center <lat,lon> --bbox <WxH metres> --out <dir>
+//        [--force-pbf [--pbf-geojson <path>] [--pbf-file <path>]]
 //        bake-extract --redecode <extract-root-or-pin-dir>
+// PBF leg prerequisites: winget install osmium-tool.osmium, then download
+// https://download.geofabrik.de/asia/malaysia-singapore-brunei-latest.osm.pbf
 // Exit codes (via emitResult): 0 ok, 1 operation failure, 2 harness error.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
+const { spawnSync } = require('node:child_process');
 const { log } = require('./output.js');
 const { metresPerDegree, tileRangeForBbox, tileLon, tileLat, EARTH_R } = require('./geo/project.js');
 const { resolveHeight, DEFAULT_HEIGHT_M, CLAMP, LEVELS_FACTOR_M } = require('./geo/heights.js');
@@ -25,7 +29,9 @@ const REPO = path.join(__dirname, '..', '..');
 const TILEJSON_URL = 'https://tiles.openfreemap.org/planet';
 const UA = 'cyber-ampunk-bake-extract/0.1 (personal-use bake; tiles.openfreemap.org)';
 const ZOOM = 14;
-const USAGE = 'usage: bake-extract --center <lat,lon> --bbox <WxH metres> --out <dir> | bake-extract --redecode <pin-dir>';
+const USAGE = 'usage: bake-extract --center <lat,lon> --bbox <WxH metres> --out <dir> [--force-pbf [--pbf-geojson <path>] [--pbf-file <path>]] | bake-extract --redecode <pin-dir> (osmium prerequisite: winget install osmium-tool.osmium)';
+const OSMIUM_INSTALL_HINT = 'winget install osmium-tool.osmium';
+const GEOFABRIK_URL = 'https://download.geofabrik.de/asia/malaysia-singapore-brunei-latest.osm.pbf';
 const THRESHOLDS = { artifactTolerancePct: 1, droppedFailPct: 2, droppedWarnPct: 0.5 };
 const ATTRIBUTION = '© OpenStreetMap contributors (ODbL) — https://www.openstreetmap.org/copyright';
 const ROAD_CLASSES = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service', 'residential', 'unclassified', 'path', 'track', 'rail', 'transit', 'ferry', 'pier', 'bridge', 'construction', 'other'];
@@ -1089,6 +1095,17 @@ function processIntermediates(intermediates, ctx) {
   } catch (e) {
     return fail('validity', String(e && e.message ? e.message : e));
   }
+  // Fail-closed validity thresholds (GEO-05): droppedPct over 2 fails stage
+  // validity before any pin tmp directory is created and writes nothing.
+  // --redecode parity passes enforceValidityThresholds:false so a stored pin
+  // can be hash-checked without re-judging its bake gate.
+  if (ctx.enforceValidityThresholds !== false &&
+      validityRes.validity.droppedPct > THRESHOLDS.droppedFailPct) {
+    return fail('validity', `droppedPct ${validityRes.validity.droppedPct.toFixed(3)} exceeds droppedFailPct ${THRESHOLDS.droppedFailPct} — bake fails closed, no pin written`, {
+      scan,
+      droppedPct: validityRes.validity.droppedPct,
+    });
+  }
   let fin;
   try {
     fin = finalizeFeatures(validityRes.items, ctx);
@@ -1101,11 +1118,9 @@ function processIntermediates(intermediates, ctx) {
   const featuresText = JSON.stringify(collection) + '\n';
   const featuresSha256 = sha256Hex(Buffer.from(featuresText, 'utf8'));
   const warnings = [];
-  if (counts.validity.droppedPct > THRESHOLDS.droppedWarnPct) {
-    warnings.push(`droppedPct ${counts.validity.droppedPct.toFixed(3)} exceeds droppedWarnPct ${THRESHOLDS.droppedWarnPct}`);
-  }
-  if (counts.validity.droppedPct > THRESHOLDS.droppedFailPct) {
-    warnings.push(`droppedPct ${counts.validity.droppedPct.toFixed(3)} exceeds droppedFailPct ${THRESHOLDS.droppedFailPct} (fail-closed enforcement lands in 14-03)`);
+  if (counts.validity.droppedPct >= THRESHOLDS.droppedWarnPct &&
+      counts.validity.droppedPct <= THRESHOLDS.droppedFailPct) {
+    warnings.push(`droppedPct ${counts.validity.droppedPct.toFixed(3)} within warn band [droppedWarnPct ${THRESHOLDS.droppedWarnPct}, droppedFailPct ${THRESHOLDS.droppedFailPct}] threshold — pin written with warnings (dropped ${counts.validity.dropped})`);
   }
   return { ok: true, featuresText, featuresSha256, counts, scan, manifestScan, warnings };
 }
@@ -1188,7 +1203,10 @@ function renderCoverage(manifest) {
   lines.push('## Validity');
   lines.push('');
   lines.push(`- ok: ${c.validity.ok}, repaired: ${c.validity.repaired}, windingFixed: ${c.validity.windingFixed}, dedupedPoints: ${c.validity.dedupedPoints}, holesDropped: ${c.validity.holesDropped}, multipolygonFeatures: ${c.validity.multipolygonFeatures}`);
-  lines.push(`- Dropped: ${c.validity.dropped} (${c.validity.droppedPct}%) — thresholds: warn above ${manifest.thresholds.droppedWarnPct}%, fail above ${manifest.thresholds.droppedFailPct}% (enforcement in 14-03)`);
+  lines.push(`- Dropped: ${c.validity.dropped} (${c.validity.droppedPct}%) — thresholds: warn band ${manifest.thresholds.droppedWarnPct}% to ${manifest.thresholds.droppedFailPct}%, bake fails closed above droppedFailPct ${manifest.thresholds.droppedFailPct}% with no pin written`);
+  if (c.validity.droppedPct >= manifest.thresholds.droppedWarnPct && c.validity.droppedPct <= manifest.thresholds.droppedFailPct) {
+    lines.push(`- Validity threshold banner: droppedPct ${c.validity.droppedPct}% is inside the warn band up to the droppedFailPct threshold — pin written with warnings`);
+  }
   lines.push(`- Dissolve: duplicatesRemoved ${c.dissolve.duplicatesRemoved}, stitched ${c.dissolve.stitched}, residualSplits ${c.dissolve.residualSplits}, polygonRoadsNormalized ${c.dissolve.polygonRoadsNormalized}`);
   lines.push('');
   lines.push('## Clipped at bbox edge');
@@ -1464,6 +1482,259 @@ async function decodeTileBuffers(list) {
 }
 
 // ---------------------------------------------------------------------------
+// PBF/osmium fallback leg (14-03, BAKE-02): whole-window switch emitting the
+// identical frozen schema through the shared bakeFromFeatures tail. Osmium
+// is invoked with a fixed argument list via spawnSync (no shell strings);
+// exported GeoJSON bytes are hashed into pbfArtifact.sha256 (T-14-11).
+// Mapping table (osmium tags -> normalized properties):
+//   highway *_link -> parent class (motorway_link -> motorway, trunk_link ->
+//     trunk, primary_link -> primary, ...; class keeps the normalized parent)
+//   oneway yes/true/1 -> 1 else 0; tunnel yes/true/1 -> brunnel tunnel;
+//   bridge yes/true/1 -> brunnel bridge; layer -> int (default 0)
+//   building:* -> building with raw height / building:levels / levels tags
+//     preserved verbatim for the resolveHeight raw path (height_source
+//     height|levels|default, junk quarantined by the resolver)
+//   natural=water -> water with class "water", intermittent from the tag
+// Real osmium GeoJSON export notes (measured live): ids arrive only with
+// `-a id,type` (@id/@type properties); closed ways arrive as closed
+// LineStrings and are also emitted as MultiPolygon duplicates of the same
+// object, so mapping converts closed rings to Polygons and dedupes by
+// (kind, @type, osm_id) preferring the polygon representation; Points skip.
+// Prerequisites: winget install osmium-tool.osmium, then download
+// https://download.geofabrik.de/asia/malaysia-singapore-brunei-latest.osm.pbf
+// ---------------------------------------------------------------------------
+
+function osmiumTagTruthy(v) {
+  if (v === true || v === 1 || v === '1') return true;
+  if (typeof v === 'string') {
+    const s = v.trim().toLowerCase();
+    return s === 'yes' || s === 'true' || s === '1';
+  }
+  return false;
+}
+
+function osmiumIdOf(feat, props, tags) {
+  const candidates = [
+    feat ? feat.id : undefined,
+    props ? props.id : undefined,
+    props ? props['@id'] : undefined,
+    tags ? tags['@id'] : undefined,
+    props ? props.osm_id : undefined,
+  ];
+  for (const cand of candidates) {
+    if (typeof cand === 'number' && Number.isFinite(cand)) return cand;
+    if (typeof cand === 'string' && cand.trim()) {
+      const match = /(\d+)\s*$/.exec(cand.trim());
+      if (match) return Number(match[1]);
+    }
+  }
+  return 0;
+}
+
+function osmiumPolygonGeometry(geom) {
+  if (!geom) return null;
+  if (geom.type === 'Polygon' || geom.type === 'MultiPolygon') return cloneJSON(geom);
+  if (geom.type === 'LineString' && Array.isArray(geom.coordinates) && geom.coordinates.length >= 4) {
+    const coords = geom.coordinates;
+    const first = coords[0], last = coords[coords.length - 1];
+    if (first[0] === last[0] && first[1] === last[1]) {
+      return { type: 'Polygon', coordinates: [cloneJSON(coords)] };
+    }
+  }
+  return null;
+}
+
+function mapOsmiumFeatures(features) {
+  const mapped = [];
+  const seen = new Map();
+  function offer(kind, typeKey, osmId, geometry, propsBuilder, priority) {
+    const key = `${kind}:${typeKey}:${String(osmId)}`;
+    const prev = seen.get(key);
+    if (prev) {
+      if (priority <= prev.priority) return;
+      mapped[prev.index] = null;
+    }
+    seen.set(key, { index: mapped.length, priority });
+    mapped.push({ type: 'Feature', properties: propsBuilder(), geometry: cloneJSON(geometry) });
+  }
+  for (const feat of features || []) {
+    if (!feat || !feat.geometry || !feat.geometry.coordinates) continue;
+    const geomType = feat.geometry.type;
+    if (geomType === 'Point' || geomType === 'MultiPoint') continue;
+    const propsRaw = feat.properties && typeof feat.properties === 'object' ? feat.properties : {};
+    const tags = propsRaw.tags && typeof propsRaw.tags === 'object' ? propsRaw.tags : propsRaw;
+    const osm_id = osmiumIdOf(feat, propsRaw, tags);
+    const typeKey = String(propsRaw['@type'] || tags['@type'] || '');
+    if ('building' in tags && tags.building !== undefined && tags.building !== null && tags.building !== false) {
+      const polyGeom = osmiumPolygonGeometry(feat.geometry);
+      if (!polyGeom) continue;
+      const fromLine = geomType === 'LineString';
+      offer('building', typeKey, osm_id, polyGeom, () => {
+        const mp = { kind: 'building', osm_id };
+        for (const key of ['height', 'building:levels', 'levels', 'render_min_height', 'hide_3d']) {
+          if (key in tags) mp[key] = tags[key];
+        }
+        return mp;
+      }, fromLine ? 1 : 2);
+    } else if ('highway' in tags && tags.highway) {
+      const rawClass = String(tags.highway);
+      const cls = rawClass.endsWith('_link') ? rawClass.slice(0, -'_link'.length) : rawClass;
+      const layerN = Number.parseInt(tags.layer, 10);
+      const isPoly = geomType === 'Polygon' || geomType === 'MultiPolygon';
+      offer('road', typeKey, osm_id, feat.geometry, () => ({
+        kind: 'road',
+        osm_id,
+        class: cls,
+        subclass: tags.subclass === undefined || tags.subclass === null ? null : String(tags.subclass),
+        oneway: osmiumTagTruthy(tags.oneway) ? 1 : 0,
+        brunnel: osmiumTagTruthy(tags.tunnel) ? 'tunnel' : (osmiumTagTruthy(tags.bridge) ? 'bridge' : null),
+        layer: Number.isFinite(layerN) ? layerN : 0,
+        name: tags.name ? String(tags.name) : null,
+      }), isPoly ? 2 : 1);
+    } else if (tags.natural === 'water') {
+      const polyGeom = osmiumPolygonGeometry(feat.geometry);
+      if (!polyGeom) continue;
+      offer('water', typeKey, osm_id, polyGeom, () => ({
+        kind: 'water',
+        osm_id,
+        class: 'water',
+        intermittent: osmiumTagTruthy(tags.intermittent) ? 1 : 0,
+      }), geomType === 'LineString' ? 1 : 2);
+    }
+  }
+  return mapped.filter((f) => f !== null);
+}
+
+function scanFailPrefix(scan) {
+  return scan
+    ? `boundary-artifact scan affectedPct ${scan.affectedPct} exceeds tolerancePct ${scan.tolerancePct} (pathDecision pbf); `
+    : '';
+}
+
+function osmiumProbe() {
+  try {
+    const r = spawnSync('osmium', ['--version'], { encoding: 'utf8' });
+    if (r.error) return { ok: false, error: String(r.error.message || r.error) };
+    if (r.status !== 0) {
+      return { ok: false, error: `osmium --version exited ${r.status}: ${String(r.stderr || '').trim()}` };
+    }
+    const version = String(r.stdout || '').trim().split(/\r?\n/)[0].trim();
+    return { ok: true, version };
+  } catch (e) {
+    return { ok: false, error: String(e && e.message ? e.message : e) };
+  }
+}
+
+function runOsmiumLeg(opts) {
+  const scan = opts && opts.scan ? opts.scan : null;
+  const extra = scan ? { scan } : null;
+  const probe = osmiumProbe();
+  if (!probe.ok) {
+    return fail('fetch', `${scanFailPrefix(scan)}osmium is not available (${probe.error}) — install with: ${OSMIUM_INSTALL_HINT} (documented fallbacks: Chocolatey osmium and the official Windows binary), then re-run`, extra);
+  }
+  const pbfFile = opts ? opts.pbfFile : null;
+  if (!pbfFile || !fs.existsSync(pbfFile)) {
+    return fail('fetch', `${scanFailPrefix(scan)}Geofabrik PBF not found at ${pbfFile || '(no --pbf-file given)'} — download ${GEOFABRIK_URL} with curl -O (osmium prerequisite: ${OSMIUM_INSTALL_HINT})`, extra);
+  }
+  let scratch = null;
+  try {
+    fs.mkdirSync(opts.outDir, { recursive: true });
+    scratch = fs.mkdtempSync(path.join(opts.outDir, '.osmium-'));
+    const extractedPath = path.join(scratch, 'window.osm.pbf');
+    const filteredPath = path.join(scratch, 'window-filtered.osm.pbf');
+    const exportedPath = path.join(scratch, 'window.geojson');
+    const bboxStr = `${opts.bbox.west},${opts.bbox.south},${opts.bbox.east},${opts.bbox.north}`;
+    const extractRes = spawnSync('osmium', ['extract', '-b', bboxStr, pbfFile, '-o', extractedPath], { encoding: 'utf8' });
+    if (extractRes.error) return fail('fetch', `${scanFailPrefix(scan)}osmium extract failed: ${extractRes.error.message} (install hint: ${OSMIUM_INSTALL_HINT})`, extra);
+    if (extractRes.status !== 0) return fail('fetch', `${scanFailPrefix(scan)}osmium extract exited ${extractRes.status}: ${String(extractRes.stderr || '').trim().slice(0, 500)}`, extra);
+    const filterRes = spawnSync('osmium', ['tags-filter', extractedPath, 'w/highway', 'w/building', 'w/natural=water', '-o', filteredPath], { encoding: 'utf8' });
+    if (filterRes.error) return fail('fetch', `${scanFailPrefix(scan)}osmium tags-filter failed: ${filterRes.error.message} (install hint: ${OSMIUM_INSTALL_HINT})`, extra);
+    if (filterRes.status !== 0) return fail('fetch', `${scanFailPrefix(scan)}osmium tags-filter exited ${filterRes.status}: ${String(filterRes.stderr || '').trim().slice(0, 500)}`, extra);
+    const exportRes = spawnSync('osmium', ['export', filteredPath, '--output-format=geojson', '-a', 'id,type', '-o', exportedPath], { encoding: 'utf8' });
+    if (exportRes.error) return fail('fetch', `${scanFailPrefix(scan)}osmium export failed: ${exportRes.error.message} (install hint: ${OSMIUM_INSTALL_HINT})`, extra);
+    if (exportRes.status !== 0) return fail('fetch', `${scanFailPrefix(scan)}osmium export exited ${exportRes.status}: ${String(exportRes.stderr || '').trim().slice(0, 500)}`, extra);
+    const bytes = fs.readFileSync(exportedPath);
+    let parsed;
+    try {
+      parsed = JSON.parse(bytes.toString('utf8'));
+    } catch (e) {
+      return fail('fetch', `${scanFailPrefix(scan)}osmium export GeoJSON is not valid JSON: ${e.message}`, extra);
+    }
+    const exportedFeatures = Array.isArray(parsed) ? parsed : (parsed.features || []);
+    return {
+      ok: true,
+      osmiumVersion: probe.version,
+      features: mapOsmiumFeatures(exportedFeatures),
+      windowBytes: bytes,
+      pbfArtifact: { file: 'raw/window.geojson', bytes: bytes.length, sha256: sha256Hex(bytes) },
+    };
+  } catch (e) {
+    return fail('fetch', `${scanFailPrefix(scan)}osmium leg failed: ${String(e && e.message ? e.message : e)}`, extra);
+  } finally {
+    if (scratch && fs.existsSync(scratch)) fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+// Obtain mapped window features for the PBF leg: (a) --pbf-geojson fixture
+// ingress reading that file verbatim, or (b) the osmium shell-out on the
+// Geofabrik PBF (default path malaysia-singapore-brunei-latest.osm.pbf in
+// the out scratch when --pbf-file is not given).
+function obtainPbfFeatures(opts) {
+  const scan = opts && opts.scan ? opts.scan : null;
+  const extra = scan ? { scan } : null;
+  const flags = (opts && opts.flags) || {};
+  if (flags['pbf-geojson'] !== undefined && flags['pbf-geojson'] !== true) {
+    const geojsonPath = path.resolve(REPO, String(flags['pbf-geojson']));
+    if (!fs.existsSync(geojsonPath)) {
+      return fail('fetch', `${scanFailPrefix(scan)}--pbf-geojson file not found: ${relPosix(geojsonPath)}`, extra);
+    }
+    const bytes = fs.readFileSync(geojsonPath);
+    let parsed;
+    try {
+      parsed = JSON.parse(bytes.toString('utf8'));
+    } catch (e) {
+      return fail('fetch', `${scanFailPrefix(scan)}--pbf-geojson file is not valid JSON: ${relPosix(geojsonPath)} (${e.message})`, extra);
+    }
+    const ingressFeatures = Array.isArray(parsed) ? parsed : (parsed.features || []);
+    return {
+      ok: true,
+      features: mapOsmiumFeatures(ingressFeatures),
+      windowBytes: bytes,
+      pbfArtifact: { file: 'raw/window.geojson', bytes: bytes.length, sha256: sha256Hex(bytes) },
+    };
+  }
+  const pbfFile = flags['pbf-file'] !== undefined && flags['pbf-file'] !== true
+    ? path.resolve(REPO, String(flags['pbf-file']))
+    : path.join(opts.outDir, 'malaysia-singapore-brunei-latest.osm.pbf');
+  return runOsmiumLeg({ bbox: opts.bbox, pbfFile, outDir: opts.outDir, scan });
+}
+
+// Shared PBF tail invocation: mapped osmium/ingress features through the
+// identical dissolve/scan-record/clip/validity/heights/write stages.
+async function runPbfBake(leg, ctx) {
+  return bakeFromFeatures(leg.features, {
+    outDir: ctx.outDir,
+    pin: null,
+    fetchedAt: ctx.fetchedAt,
+    tileVersionSegment: '',
+    tilejsonVersion: '',
+    tileUrlTemplate: '',
+    tilejsonUrl: '',
+    source: 'geofabrik-osmium-pbf',
+    pathTaken: 'pbf',
+    center: ctx.center,
+    bbox: ctx.bbox,
+    bboxM: ctx.bboxM,
+    origin: ctx.origin,
+    tiles: [],
+    pbfArtifact: leg.pbfArtifact || null,
+    windowBytes: leg.windowBytes || null,
+    scanOverride: ctx.scanOverride || null,
+    fetchTiles: [],
+  });
+}
+
+// ---------------------------------------------------------------------------
 // bakeFromFeatures: shared dissolve-through-write tail on normalized GeoJSON
 // (the fixture/PBF leg; 14-03 reuses it for the osmium path).
 // ---------------------------------------------------------------------------
@@ -1479,7 +1750,9 @@ async function bakeFromFeatures(features, opts) {
   const bboxM = o.bboxM || { w: 2400, h: 2000 };
   const origin = o.origin || { lat0: o.center.lat, lon0: o.center.lon };
   const bbox = o.bbox || deriveBbox(o.center, bboxM);
-  const windowBytes = Buffer.from(JSON.stringify({ type: 'FeatureCollection', features: features || [] }) + '\n', 'utf8');
+  const windowBytes = o.windowBytes
+    ? Buffer.from(o.windowBytes)
+    : Buffer.from(JSON.stringify({ type: 'FeatureCollection', features: features || [] }) + '\n', 'utf8');
   let intermediates;
   try {
     intermediates = intermediatesFromNormalized(features || []);
@@ -1502,10 +1775,10 @@ async function bakeFromFeatures(features, opts) {
     outDir,
     pin: o.pin || null,
     fetchedAt: o.fetchedAt || new Date().toISOString(),
-    tileVersionSegment: o.tileVersionSegment || 'fixture',
-    tilejsonVersion: o.tilejsonVersion !== undefined ? o.tilejsonVersion : null,
+    tileVersionSegment: o.tileVersionSegment !== undefined ? o.tileVersionSegment : '',
+    tilejsonVersion: o.tilejsonVersion !== undefined ? o.tilejsonVersion : '',
     tileUrlTemplate: o.tileUrlTemplate || '',
-    tilejsonUrl: o.tilejsonUrl || TILEJSON_URL,
+    tilejsonUrl: o.tilejsonUrl !== undefined ? o.tilejsonUrl : '',
     source: o.source || 'geofabrik-osmium-pbf',
     pathTaken: o.pathTaken || 'pbf',
     center: o.center,
@@ -1580,7 +1853,11 @@ async function redecodePin(flags) {
       return fail('decode', `raw/window.geojson is not valid JSON: ${e.message}`);
     }
     try {
-      intermediates = intermediatesFromNormalized(parsed.features || []);
+      const storedFeatures = parsed.features || [];
+      const looksNormalized = storedFeatures.every(
+        (ft) => ft && ft.properties && typeof ft.properties === 'object' && 'kind' in ft.properties);
+      const normalizedFeatures = looksNormalized ? storedFeatures : mapOsmiumFeatures(storedFeatures);
+      intermediates = intermediatesFromNormalized(normalizedFeatures);
     } catch (e) {
       return fail('decode', String(e && e.message ? e.message : e));
     }
@@ -1591,6 +1868,8 @@ async function redecodePin(flags) {
     bbox: manifest.bbox,
     origin: manifest.origin,
     pathTaken: manifest.pathTaken,
+    fetchTiles: manifest.pathTaken === 'mvt' && Array.isArray(manifest.tiles) ? manifest.tiles : [],
+    enforceValidityThresholds: false,
   });
   if (processed.ok === false) return processed;
   if (processed.featuresSha256 !== manifest.featuresSha256) {
@@ -1642,6 +1921,12 @@ async function bakeExtract(flags, pos) {
   const bbox = deriveBbox(center, bboxM);
   const fetchedAt = new Date();
 
+  if (f['force-pbf'] === true) {
+    const leg = obtainPbfFeatures({ flags: f, bbox, outDir, scan: null });
+    if (leg.ok === false) return leg;
+    return runPbfBake(leg, { outDir, center, bbox, bboxM, origin, fetchedAt, scanOverride: null });
+  }
+
   const tjRes = await fetchTileJson();
   if (tjRes.ok === false) return tjRes;
   const coordsList = tileRangeForBbox(bbox, ZOOM, 1);
@@ -1650,11 +1935,25 @@ async function bakeExtract(flags, pos) {
   log(`bake-extract: fetched ${tileRes.tilesMeta.length} tiles (segment ${tjRes.segment})`);
   const intermediates = await decodeTileBuffers(tileRes.rawTileBytes);
   if (!Array.isArray(intermediates)) return intermediates;
+  // In-verb switch: scan the dissolved tile features first; when the scan
+  // pathDecision is pbf, continue within the SAME bakeExtract invocation
+  // into the osmium leg and write the pbf pin embedding the tile scan.
+  let preScan = null;
+  try {
+    const preDissolved = dissolveFragments(intermediates, { fetchTiles: coordsList, bbox, origin });
+    preScan = scanArtifacts(preDissolved.items, coordsList, {
+      bbox, origin, dissolveCounts: preDissolved.counts, containmentRemoved: preDissolved.containmentRemoved || 0,
+    });
+  } catch (e) {
+    return fail('dissolve', String(e && e.message ? e.message : e));
+  }
+  if (preScan.pathDecision === 'pbf') {
+    const leg = obtainPbfFeatures({ flags: f, bbox, outDir, scan: preScan });
+    if (leg.ok === false) return leg;
+    return runPbfBake(leg, { outDir, center, bbox, bboxM, origin, fetchedAt, scanOverride: preScan });
+  }
   const processed = processIntermediates(intermediates, { bbox, origin, pathTaken: 'mvt', fetchTiles: coordsList });
   if (processed.ok === false) return processed;
-  if (processed.scan.pathDecision === 'pbf' && !f['pbf-geojson']) {
-    return fail('fetch', `boundary-artifact scan affectedPct ${processed.scan.affectedPct} exceeds tolerancePct ${processed.scan.tolerancePct} (pathDecision pbf) — whole window switches to the Geofabrik PBF/osmium leg; install hint: winget install osmium-tool.osmium`, { scan: processed.scan });
-  }
   return writePin(processed, {
     outDir,
     pin: null,

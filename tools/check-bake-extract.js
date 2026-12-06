@@ -8,7 +8,10 @@
 // --redecode hash parity on synthetic and live pins; ODbL attribution
 // sidecar + manifest match; COVERAGE.md rendered from manifest counts; and
 // the offline string scan (network and ESM decode packages confined to the
-// bake verb; the TileJSON URL appears only in the bake verb).
+// bake verb; the TileJSON URL appears only in the bake verb). Plan 14-03 adds:
+// dissolve stitch assertions, four-detector scan fixtures, the forced-PBF
+// fixture spawn with frozen-schema identity, fail-closed/warn-band validity
+// thresholds, and recorded artifact-scan consistency vs the active manifest.
 // Usage: node tools/check-bake-extract.js
 // Exit codes: 0 pass, 1 a check failed, 2 harness error.
 const fs = require('node:fs');
@@ -317,6 +320,109 @@ async function main() {
     }
     mark('scan-detectors', before);
 
+    // PBF fixture spawn (14-03 T3): forced PBF leg on the tiny osmium-shaped
+    // fixture window must emit the identical frozen schema, with pbfArtifact
+    // hashing the fixture bytes and raw-tag height sources per building.
+    before = failures.length;
+    if (scratchRoot) {
+      const relPbfOut = path.relative(REPO, path.join(scratchRoot, 'pbf-extract')).split(path.sep).join('/');
+      const pbfRun = runVerb([
+        'bake-extract', '--center', '2.934,101.681', '--bbox', '2400x2000',
+        '--out', relPbfOut, '--force-pbf', '--pbf-geojson', 'tools/fixtures/geo/pbf-window.geojson',
+      ]);
+      expect(pbfRun.exit === 0 && pbfRun.parsed !== null && pbfRun.parsed.ok === true, 'pbf-fixture',
+        `forced PBF fixture bake must exit 0 ok:true (exit ${pbfRun.exit})`);
+      expect(pbfRun.parsed !== null && pbfRun.parsed.pathTaken === 'pbf', 'pbf-fixture',
+        `forced PBF fixture payload pathTaken must be pbf (got ${pbfRun.parsed && pbfRun.parsed.pathTaken})`);
+      const pbfManifestPath = pbfRun.parsed && typeof pbfRun.parsed.manifest === 'string'
+        ? path.join(REPO, pbfRun.parsed.manifest) : null;
+      const pbfManifest = pbfManifestPath ? readJsonSafe(pbfManifestPath) : null;
+      const pbfFeaturesPath = pbfManifestPath ? path.join(path.dirname(pbfManifestPath), 'features.geojson') : null;
+      const pbfFc = pbfFeaturesPath ? readJsonSafe(pbfFeaturesPath) : null;
+      const pbfFeatures = pbfFc && Array.isArray(pbfFc.features) ? pbfFc.features : null;
+      expect(pbfManifest !== null, 'pbf-fixture', 'PBF fixture pin manifest must exist');
+      expect(pbfFeatures !== null, 'pbf-fixture', 'PBF fixture pin features.geojson must exist');
+      if (pbfManifest) {
+        expect(pbfManifest.pathTaken === 'pbf' && pbfManifest.source === 'geofabrik-osmium-pbf', 'pbf-fixture',
+          `PBF fixture manifest must record pathTaken pbf and source geofabrik-osmium-pbf (got ${pbfManifest.pathTaken}/${pbfManifest.source})`);
+        expect(Array.isArray(pbfManifest.tiles) && pbfManifest.tiles.length === 0, 'pbf-fixture', 'PBF fixture manifest tiles must be an empty array');
+        const fixtureBytes = fs.readFileSync(path.join(REPO, 'tools/fixtures/geo/pbf-window.geojson'));
+        const pa = pbfManifest.pbfArtifact || {};
+        expect(pa.bytes === fixtureBytes.length, 'pbf-fixture', `pbfArtifact.bytes ${pa.bytes} must equal fixture byte length ${fixtureBytes.length}`);
+        expect(pa.sha256 === sha256Hex(fixtureBytes), 'pbf-fixture', 'pbfArtifact.sha256 must equal SHA-256 of the fixture bytes');
+      }
+      if (pbfFeatures) {
+        const frozen = {
+          building: ['hide_3d', 'height_source', 'kind', 'osm_id', 'render_height', 'render_min_height', 'repair', 'suspect_default'],
+          road: ['brunnel', 'class', 'kind', 'layer', 'name', 'oneway', 'osm_id', 'subclass'],
+          water: ['class', 'intermittent', 'kind', 'osm_id'],
+        };
+        for (const f of pbfFeatures) {
+          const kind = f.properties && f.properties.kind;
+          const keys = f.properties ? Object.keys(f.properties).sort() : [];
+          expect(JSON.stringify(keys) === JSON.stringify((frozen[kind] || []).slice().sort()), 'pbf-fixture',
+            `feature kind ${kind} osm_id ${f.properties && f.properties.osm_id} must carry exactly the frozen property keys (got ${keys.join(',')})`);
+        }
+        const byId = (id) => pbfFeatures.find((f) => f.properties && f.properties.osm_id === id);
+        const b101 = byId(101), b102 = byId(102), b103 = byId(103), r203 = byId(203);
+        expect(!!b101 && b101.properties.height_source === 'height', 'pbf-fixture', 'building 101 (height tag) must resolve height_source height');
+        expect(!!b102 && b102.properties.height_source === 'levels', 'pbf-fixture', 'building 102 (building:levels tag) must resolve height_source levels');
+        expect(!!b103 && b103.properties.height_source === 'default', 'pbf-fixture', 'building 103 (no height tags) must resolve height_source default');
+        expect(!!r203 && r203.properties.class === 'motorway', 'pbf-fixture', 'road 203 motorway_link must normalize to parent class motorway');
+      }
+    } else {
+      expect(false, 'pbf-fixture', 'scratch root missing — PBF fixture assertions cannot run');
+    }
+    mark('pbf-fixture', before);
+
+    // Fail-closed validity thresholds (14-03 T3): over 2 percent dropped
+    // fails stage validity writing no pin; the 0.5 to 2 percent warn band
+    // writes a pin with a droppedPct warning and a COVERAGE threshold banner.
+    before = failures.length;
+    if (scratchRoot) {
+      const droppedPath = path.join(REPO, 'tools/fixtures/geo/dropped-over-threshold.json');
+      const droppedFixture = readJsonSafe(droppedPath);
+      expect(droppedFixture !== null && droppedFixture.overThreshold && droppedFixture.warnBand, 'validity-thresholds',
+        'dropped-over-threshold fixture must load with overThreshold and warnBand sets');
+      if (droppedFixture) {
+        const countPinDirs = (dir) => {
+          if (!fs.existsSync(dir)) return 0;
+          return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).length;
+        };
+        const overOut = path.join(scratchRoot, 'dropped-extract');
+        const beforeCount = countPinDirs(overOut);
+        const over = await bakeFromFeatures(JSON.parse(JSON.stringify(droppedFixture.overThreshold.features)), {
+          ...scanOptsBase,
+          outDir: overOut,
+          pin: 'over-pin',
+          pathTaken: 'pbf',
+        });
+        expect(over !== null && over.ok === false && over.stage === 'validity', 'validity-thresholds',
+          `over-threshold bake must fail stage validity (got ok=${over && over.ok} stage=${over && over.stage})`);
+        expect(countPinDirs(overOut) === beforeCount, 'validity-thresholds',
+          'over-threshold bake must write no new pin directory');
+        const warn = await bakeFromFeatures(JSON.parse(JSON.stringify(droppedFixture.warnBand.features)), {
+          ...scanOptsBase,
+          outDir: overOut,
+          pin: 'warn-pin',
+          pathTaken: 'pbf',
+        });
+        expect(warn !== null && warn.ok === true, 'validity-thresholds',
+          `warn-band bake must succeed with a pin (got ${JSON.stringify(warn && warn.error)})`);
+        expect(warn !== null && Array.isArray(warn.warnings) && typeof warn.warnings[0] === 'string' && warn.warnings[0].includes('droppedPct'), 'validity-thresholds',
+          'warn-band bake warnings[0] must name droppedPct');
+        const warnCov = readTextSafe(path.join(overOut, 'warn-pin', 'COVERAGE.md'));
+        expect(warnCov !== null && warnCov.includes('droppedPct') && warnCov.includes('threshold'), 'validity-thresholds',
+          'warn-band COVERAGE.md must carry the droppedPct threshold banner');
+        const warnManifest = readJsonSafe(path.join(overOut, 'warn-pin', 'manifest.json'));
+        expect(warnManifest !== null && warnManifest.counts && warnManifest.counts.validity && warnManifest.counts.validity.dropped === 1, 'validity-thresholds',
+          'warn-band manifest validity must record exactly 1 dropped footprint of 100');
+      }
+    } else {
+      expect(false, 'validity-thresholds', 'scratch root missing — threshold assertions cannot run');
+    }
+    mark('validity-thresholds', before);
+
     // Live pin resolution (shared by the remaining sections).
     const extractRoot = path.join(REPO, 'mods/putrajaya_test/extract');
     const active = readJsonSafe(path.join(extractRoot, 'active.json'));
@@ -360,9 +466,25 @@ async function main() {
     }
     mark('no-overwrite', before);
 
-    // Per-tile SHA-256 recompute from stored raw bytes (live pin).
+    // Per-tile SHA-256 recompute from stored raw bytes (live pin). On the
+    // PBF branch the live pin carries no tiles: pbfArtifact must instead
+    // hash the stored raw window bytes.
     before = failures.length;
-    if (liveManifest && livePinDir) {
+    if (liveManifest && livePinDir && liveManifest.pathTaken === 'pbf') {
+      const tiles = liveManifest.tiles;
+      expect(Array.isArray(tiles) && tiles.length === 0, 'tile-sha256-recompute',
+        `live PBF manifest.tiles must be an empty array (got ${Array.isArray(tiles) ? tiles.length : 'non-array'})`);
+      const pa = liveManifest.pbfArtifact;
+      expect(pa !== null && typeof pa === 'object' && pa.file === 'raw/window.geojson', 'tile-sha256-recompute',
+        'live PBF manifest.pbfArtifact must name raw/window.geojson');
+      const rawWin = path.join(livePinDir, 'raw', 'window.geojson');
+      expect(fs.existsSync(rawWin), 'tile-sha256-recompute', 'live PBF stored raw/window.geojson must exist');
+      if (pa && fs.existsSync(rawWin)) {
+        const bytes = fs.readFileSync(rawWin);
+        expect(bytes.length === pa.bytes, 'tile-sha256-recompute', `window.geojson byte length ${bytes.length} != pbfArtifact.bytes ${pa.bytes}`);
+        expect(sha256Hex(bytes) === pa.sha256, 'tile-sha256-recompute', 'window.geojson sha256 must recompute from stored bytes');
+      }
+    } else if (liveManifest && livePinDir) {
       const tiles = liveManifest.tiles;
       expect(Array.isArray(tiles) && tiles.length === 12, 'tile-sha256-recompute',
         `live manifest.tiles must hold exactly 12 tiles (got ${Array.isArray(tiles) ? tiles.length : 'non-array'})`);
@@ -448,6 +570,48 @@ async function main() {
       expect(false, 'coverage-from-counts', 'live manifest missing — coverage cannot be asserted');
     }
     mark('coverage-from-counts', before);
+
+    // Recorded artifact scan (14-03 T3): the phase-dir artifact must exist,
+    // carry the full scan shape plus live prerequisites, and — when recorded
+    // from a pin — match the active manifest scan including the pathTaken.
+    before = failures.length;
+    const artifactPath = path.join(REPO, '.planning/phases/14-bake-spikes-pinned-extract-shared-geo-module/14-artifact-scan.json');
+    const artifact = readJsonSafe(artifactPath);
+    expect(artifact !== null, 'artifact-scan', '14-artifact-scan.json must exist in the phase dir');
+    if (artifact !== null) {
+      for (const field of ['denominator', 'affected', 'affectedPct', 'stitched', 'residualSplits', 'duplicatesRemoved', 'containmentRemoved']) {
+        expect(typeof artifact[field] === 'number', 'artifact-scan', `artifact field ${field} must be a number (got ${artifact[field]})`);
+      }
+      const apd = artifact.perDetector || {};
+      for (const det of ['straightCut', 'sliver', 'duplicate', 'truncated']) {
+        expect(typeof apd[det] === 'number', 'artifact-scan', `artifact perDetector.${det} must be a number (got ${apd[det]})`);
+      }
+      expect(artifact.pathDecision === 'mvt' || artifact.pathDecision === 'pbf', 'artifact-scan', `artifact pathDecision must be mvt or pbf (got ${artifact.pathDecision})`);
+      expect(artifact.tolerancePct === 1, 'artifact-scan', `artifact tolerancePct must be 1 (got ${artifact.tolerancePct})`);
+      expect(typeof artifact.why === 'string' && artifact.why.length > 0, 'artifact-scan', 'artifact must carry a why field explaining the recording');
+      const pre = artifact.prerequisites || {};
+      expect(['osmium', 'supplied-export', 'unavailable-after-install-attempt', 'unavailable'].includes(pre.resolution), 'artifact-scan',
+        `artifact prerequisites.resolution must name the leg outcome (got ${pre.resolution})`);
+      expect(Object.prototype.hasOwnProperty.call(pre, 'pbfFilePath'), 'artifact-scan', 'artifact prerequisites must record pbfFilePath explicitly');
+      expect(Object.prototype.hasOwnProperty.call(pre, 'pbfFileBytes'), 'artifact-scan', 'artifact prerequisites must record pbfFileBytes');
+      expect(typeof pre.osmiumVersion === 'string' || typeof pre.installError === 'string', 'artifact-scan',
+        'artifact prerequisites must record osmiumVersion or installError');
+      if (artifact.recordedFromPin !== null && artifact.recordedFromPin !== undefined) {
+        expect(typeof artifact.recordedFromPin === 'string' && artifact.recordedFromPin.length > 0, 'artifact-scan',
+          'artifact recordedFromPin must be a non-empty pin name when present');
+        expect(active !== null && artifact.recordedFromPin === active.pin, 'artifact-scan',
+          `artifact recordedFromPin ${artifact.recordedFromPin} must equal the active pin ${active && active.pin}`);
+        expect(liveManifest !== null && liveManifest.scan && artifact.affectedPct === liveManifest.scan.affectedPct, 'artifact-scan',
+          'artifact affectedPct must equal active manifest.scan affectedPct');
+        expect(liveManifest !== null && liveManifest.scan && artifact.pathDecision === liveManifest.scan.pathDecision, 'artifact-scan',
+          'artifact pathDecision must equal active manifest.scan pathDecision');
+        expect(liveManifest !== null && liveManifest.pathTaken === artifact.pathDecision, 'artifact-scan',
+          'active manifest pathTaken must equal artifact pathDecision');
+      } else {
+        expect(artifact.recordedFromPin === null, 'artifact-scan', 'artifact recordedFromPin must be a pin name or null');
+      }
+    }
+    mark('artifact-scan', before);
 
     // Offline string scan: network calls absent from the geo module and the
     // geo/bake checks; decode packages and the TileJSON URL confined to the

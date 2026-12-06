@@ -1,0 +1,4332 @@
+{
+  "overThreshold": {
+    "type": "FeatureCollection",
+    "features": [
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 880001,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.674,
+                2.928
+              ],
+              [
+                101.6744,
+                2.928
+              ],
+              [
+                101.6744,
+                2.9284
+              ],
+              [
+                101.674,
+                2.9284
+              ],
+              [
+                101.674,
+                2.928
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 880002,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6755,
+                2.928
+              ],
+              [
+                101.6759,
+                2.928
+              ],
+              [
+                101.6759,
+                2.9284
+              ],
+              [
+                101.6755,
+                2.9284
+              ],
+              [
+                101.6755,
+                2.928
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 880003,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.677,
+                2.928
+              ],
+              [
+                101.6774,
+                2.928
+              ],
+              [
+                101.6774,
+                2.9284
+              ],
+              [
+                101.677,
+                2.9284
+              ],
+              [
+                101.677,
+                2.928
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 880004,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6785,
+                2.928
+              ],
+              [
+                101.6789,
+                2.9284
+              ],
+              [
+                101.6789,
+                2.928
+              ],
+              [
+                101.6785,
+                2.9284
+              ],
+              [
+                101.6785,
+                2.928
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 880005,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.68,
+                2.928
+              ],
+              [
+                101.6804,
+                2.928
+              ],
+              [
+                101.6804,
+                2.9284
+              ],
+              [
+                101.68,
+                2.9284
+              ],
+              [
+                101.68,
+                2.928
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 880006,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.674,
+                2.9292
+              ],
+              [
+                101.6744,
+                2.9292
+              ],
+              [
+                101.6744,
+                2.9295999999999998
+              ],
+              [
+                101.674,
+                2.9295999999999998
+              ],
+              [
+                101.674,
+                2.9292
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 880007,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6755,
+                2.9292
+              ],
+              [
+                101.6759,
+                2.9292
+              ],
+              [
+                101.6759,
+                2.9295999999999998
+              ],
+              [
+                101.6755,
+                2.9295999999999998
+              ],
+              [
+                101.6755,
+                2.9292
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 880008,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.677,
+                2.9292
+              ],
+              [
+                101.6774,
+                2.9292
+              ],
+              [
+                101.6774,
+                2.9295999999999998
+              ],
+              [
+                101.677,
+                2.9295999999999998
+              ],
+              [
+                101.677,
+                2.9292
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 880009,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6785,
+                2.9292
+              ],
+              [
+                101.6789,
+                2.9292
+              ],
+              [
+                101.6789,
+                2.9295999999999998
+              ],
+              [
+                101.6785,
+                2.9295999999999998
+              ],
+              [
+                101.6785,
+                2.9292
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 880010,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.68,
+                2.9292
+              ],
+              [
+                101.6804,
+                2.9292
+              ],
+              [
+                101.6804,
+                2.9295999999999998
+              ],
+              [
+                101.68,
+                2.9295999999999998
+              ],
+              [
+                101.68,
+                2.9292
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 880011,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.674,
+                2.9304
+              ],
+              [
+                101.6744,
+                2.9304
+              ],
+              [
+                101.6744,
+                2.9308
+              ],
+              [
+                101.674,
+                2.9308
+              ],
+              [
+                101.674,
+                2.9304
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 880012,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6755,
+                2.9304
+              ],
+              [
+                101.6759,
+                2.9304
+              ],
+              [
+                101.6759,
+                2.9308
+              ],
+              [
+                101.6755,
+                2.9308
+              ],
+              [
+                101.6755,
+                2.9304
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 880013,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.677,
+                2.9304
+              ],
+              [
+                101.6774,
+                2.9304
+              ],
+              [
+                101.6774,
+                2.9308
+              ],
+              [
+                101.677,
+                2.9308
+              ],
+              [
+                101.677,
+                2.9304
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 880014,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6785,
+                2.9304
+              ],
+              [
+                101.6789,
+                2.9304
+              ],
+              [
+                101.6789,
+                2.9308
+              ],
+              [
+                101.6785,
+                2.9308
+              ],
+              [
+                101.6785,
+                2.9304
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 880015,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.68,
+                2.9304
+              ],
+              [
+                101.6804,
+                2.9304
+              ],
+              [
+                101.6804,
+                2.9308
+              ],
+              [
+                101.68,
+                2.9308
+              ],
+              [
+                101.68,
+                2.9304
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 880016,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.674,
+                2.9316
+              ],
+              [
+                101.6744,
+                2.9316
+              ],
+              [
+                101.6744,
+                2.932
+              ],
+              [
+                101.674,
+                2.932
+              ],
+              [
+                101.674,
+                2.9316
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 880017,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6755,
+                2.9316
+              ],
+              [
+                101.6759,
+                2.9316
+              ],
+              [
+                101.6759,
+                2.932
+              ],
+              [
+                101.6755,
+                2.932
+              ],
+              [
+                101.6755,
+                2.9316
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 880018,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.677,
+                2.9316
+              ],
+              [
+                101.6774,
+                2.932
+              ],
+              [
+                101.6774,
+                2.9316
+              ],
+              [
+                101.677,
+                2.932
+              ],
+              [
+                101.677,
+                2.9316
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 880019,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6785,
+                2.9316
+              ],
+              [
+                101.6789,
+                2.9316
+              ],
+              [
+                101.6789,
+                2.932
+              ],
+              [
+                101.6785,
+                2.932
+              ],
+              [
+                101.6785,
+                2.9316
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 880020,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.68,
+                2.9316
+              ],
+              [
+                101.6804,
+                2.9316
+              ],
+              [
+                101.6804,
+                2.932
+              ],
+              [
+                101.68,
+                2.932
+              ],
+              [
+                101.68,
+                2.9316
+              ]
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "warnBand": {
+    "type": "FeatureCollection",
+    "features": [
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881001,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.674,
+                2.928
+              ],
+              [
+                101.6744,
+                2.928
+              ],
+              [
+                101.6744,
+                2.9284
+              ],
+              [
+                101.674,
+                2.9284
+              ],
+              [
+                101.674,
+                2.928
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881002,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6755,
+                2.928
+              ],
+              [
+                101.6759,
+                2.928
+              ],
+              [
+                101.6759,
+                2.9284
+              ],
+              [
+                101.6755,
+                2.9284
+              ],
+              [
+                101.6755,
+                2.928
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881003,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.677,
+                2.928
+              ],
+              [
+                101.6774,
+                2.928
+              ],
+              [
+                101.6774,
+                2.9284
+              ],
+              [
+                101.677,
+                2.9284
+              ],
+              [
+                101.677,
+                2.928
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881004,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6785,
+                2.928
+              ],
+              [
+                101.6789,
+                2.928
+              ],
+              [
+                101.6789,
+                2.9284
+              ],
+              [
+                101.6785,
+                2.9284
+              ],
+              [
+                101.6785,
+                2.928
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881005,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.68,
+                2.928
+              ],
+              [
+                101.6804,
+                2.928
+              ],
+              [
+                101.6804,
+                2.9284
+              ],
+              [
+                101.68,
+                2.9284
+              ],
+              [
+                101.68,
+                2.928
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881006,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6815,
+                2.928
+              ],
+              [
+                101.6819,
+                2.928
+              ],
+              [
+                101.6819,
+                2.9284
+              ],
+              [
+                101.6815,
+                2.9284
+              ],
+              [
+                101.6815,
+                2.928
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881007,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.683,
+                2.928
+              ],
+              [
+                101.6834,
+                2.928
+              ],
+              [
+                101.6834,
+                2.9284
+              ],
+              [
+                101.683,
+                2.9284
+              ],
+              [
+                101.683,
+                2.928
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881008,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6845,
+                2.928
+              ],
+              [
+                101.6849,
+                2.928
+              ],
+              [
+                101.6849,
+                2.9284
+              ],
+              [
+                101.6845,
+                2.9284
+              ],
+              [
+                101.6845,
+                2.928
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881009,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.686,
+                2.928
+              ],
+              [
+                101.6864,
+                2.928
+              ],
+              [
+                101.6864,
+                2.9284
+              ],
+              [
+                101.686,
+                2.9284
+              ],
+              [
+                101.686,
+                2.928
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881010,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6875,
+                2.928
+              ],
+              [
+                101.6879,
+                2.928
+              ],
+              [
+                101.6879,
+                2.9284
+              ],
+              [
+                101.6875,
+                2.9284
+              ],
+              [
+                101.6875,
+                2.928
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881011,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.674,
+                2.9292
+              ],
+              [
+                101.6744,
+                2.9292
+              ],
+              [
+                101.6744,
+                2.9295999999999998
+              ],
+              [
+                101.674,
+                2.9295999999999998
+              ],
+              [
+                101.674,
+                2.9292
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881012,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6755,
+                2.9292
+              ],
+              [
+                101.6759,
+                2.9292
+              ],
+              [
+                101.6759,
+                2.9295999999999998
+              ],
+              [
+                101.6755,
+                2.9295999999999998
+              ],
+              [
+                101.6755,
+                2.9292
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881013,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.677,
+                2.9292
+              ],
+              [
+                101.6774,
+                2.9292
+              ],
+              [
+                101.6774,
+                2.9295999999999998
+              ],
+              [
+                101.677,
+                2.9295999999999998
+              ],
+              [
+                101.677,
+                2.9292
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881014,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6785,
+                2.9292
+              ],
+              [
+                101.6789,
+                2.9292
+              ],
+              [
+                101.6789,
+                2.9295999999999998
+              ],
+              [
+                101.6785,
+                2.9295999999999998
+              ],
+              [
+                101.6785,
+                2.9292
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881015,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.68,
+                2.9292
+              ],
+              [
+                101.6804,
+                2.9292
+              ],
+              [
+                101.6804,
+                2.9295999999999998
+              ],
+              [
+                101.68,
+                2.9295999999999998
+              ],
+              [
+                101.68,
+                2.9292
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881016,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6815,
+                2.9292
+              ],
+              [
+                101.6819,
+                2.9292
+              ],
+              [
+                101.6819,
+                2.9295999999999998
+              ],
+              [
+                101.6815,
+                2.9295999999999998
+              ],
+              [
+                101.6815,
+                2.9292
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881017,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.683,
+                2.9292
+              ],
+              [
+                101.6834,
+                2.9292
+              ],
+              [
+                101.6834,
+                2.9295999999999998
+              ],
+              [
+                101.683,
+                2.9295999999999998
+              ],
+              [
+                101.683,
+                2.9292
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881018,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6845,
+                2.9292
+              ],
+              [
+                101.6849,
+                2.9292
+              ],
+              [
+                101.6849,
+                2.9295999999999998
+              ],
+              [
+                101.6845,
+                2.9295999999999998
+              ],
+              [
+                101.6845,
+                2.9292
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881019,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.686,
+                2.9292
+              ],
+              [
+                101.6864,
+                2.9292
+              ],
+              [
+                101.6864,
+                2.9295999999999998
+              ],
+              [
+                101.686,
+                2.9295999999999998
+              ],
+              [
+                101.686,
+                2.9292
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881020,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6875,
+                2.9292
+              ],
+              [
+                101.6879,
+                2.9292
+              ],
+              [
+                101.6879,
+                2.9295999999999998
+              ],
+              [
+                101.6875,
+                2.9295999999999998
+              ],
+              [
+                101.6875,
+                2.9292
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881021,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.674,
+                2.9304
+              ],
+              [
+                101.6744,
+                2.9304
+              ],
+              [
+                101.6744,
+                2.9308
+              ],
+              [
+                101.674,
+                2.9308
+              ],
+              [
+                101.674,
+                2.9304
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881022,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6755,
+                2.9304
+              ],
+              [
+                101.6759,
+                2.9304
+              ],
+              [
+                101.6759,
+                2.9308
+              ],
+              [
+                101.6755,
+                2.9308
+              ],
+              [
+                101.6755,
+                2.9304
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881023,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.677,
+                2.9304
+              ],
+              [
+                101.6774,
+                2.9304
+              ],
+              [
+                101.6774,
+                2.9308
+              ],
+              [
+                101.677,
+                2.9308
+              ],
+              [
+                101.677,
+                2.9304
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881024,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6785,
+                2.9304
+              ],
+              [
+                101.6789,
+                2.9304
+              ],
+              [
+                101.6789,
+                2.9308
+              ],
+              [
+                101.6785,
+                2.9308
+              ],
+              [
+                101.6785,
+                2.9304
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881025,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.68,
+                2.9304
+              ],
+              [
+                101.6804,
+                2.9304
+              ],
+              [
+                101.6804,
+                2.9308
+              ],
+              [
+                101.68,
+                2.9308
+              ],
+              [
+                101.68,
+                2.9304
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881026,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6815,
+                2.9304
+              ],
+              [
+                101.6819,
+                2.9304
+              ],
+              [
+                101.6819,
+                2.9308
+              ],
+              [
+                101.6815,
+                2.9308
+              ],
+              [
+                101.6815,
+                2.9304
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881027,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.683,
+                2.9304
+              ],
+              [
+                101.6834,
+                2.9304
+              ],
+              [
+                101.6834,
+                2.9308
+              ],
+              [
+                101.683,
+                2.9308
+              ],
+              [
+                101.683,
+                2.9304
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881028,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6845,
+                2.9304
+              ],
+              [
+                101.6849,
+                2.9304
+              ],
+              [
+                101.6849,
+                2.9308
+              ],
+              [
+                101.6845,
+                2.9308
+              ],
+              [
+                101.6845,
+                2.9304
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881029,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.686,
+                2.9304
+              ],
+              [
+                101.6864,
+                2.9304
+              ],
+              [
+                101.6864,
+                2.9308
+              ],
+              [
+                101.686,
+                2.9308
+              ],
+              [
+                101.686,
+                2.9304
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881030,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6875,
+                2.9304
+              ],
+              [
+                101.6879,
+                2.9304
+              ],
+              [
+                101.6879,
+                2.9308
+              ],
+              [
+                101.6875,
+                2.9308
+              ],
+              [
+                101.6875,
+                2.9304
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881031,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.674,
+                2.9316
+              ],
+              [
+                101.6744,
+                2.9316
+              ],
+              [
+                101.6744,
+                2.932
+              ],
+              [
+                101.674,
+                2.932
+              ],
+              [
+                101.674,
+                2.9316
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881032,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6755,
+                2.9316
+              ],
+              [
+                101.6759,
+                2.9316
+              ],
+              [
+                101.6759,
+                2.932
+              ],
+              [
+                101.6755,
+                2.932
+              ],
+              [
+                101.6755,
+                2.9316
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881033,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.677,
+                2.9316
+              ],
+              [
+                101.6774,
+                2.9316
+              ],
+              [
+                101.6774,
+                2.932
+              ],
+              [
+                101.677,
+                2.932
+              ],
+              [
+                101.677,
+                2.9316
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881034,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6785,
+                2.9316
+              ],
+              [
+                101.6789,
+                2.9316
+              ],
+              [
+                101.6789,
+                2.932
+              ],
+              [
+                101.6785,
+                2.932
+              ],
+              [
+                101.6785,
+                2.9316
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881035,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.68,
+                2.9316
+              ],
+              [
+                101.6804,
+                2.9316
+              ],
+              [
+                101.6804,
+                2.932
+              ],
+              [
+                101.68,
+                2.932
+              ],
+              [
+                101.68,
+                2.9316
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881036,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6815,
+                2.9316
+              ],
+              [
+                101.6819,
+                2.9316
+              ],
+              [
+                101.6819,
+                2.932
+              ],
+              [
+                101.6815,
+                2.932
+              ],
+              [
+                101.6815,
+                2.9316
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881037,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.683,
+                2.9316
+              ],
+              [
+                101.6834,
+                2.9316
+              ],
+              [
+                101.6834,
+                2.932
+              ],
+              [
+                101.683,
+                2.932
+              ],
+              [
+                101.683,
+                2.9316
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881038,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6845,
+                2.9316
+              ],
+              [
+                101.6849,
+                2.9316
+              ],
+              [
+                101.6849,
+                2.932
+              ],
+              [
+                101.6845,
+                2.932
+              ],
+              [
+                101.6845,
+                2.9316
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881039,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.686,
+                2.9316
+              ],
+              [
+                101.6864,
+                2.9316
+              ],
+              [
+                101.6864,
+                2.932
+              ],
+              [
+                101.686,
+                2.932
+              ],
+              [
+                101.686,
+                2.9316
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881040,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6875,
+                2.9316
+              ],
+              [
+                101.6879,
+                2.9316
+              ],
+              [
+                101.6879,
+                2.932
+              ],
+              [
+                101.6875,
+                2.932
+              ],
+              [
+                101.6875,
+                2.9316
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881041,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.674,
+                2.9328
+              ],
+              [
+                101.6744,
+                2.9328
+              ],
+              [
+                101.6744,
+                2.9332
+              ],
+              [
+                101.674,
+                2.9332
+              ],
+              [
+                101.674,
+                2.9328
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881042,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6755,
+                2.9328
+              ],
+              [
+                101.6759,
+                2.9328
+              ],
+              [
+                101.6759,
+                2.9332
+              ],
+              [
+                101.6755,
+                2.9332
+              ],
+              [
+                101.6755,
+                2.9328
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881043,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.677,
+                2.9328
+              ],
+              [
+                101.6774,
+                2.9332
+              ],
+              [
+                101.6774,
+                2.9328
+              ],
+              [
+                101.677,
+                2.9332
+              ],
+              [
+                101.677,
+                2.9328
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881044,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6785,
+                2.9328
+              ],
+              [
+                101.6789,
+                2.9328
+              ],
+              [
+                101.6789,
+                2.9332
+              ],
+              [
+                101.6785,
+                2.9332
+              ],
+              [
+                101.6785,
+                2.9328
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881045,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.68,
+                2.9328
+              ],
+              [
+                101.6804,
+                2.9328
+              ],
+              [
+                101.6804,
+                2.9332
+              ],
+              [
+                101.68,
+                2.9332
+              ],
+              [
+                101.68,
+                2.9328
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881046,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6815,
+                2.9328
+              ],
+              [
+                101.6819,
+                2.9328
+              ],
+              [
+                101.6819,
+                2.9332
+              ],
+              [
+                101.6815,
+                2.9332
+              ],
+              [
+                101.6815,
+                2.9328
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881047,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.683,
+                2.9328
+              ],
+              [
+                101.6834,
+                2.9328
+              ],
+              [
+                101.6834,
+                2.9332
+              ],
+              [
+                101.683,
+                2.9332
+              ],
+              [
+                101.683,
+                2.9328
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881048,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6845,
+                2.9328
+              ],
+              [
+                101.6849,
+                2.9328
+              ],
+              [
+                101.6849,
+                2.9332
+              ],
+              [
+                101.6845,
+                2.9332
+              ],
+              [
+                101.6845,
+                2.9328
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881049,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.686,
+                2.9328
+              ],
+              [
+                101.6864,
+                2.9328
+              ],
+              [
+                101.6864,
+                2.9332
+              ],
+              [
+                101.686,
+                2.9332
+              ],
+              [
+                101.686,
+                2.9328
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881050,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6875,
+                2.9328
+              ],
+              [
+                101.6879,
+                2.9328
+              ],
+              [
+                101.6879,
+                2.9332
+              ],
+              [
+                101.6875,
+                2.9332
+              ],
+              [
+                101.6875,
+                2.9328
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881051,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.674,
+                2.9339999999999997
+              ],
+              [
+                101.6744,
+                2.9339999999999997
+              ],
+              [
+                101.6744,
+                2.9343999999999997
+              ],
+              [
+                101.674,
+                2.9343999999999997
+              ],
+              [
+                101.674,
+                2.9339999999999997
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881052,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6755,
+                2.9339999999999997
+              ],
+              [
+                101.6759,
+                2.9339999999999997
+              ],
+              [
+                101.6759,
+                2.9343999999999997
+              ],
+              [
+                101.6755,
+                2.9343999999999997
+              ],
+              [
+                101.6755,
+                2.9339999999999997
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881053,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.677,
+                2.9339999999999997
+              ],
+              [
+                101.6774,
+                2.9339999999999997
+              ],
+              [
+                101.6774,
+                2.9343999999999997
+              ],
+              [
+                101.677,
+                2.9343999999999997
+              ],
+              [
+                101.677,
+                2.9339999999999997
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881054,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6785,
+                2.9339999999999997
+              ],
+              [
+                101.6789,
+                2.9339999999999997
+              ],
+              [
+                101.6789,
+                2.9343999999999997
+              ],
+              [
+                101.6785,
+                2.9343999999999997
+              ],
+              [
+                101.6785,
+                2.9339999999999997
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881055,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.68,
+                2.9339999999999997
+              ],
+              [
+                101.6804,
+                2.9339999999999997
+              ],
+              [
+                101.6804,
+                2.9343999999999997
+              ],
+              [
+                101.68,
+                2.9343999999999997
+              ],
+              [
+                101.68,
+                2.9339999999999997
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881056,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6815,
+                2.9339999999999997
+              ],
+              [
+                101.6819,
+                2.9339999999999997
+              ],
+              [
+                101.6819,
+                2.9343999999999997
+              ],
+              [
+                101.6815,
+                2.9343999999999997
+              ],
+              [
+                101.6815,
+                2.9339999999999997
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881057,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.683,
+                2.9339999999999997
+              ],
+              [
+                101.6834,
+                2.9339999999999997
+              ],
+              [
+                101.6834,
+                2.9343999999999997
+              ],
+              [
+                101.683,
+                2.9343999999999997
+              ],
+              [
+                101.683,
+                2.9339999999999997
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881058,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6845,
+                2.9339999999999997
+              ],
+              [
+                101.6849,
+                2.9339999999999997
+              ],
+              [
+                101.6849,
+                2.9343999999999997
+              ],
+              [
+                101.6845,
+                2.9343999999999997
+              ],
+              [
+                101.6845,
+                2.9339999999999997
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881059,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.686,
+                2.9339999999999997
+              ],
+              [
+                101.6864,
+                2.9339999999999997
+              ],
+              [
+                101.6864,
+                2.9343999999999997
+              ],
+              [
+                101.686,
+                2.9343999999999997
+              ],
+              [
+                101.686,
+                2.9339999999999997
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881060,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6875,
+                2.9339999999999997
+              ],
+              [
+                101.6879,
+                2.9339999999999997
+              ],
+              [
+                101.6879,
+                2.9343999999999997
+              ],
+              [
+                101.6875,
+                2.9343999999999997
+              ],
+              [
+                101.6875,
+                2.9339999999999997
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881061,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.674,
+                2.9352
+              ],
+              [
+                101.6744,
+                2.9352
+              ],
+              [
+                101.6744,
+                2.9356
+              ],
+              [
+                101.674,
+                2.9356
+              ],
+              [
+                101.674,
+                2.9352
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881062,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6755,
+                2.9352
+              ],
+              [
+                101.6759,
+                2.9352
+              ],
+              [
+                101.6759,
+                2.9356
+              ],
+              [
+                101.6755,
+                2.9356
+              ],
+              [
+                101.6755,
+                2.9352
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881063,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.677,
+                2.9352
+              ],
+              [
+                101.6774,
+                2.9352
+              ],
+              [
+                101.6774,
+                2.9356
+              ],
+              [
+                101.677,
+                2.9356
+              ],
+              [
+                101.677,
+                2.9352
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881064,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6785,
+                2.9352
+              ],
+              [
+                101.6789,
+                2.9352
+              ],
+              [
+                101.6789,
+                2.9356
+              ],
+              [
+                101.6785,
+                2.9356
+              ],
+              [
+                101.6785,
+                2.9352
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881065,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.68,
+                2.9352
+              ],
+              [
+                101.6804,
+                2.9352
+              ],
+              [
+                101.6804,
+                2.9356
+              ],
+              [
+                101.68,
+                2.9356
+              ],
+              [
+                101.68,
+                2.9352
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881066,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6815,
+                2.9352
+              ],
+              [
+                101.6819,
+                2.9352
+              ],
+              [
+                101.6819,
+                2.9356
+              ],
+              [
+                101.6815,
+                2.9356
+              ],
+              [
+                101.6815,
+                2.9352
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881067,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.683,
+                2.9352
+              ],
+              [
+                101.6834,
+                2.9352
+              ],
+              [
+                101.6834,
+                2.9356
+              ],
+              [
+                101.683,
+                2.9356
+              ],
+              [
+                101.683,
+                2.9352
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881068,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6845,
+                2.9352
+              ],
+              [
+                101.6849,
+                2.9352
+              ],
+              [
+                101.6849,
+                2.9356
+              ],
+              [
+                101.6845,
+                2.9356
+              ],
+              [
+                101.6845,
+                2.9352
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881069,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.686,
+                2.9352
+              ],
+              [
+                101.6864,
+                2.9352
+              ],
+              [
+                101.6864,
+                2.9356
+              ],
+              [
+                101.686,
+                2.9356
+              ],
+              [
+                101.686,
+                2.9352
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881070,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6875,
+                2.9352
+              ],
+              [
+                101.6879,
+                2.9352
+              ],
+              [
+                101.6879,
+                2.9356
+              ],
+              [
+                101.6875,
+                2.9356
+              ],
+              [
+                101.6875,
+                2.9352
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881071,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.674,
+                2.9364
+              ],
+              [
+                101.6744,
+                2.9364
+              ],
+              [
+                101.6744,
+                2.9368
+              ],
+              [
+                101.674,
+                2.9368
+              ],
+              [
+                101.674,
+                2.9364
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881072,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6755,
+                2.9364
+              ],
+              [
+                101.6759,
+                2.9364
+              ],
+              [
+                101.6759,
+                2.9368
+              ],
+              [
+                101.6755,
+                2.9368
+              ],
+              [
+                101.6755,
+                2.9364
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881073,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.677,
+                2.9364
+              ],
+              [
+                101.6774,
+                2.9364
+              ],
+              [
+                101.6774,
+                2.9368
+              ],
+              [
+                101.677,
+                2.9368
+              ],
+              [
+                101.677,
+                2.9364
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881074,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6785,
+                2.9364
+              ],
+              [
+                101.6789,
+                2.9364
+              ],
+              [
+                101.6789,
+                2.9368
+              ],
+              [
+                101.6785,
+                2.9368
+              ],
+              [
+                101.6785,
+                2.9364
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881075,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.68,
+                2.9364
+              ],
+              [
+                101.6804,
+                2.9364
+              ],
+              [
+                101.6804,
+                2.9368
+              ],
+              [
+                101.68,
+                2.9368
+              ],
+              [
+                101.68,
+                2.9364
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881076,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6815,
+                2.9364
+              ],
+              [
+                101.6819,
+                2.9364
+              ],
+              [
+                101.6819,
+                2.9368
+              ],
+              [
+                101.6815,
+                2.9368
+              ],
+              [
+                101.6815,
+                2.9364
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881077,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.683,
+                2.9364
+              ],
+              [
+                101.6834,
+                2.9364
+              ],
+              [
+                101.6834,
+                2.9368
+              ],
+              [
+                101.683,
+                2.9368
+              ],
+              [
+                101.683,
+                2.9364
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881078,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6845,
+                2.9364
+              ],
+              [
+                101.6849,
+                2.9364
+              ],
+              [
+                101.6849,
+                2.9368
+              ],
+              [
+                101.6845,
+                2.9368
+              ],
+              [
+                101.6845,
+                2.9364
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881079,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.686,
+                2.9364
+              ],
+              [
+                101.6864,
+                2.9364
+              ],
+              [
+                101.6864,
+                2.9368
+              ],
+              [
+                101.686,
+                2.9368
+              ],
+              [
+                101.686,
+                2.9364
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881080,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6875,
+                2.9364
+              ],
+              [
+                101.6879,
+                2.9364
+              ],
+              [
+                101.6879,
+                2.9368
+              ],
+              [
+                101.6875,
+                2.9368
+              ],
+              [
+                101.6875,
+                2.9364
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881081,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.674,
+                2.9375999999999998
+              ],
+              [
+                101.6744,
+                2.9375999999999998
+              ],
+              [
+                101.6744,
+                2.9379999999999997
+              ],
+              [
+                101.674,
+                2.9379999999999997
+              ],
+              [
+                101.674,
+                2.9375999999999998
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881082,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6755,
+                2.9375999999999998
+              ],
+              [
+                101.6759,
+                2.9375999999999998
+              ],
+              [
+                101.6759,
+                2.9379999999999997
+              ],
+              [
+                101.6755,
+                2.9379999999999997
+              ],
+              [
+                101.6755,
+                2.9375999999999998
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881083,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.677,
+                2.9375999999999998
+              ],
+              [
+                101.6774,
+                2.9375999999999998
+              ],
+              [
+                101.6774,
+                2.9379999999999997
+              ],
+              [
+                101.677,
+                2.9379999999999997
+              ],
+              [
+                101.677,
+                2.9375999999999998
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881084,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6785,
+                2.9375999999999998
+              ],
+              [
+                101.6789,
+                2.9375999999999998
+              ],
+              [
+                101.6789,
+                2.9379999999999997
+              ],
+              [
+                101.6785,
+                2.9379999999999997
+              ],
+              [
+                101.6785,
+                2.9375999999999998
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881085,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.68,
+                2.9375999999999998
+              ],
+              [
+                101.6804,
+                2.9375999999999998
+              ],
+              [
+                101.6804,
+                2.9379999999999997
+              ],
+              [
+                101.68,
+                2.9379999999999997
+              ],
+              [
+                101.68,
+                2.9375999999999998
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881086,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6815,
+                2.9375999999999998
+              ],
+              [
+                101.6819,
+                2.9375999999999998
+              ],
+              [
+                101.6819,
+                2.9379999999999997
+              ],
+              [
+                101.6815,
+                2.9379999999999997
+              ],
+              [
+                101.6815,
+                2.9375999999999998
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881087,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.683,
+                2.9375999999999998
+              ],
+              [
+                101.6834,
+                2.9375999999999998
+              ],
+              [
+                101.6834,
+                2.9379999999999997
+              ],
+              [
+                101.683,
+                2.9379999999999997
+              ],
+              [
+                101.683,
+                2.9375999999999998
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881088,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6845,
+                2.9375999999999998
+              ],
+              [
+                101.6849,
+                2.9375999999999998
+              ],
+              [
+                101.6849,
+                2.9379999999999997
+              ],
+              [
+                101.6845,
+                2.9379999999999997
+              ],
+              [
+                101.6845,
+                2.9375999999999998
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881089,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.686,
+                2.9375999999999998
+              ],
+              [
+                101.6864,
+                2.9375999999999998
+              ],
+              [
+                101.6864,
+                2.9379999999999997
+              ],
+              [
+                101.686,
+                2.9379999999999997
+              ],
+              [
+                101.686,
+                2.9375999999999998
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881090,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6875,
+                2.9375999999999998
+              ],
+              [
+                101.6879,
+                2.9375999999999998
+              ],
+              [
+                101.6879,
+                2.9379999999999997
+              ],
+              [
+                101.6875,
+                2.9379999999999997
+              ],
+              [
+                101.6875,
+                2.9375999999999998
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881091,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.674,
+                2.9388
+              ],
+              [
+                101.6744,
+                2.9388
+              ],
+              [
+                101.6744,
+                2.9392
+              ],
+              [
+                101.674,
+                2.9392
+              ],
+              [
+                101.674,
+                2.9388
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881092,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6755,
+                2.9388
+              ],
+              [
+                101.6759,
+                2.9388
+              ],
+              [
+                101.6759,
+                2.9392
+              ],
+              [
+                101.6755,
+                2.9392
+              ],
+              [
+                101.6755,
+                2.9388
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881093,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.677,
+                2.9388
+              ],
+              [
+                101.6774,
+                2.9388
+              ],
+              [
+                101.6774,
+                2.9392
+              ],
+              [
+                101.677,
+                2.9392
+              ],
+              [
+                101.677,
+                2.9388
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881094,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6785,
+                2.9388
+              ],
+              [
+                101.6789,
+                2.9388
+              ],
+              [
+                101.6789,
+                2.9392
+              ],
+              [
+                101.6785,
+                2.9392
+              ],
+              [
+                101.6785,
+                2.9388
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881095,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.68,
+                2.9388
+              ],
+              [
+                101.6804,
+                2.9388
+              ],
+              [
+                101.6804,
+                2.9392
+              ],
+              [
+                101.68,
+                2.9392
+              ],
+              [
+                101.68,
+                2.9388
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881096,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6815,
+                2.9388
+              ],
+              [
+                101.6819,
+                2.9388
+              ],
+              [
+                101.6819,
+                2.9392
+              ],
+              [
+                101.6815,
+                2.9392
+              ],
+              [
+                101.6815,
+                2.9388
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881097,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.683,
+                2.9388
+              ],
+              [
+                101.6834,
+                2.9388
+              ],
+              [
+                101.6834,
+                2.9392
+              ],
+              [
+                101.683,
+                2.9392
+              ],
+              [
+                101.683,
+                2.9388
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881098,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6845,
+                2.9388
+              ],
+              [
+                101.6849,
+                2.9388
+              ],
+              [
+                101.6849,
+                2.9392
+              ],
+              [
+                101.6845,
+                2.9392
+              ],
+              [
+                101.6845,
+                2.9388
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881099,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.686,
+                2.9388
+              ],
+              [
+                101.6864,
+                2.9388
+              ],
+              [
+                101.6864,
+                2.9392
+              ],
+              [
+                101.686,
+                2.9392
+              ],
+              [
+                101.686,
+                2.9388
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "properties": {
+          "kind": "building",
+          "osm_id": 881100,
+          "render_height": 12,
+          "render_min_height": 0
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                101.6875,
+                2.9388
+              ],
+              [
+                101.6879,
+                2.9388
+              ],
+              [
+                101.6879,
+                2.9392
+              ],
+              [
+                101.6875,
+                2.9392
+              ],
+              [
+                101.6875,
+                2.9388
+              ]
+            ]
+          ]
+        }
+      }
+    ]
+  }
+}
