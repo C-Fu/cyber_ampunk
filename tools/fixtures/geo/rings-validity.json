@@ -51,6 +51,31 @@
       },
       "expected": { "action": "ok", "reasonsIncludes": ["multipolygons"], "outputGeometryType": "MultiPolygon" }
     },
+    "collinearRing": {
+      "feature": {
+        "type": "Feature",
+        "properties": { "osm_id": 900006 },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [[[101.68, 2.934], [101.681, 2.9345], [101.682, 2.935], [101.683, 2.9355], [101.684, 2.936], [101.68, 2.934]]]
+        }
+      },
+      "expected": { "action": "dropped", "reasonsIncludes": ["degenerate"] }
+    },
+    "holeCrossingShell": {
+      "feature": {
+        "type": "Feature",
+        "properties": { "osm_id": 900007 },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [[101.68, 2.93], [101.684, 2.93], [101.684, 2.934], [101.68, 2.934], [101.68, 2.93]],
+            [[101.682, 2.932], [101.683, 2.933], [101.685, 2.933], [101.684, 2.932], [101.682, 2.932]]
+          ]
+        }
+      },
+      "expected": { "action": "repaired", "reasonsIncludes": ["holesDropped", "holeCrossingShell"], "outputRingCount": 1 }
+    },
     "truncatedRing": {
       "feature": {
         "type": "Feature",

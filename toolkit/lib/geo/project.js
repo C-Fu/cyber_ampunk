@@ -46,13 +46,28 @@ function tileLat(y, z) {
   return rad * 180 / Math.PI;
 }
 
+// Hard cap on tile-range allocation: a planet-scale bbox at z14 would
+// otherwise push hundreds of millions of entries and exhaust the heap
+// before any caller-side validation could run. Callers that accept user
+// input must still fail at their own args stage; this is the backstop.
+const MAX_TILE_RANGE = 3000;
+
 function tileRangeForBbox(bboxLonLat, z, marginTiles = 1) {
+  if (!bboxLonLat || !Number.isFinite(bboxLonLat.west) || !Number.isFinite(bboxLonLat.south) ||
+      !Number.isFinite(bboxLonLat.east) || !Number.isFinite(bboxLonLat.north)) {
+    throw new RangeError('tileRangeForBbox: bbox coordinates must be finite numbers');
+  }
   const n = Math.pow(2, z);
   const clampT = (v) => Math.max(0, Math.min(n - 1, v));
   const xMin = clampT(lon2tileX(bboxLonLat.west, z) - marginTiles);
   const xMax = clampT(lon2tileX(bboxLonLat.east, z) + marginTiles);
   const yMin = clampT(lat2tileY(bboxLonLat.north, z) - marginTiles);
   const yMax = clampT(lat2tileY(bboxLonLat.south, z) + marginTiles);
+  const nx = Math.max(0, xMax - xMin + 1);
+  const ny = Math.max(0, yMax - yMin + 1);
+  if (nx * ny > MAX_TILE_RANGE) {
+    throw new RangeError(`tileRangeForBbox: ${nx * ny} tiles exceeds the ${MAX_TILE_RANGE}-tile cap for this bbox at zoom ${z}`);
+  }
   const tiles = [];
   for (let x = xMin; x <= xMax; x++) {
     for (let y = yMin; y <= yMax; y++) tiles.push({ x, y });
@@ -60,4 +75,4 @@ function tileRangeForBbox(bboxLonLat, z, marginTiles = 1) {
   return tiles;
 }
 
-module.exports = { toGame, fromGame, metresPerDegree, tileRangeForBbox, lon2tileX, lat2tileY, tileLon, tileLat, EARTH_R };
+module.exports = { toGame, fromGame, metresPerDegree, tileRangeForBbox, lon2tileX, lat2tileY, tileLon, tileLat, EARTH_R, MAX_TILE_RANGE };

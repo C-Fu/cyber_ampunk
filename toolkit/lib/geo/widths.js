@@ -23,6 +23,11 @@ const WIDTH_TABLE = {
   unclassified: { width: 8, type: 'street' },
   service: { width: 4, type: 'street' },
 };
+// Frozen entry-by-entry and as a table: the locked table must not be
+// rewritable by any importer in the same process (widthForClass already
+// returns fresh copies).
+for (const entry of Object.values(WIDTH_TABLE)) Object.freeze(entry);
+Object.freeze(WIDTH_TABLE);
 
 // Per-carriageway-way lookup: *_link suffixes resolve to the parent class
 // before lookup; unknown classes fall back to the minor entry (the caller

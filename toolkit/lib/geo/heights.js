@@ -30,7 +30,8 @@
 
 const LEVELS_FACTOR_M = 3.66;
 const DEFAULT_HEIGHT_M = 5;
-const CLAMP = [3, 300];
+// Frozen so no importer can rewrite the locked clamp for every consumer.
+const CLAMP = Object.freeze([3, 300]);
 
 function isFiniteNumber(v) {
   return typeof v === 'number' && Number.isFinite(v);
@@ -120,7 +121,6 @@ function resolveHeight(props) {
         heightSource = 'levels';
         bucket = 'levels';
       } else {
-        if (levelsKey) quarantined = true;
         renderHeight = DEFAULT_HEIGHT_M;
         heightSource = 'default';
         bucket = 'default';
@@ -130,9 +130,23 @@ function resolveHeight(props) {
   }
 
   const clampedResult = clampHeight(renderHeight);
+  // render_min_height is clamped into [0, render_height]: a corrupt min
+  // above the resolved height (or non-finite/negative junk) quarantines
+  // instead of shipping an inverted extrusion range.
+  let renderMinHeight = renderMin;
+  if ('render_min_height' in p) {
+    const rawMin = p.render_min_height;
+    if (!isFiniteNumber(rawMin) || rawMin < 0) {
+      renderMinHeight = 0;
+      quarantined = true;
+    } else if (rawMin > clampedResult.value) {
+      renderMinHeight = clampedResult.value;
+      quarantined = true;
+    }
+  }
   return {
     render_height: clampedResult.value,
-    render_min_height: renderMin,
+    render_min_height: renderMinHeight,
     height_source: heightSource,
     bucket,
     quarantined,

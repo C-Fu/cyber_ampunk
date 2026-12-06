@@ -19,14 +19,27 @@ function uniquePoints(ring) {
   return pts;
 }
 
+// Shoelace sum translated to the first vertex first: with raw ~101-degree
+// magnitudes the untranslated sum leaves ~1e-14 deg^2 of cancellation noise
+// on exactly-collinear rings, which defeated the old signedArea === 0 test.
 function signedAreaOf(pts) {
+  if (!pts.length) return 0;
+  const ox = pts[0][0], oy = pts[0][1];
   let sum = 0;
   for (let i = 0; i < pts.length; i++) {
     const a = pts[i];
     const b = pts[(i + 1) % pts.length];
-    sum += a[0] * b[1] - b[0] * a[1];
+    sum += (a[0] - ox) * (b[1] - oy) - (b[0] - ox) * (a[1] - oy);
   }
   return sum / 2;
+}
+
+// Degeneracy tolerance in deg^2: 1e-11 deg^2 is about 0.12 m^2 at the
+// Putrajaya latitude, below any real footprint but above float noise.
+const AREA_EPS_DEG2 = 1e-11;
+
+function bumpReason(reasonCounts, key) {
+  if (reasonCounts) reasonCounts[key] = (reasonCounts[key] || 0) + 1;
 }
 
 function orientation(a, b, c) {
@@ -80,15 +93,30 @@ function ringSelfIntersects(pts) {
 function classifyRing(ring) {
   const pts = uniquePoints(ring);
   if (!pts.length) {
-    return { signedArea: 0, windingOk: false, selfIntersects: false, degenerate: true };
+    return { signedArea: 0, windingOk: false, selfIntersects: false, degenerate: true, collinear: false };
   }
   const signedArea = signedAreaOf(pts);
-  const degenerate = (pts.length + 1 < 4) || signedArea === 0;
+  const degenerate = (pts.length + 1 < 4) || Math.abs(signedArea) < AREA_EPS_DEG2;
+  // All vertices on one line through the first two distinct points. A
+  // collinear ring also trips the segment-overlap test via its closing
+  // edge, so callers need this to report degenerate rather than
+  // self-intersecting (a bowtie has zero net area too, but is not
+  // collinear and must stay self-intersecting).
+  let collinear = false;
+  if (pts.length >= 3) {
+    const p0 = pts[0];
+    const p1 = pts.find((p) => p[0] !== p0[0] || p[1] !== p0[1]);
+    if (p1) {
+      const dx = p1[0] - p0[0], dy = p1[1] - p0[1];
+      collinear = pts.every((p) => Math.abs(dx * (p[1] - p0[1]) - dy * (p[0] - p0[0])) <= 1e-12);
+    }
+  }
   return {
     signedArea,
     windingOk: signedArea > 0,
     selfIntersects: ringSelfIntersects(pts),
     degenerate,
+    collinear,
   };
 }
 
@@ -116,7 +144,7 @@ function ringsCross(aPts, bPts) {
 
 // Normalise one ring: dedupe consecutive points within 1e-7 degrees, close
 // it, then classify. wantsPositive: exterior true, hole false.
-function normalizeRing(ring, wantsPositive, reasons) {
+function normalizeRing(ring, wantsPositive, reasons, reasonCounts) {
   if (!Array.isArray(ring) || !ring.every(isPoint)) {
     return { pts: [], classification: classifyRing(ring), closed: false };
   }
@@ -128,6 +156,7 @@ function normalizeRing(ring, wantsPositive, reasons) {
     const tail = deduped[deduped.length - 1];
     if (tail && Math.abs(p[0] - tail[0]) <= DEDUPE_EPS && Math.abs(p[1] - tail[1]) <= DEDUPE_EPS) {
       if (!reasons.includes('pointsDeduped')) reasons.push('pointsDeduped');
+      bumpReason(reasonCounts, 'pointsDeduped');
       continue;
     }
     deduped.push([p[0], p[1]]);
@@ -136,12 +165,14 @@ function normalizeRing(ring, wantsPositive, reasons) {
     const first = deduped[0], last = deduped[deduped.length - 1];
     if (Math.abs(first[0] - last[0]) <= DEDUPE_EPS && Math.abs(first[1] - last[1]) <= DEDUPE_EPS) {
       if (!reasons.includes('pointsDeduped')) reasons.push('pointsDeduped');
+      bumpReason(reasonCounts, 'pointsDeduped');
       deduped.pop();
     }
   }
   pts = deduped;
   if (pts.length && !wasClosedInput) {
     if (!reasons.includes('ringClosed')) reasons.push('ringClosed');
+    bumpReason(reasonCounts, 'ringClosed');
   }
   const classification = classifyRing(pts);
   const area = classification.signedArea;
@@ -149,6 +180,7 @@ function normalizeRing(ring, wantsPositive, reasons) {
   if (pts.length && wrongWinding && area !== 0) {
     pts.reverse();
     if (!reasons.includes('windingFixed')) reasons.push('windingFixed');
+    bumpReason(reasonCounts, 'windingFixed');
   }
   const closed = pts.length ? pts.concat([[pts[0][0], pts[0][1]]]) : [];
   return { pts, classification, closed };
@@ -156,11 +188,14 @@ function normalizeRing(ring, wantsPositive, reasons) {
 
 function repairBuilding(feature) {
   const reasons = [];
+  // Occurrence counts alongside the deduped reason tags, so callers can
+  // tally per-point/per-hole counts instead of per-feature presence.
+  const reasonCounts = {};
   const isFeature = feature && feature.type === 'Feature';
   const geometry = isFeature ? feature.geometry : feature;
   const properties = isFeature ? (feature.properties || {}) : {};
   if (!geometry || (geometry.type !== 'Polygon' && geometry.type !== 'MultiPolygon') || !Array.isArray(geometry.coordinates)) {
-    return { action: 'dropped', reasons: ['degenerate'], feature: null };
+    return { action: 'dropped', reasons: ['degenerate'], reasonCounts, feature: null };
   }
   const inputPolygons = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
   if (geometry.type === 'MultiPolygon' && inputPolygons.length > 1 && !reasons.includes('multipolygons')) {
@@ -173,36 +208,55 @@ function repairBuilding(feature) {
       if (!reasons.includes('degenerate')) reasons.push('degenerate');
       continue;
     }
-    const shell = normalizeRing(polygon[0], true, reasons);
-    if (shell.classification.selfIntersects) {
+    const shell = normalizeRing(polygon[0], true, reasons, reasonCounts);
+    // A collinear ring trivially "self-overlaps" its closing segment;
+    // the honest drop reason there is degenerate. A bowtie (zero net
+    // area through lobe cancellation, but not collinear) stays
+    // self-intersecting.
+    if (shell.classification.selfIntersects && !shell.classification.collinear) {
       if (!reasons.includes('selfIntersecting')) reasons.push('selfIntersecting');
-      return { action: 'dropped', reasons, feature: null };
+      return { action: 'dropped', reasons, reasonCounts, feature: null };
     }
     if (shell.classification.degenerate || shell.pts.length < 3) {
       if (!reasons.includes('degenerate')) reasons.push('degenerate');
-      return { action: 'dropped', reasons, feature: null };
+      return { action: 'dropped', reasons, reasonCounts, feature: null };
+    }
+    if (shell.classification.selfIntersects) {
+      if (!reasons.includes('selfIntersecting')) reasons.push('selfIntersecting');
+      return { action: 'dropped', reasons, reasonCounts, feature: null };
     }
     const keptRings = [shell.closed];
     for (let h = 1; h < polygon.length; h++) {
-      const hole = normalizeRing(polygon[h], false, reasons);
-      if (hole.classification.selfIntersects) {
+      const hole = normalizeRing(polygon[h], false, reasons, reasonCounts);
+      if (hole.classification.selfIntersects && !hole.classification.collinear) {
         if (!reasons.includes('selfIntersecting')) reasons.push('selfIntersecting');
-        return { action: 'dropped', reasons, feature: null };
+        return { action: 'dropped', reasons, reasonCounts, feature: null };
       }
       if (hole.classification.degenerate || hole.pts.length < 3) {
         if (!reasons.includes('holesDropped')) reasons.push('holesDropped');
+        bumpReason(reasonCounts, 'holesDropped');
         continue;
+      }
+      if (hole.classification.selfIntersects) {
+        if (!reasons.includes('selfIntersecting')) reasons.push('selfIntersecting');
+        return { action: 'dropped', reasons, reasonCounts, feature: null };
       }
       const insideShell = pointInRing(hole.pts[0], shell.pts);
       const crossing = ringsCross(hole.pts, shell.pts);
-      if (!insideShell && !crossing) {
+      if (crossing) {
+        // A hole crossing its shell is topologically invalid and cannot be
+        // kept as valid geometry under the never-invent-shapes policy:
+        // drop it, counted both as a crossing and as a dropped hole.
+        if (!reasons.includes('holeCrossingShell')) reasons.push('holeCrossingShell');
         if (!reasons.includes('holesDropped')) reasons.push('holesDropped');
+        bumpReason(reasonCounts, 'holeCrossingShell');
+        bumpReason(reasonCounts, 'holesDropped');
         continue;
       }
-      if (crossing && !insideShell) {
-        // Hole crosses the shell but the rings individually do not
-        // self-intersect: kept, counted.
-        if (!reasons.includes('holeCrossingShell')) reasons.push('holeCrossingShell');
+      if (!insideShell) {
+        if (!reasons.includes('holesDropped')) reasons.push('holesDropped');
+        bumpReason(reasonCounts, 'holesDropped');
+        continue;
       }
       keptRings.push(hole.closed);
     }
@@ -211,7 +265,7 @@ function repairBuilding(feature) {
 
   if (!repairedPolygons.length) {
     if (!reasons.includes('degenerate')) reasons.push('degenerate');
-    return { action: 'dropped', reasons, feature: null };
+    return { action: 'dropped', reasons, reasonCounts, feature: null };
   }
 
   const fixReasons = reasons.filter((r) => r !== 'multipolygons');
@@ -222,6 +276,7 @@ function repairBuilding(feature) {
   return {
     action,
     reasons,
+    reasonCounts,
     feature: {
       type: 'Feature',
       properties,

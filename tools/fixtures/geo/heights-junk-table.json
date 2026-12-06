@@ -12,6 +12,9 @@
     { "name": "render-high-junk", "input": { "render_height": "high" }, "expected": { "render_height": 5, "height_source": "default", "bucket": "default", "quarantined": true, "suspectDefault": false, "clamped": false } },
     { "name": "height-junk-levels-4", "input": { "height": "high", "levels": 4 }, "expected": { "render_height": 14.64, "height_source": "levels", "bucket": "levels", "quarantined": true, "suspectDefault": false, "clamped": false } },
     { "name": "empty-props", "input": {}, "expected": { "render_height": 5, "height_source": "default", "bucket": "default", "quarantined": true, "suspectDefault": false, "clamped": false } },
-    { "name": "building-levels-2", "input": { "building:levels": 2 }, "expected": { "render_height": 7.32, "height_source": "levels", "bucket": "levels", "quarantined": false, "suspectDefault": false, "clamped": false } }
+    { "name": "building-levels-2", "input": { "building:levels": 2 }, "expected": { "render_height": 7.32, "height_source": "levels", "bucket": "levels", "quarantined": false, "suspectDefault": false, "clamped": false } },
+    { "name": "render-min-above-height", "input": { "render_height": 10, "render_min_height": 999 }, "expected": { "render_height": 10, "render_min_height": 10, "height_source": "tile", "bucket": "tileCertain", "quarantined": true, "suspectDefault": false, "clamped": false } },
+    { "name": "render-min-negative", "input": { "render_height": 25, "render_min_height": -3 }, "expected": { "render_height": 25, "render_min_height": 0, "height_source": "tile", "bucket": "tileCertain", "quarantined": true, "suspectDefault": false, "clamped": false } },
+    { "name": "render-min-within-height", "input": { "height": 18, "render_min_height": 5 }, "expected": { "render_height": 18, "render_min_height": 5, "height_source": "height", "bucket": "measured", "quarantined": false, "suspectDefault": false, "clamped": false } }
   ]
 }
