@@ -246,7 +246,7 @@ function rawGet(port, rawPath) {
       let body = '';
       res.setEncoding('utf8');
       res.on('data', (d) => { if (body.length < 8 * 1024 * 1024) body += d; });
-      res.on('end', () => resolve({ status: res.statusCode, body }));
+      res.on('end', () => resolve({ status: res.statusCode, body, headers: res.headers }));
     });
     req.on('error', (e) => resolve({ status: 0, body: '', error: String(e && e.message ? e.message : e) }));
     req.end();
@@ -678,6 +678,21 @@ async function main() {
               `GET ${glyphUrl} must be 200 (got ${glyphRes.status})`);
             expect(glyphRes.body.length > 0, 'serve-fetch',
               `GET ${glyphUrl} must return a non-empty body`);
+          }
+          // Bare-mount probe (WR-02): /__viewer (no trailing slash) must
+          // 301-redirect to /__viewer/ preserving the query string, so the
+          // shell's relative assets resolve under the mount; the redirect
+          // target must serve the shell 200.
+          const bareRes = await rawGet(port, '/__viewer?mode=source');
+          expect(bareRes.status === 301, 'serve-fetch',
+            `GET /__viewer?mode=source must be 301 (got ${bareRes.status})`);
+          const bareLoc = (bareRes.headers && bareRes.headers.location) || '';
+          expect(bareLoc === '/__viewer/?mode=source', 'serve-fetch',
+            `bare-mount Location must be /__viewer/?mode=source (got ${bareLoc})`);
+          if (bareLoc) {
+            const bareHome = await rawGet(port, bareLoc);
+            expect(bareHome.status === 200 && bareHome.body.includes(mapMarker), 'serve-fetch',
+              `redirect target ${bareLoc} must serve the shell 200 (got ${bareHome.status})`);
           }
           // NUL-byte probes (CR-01): a decoded %00 must be rejected with 400
           // on both the mount and build-root branches, and the server must

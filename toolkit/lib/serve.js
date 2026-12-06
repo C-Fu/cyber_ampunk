@@ -302,7 +302,14 @@ function serve(dirArg, portArg, hostArg, probeArg) {
     // per-request from the normalized path. No pin state is kept here; the
     // viewer page reads the pointer itself.
     for (const [prefix, mountRoot] of VIEWER_MOUNTS) {
-      if (p === prefix.slice(0, -1)) p += '/index.html';
+      // Bare mount (/__viewer, no trailing slash): redirect to the slash
+      // form so relative assets resolve under the mount instead of the
+      // build root. The query string is preserved (WR-02).
+      if (p === prefix.slice(0, -1)) {
+        res.writeHead(301, { Location: prefix + (urlObj.search || '') });
+        res.end();
+        return;
+      }
       if (!p.startsWith(prefix)) continue;
       const rel = p.slice(prefix.length);
       const mountFile = path.resolve(mountRoot, rel);
