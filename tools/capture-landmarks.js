@@ -400,7 +400,8 @@ async function ledGeometryBox(glbPath, placement, groundY, camPos, camTarget, fo
 // Motion proof (VER-04, 13-05 Task 2): two-frame pairs from pinned cameras.
 // Saloma LED: motion pair t0 -> t0+2.0s straddling the breath swing, a
 // same-phase control at t0+P (measured period), informational t0+2.5s.
-// Train: static consist pair at Cempaka (train_static expected under D-12).
+// Train: moving consist pair at Cempaka (D-16 animator; static fallback
+// under ?notrains keeps the legacy train_static expectation).
 // Thresholds are formulas over the measured control pair, never constants.
 async function runMotionMode(build, world) {
   const outDir = path.join('builds', 'verify-artifacts', 'motion');
@@ -687,23 +688,50 @@ async function runMotionMode(build, world) {
     }).catch(() => {});
     const trainRead = await page.evaluate(async () => {
       const H = window.__lmHook;
-      H.pinCam = H.camera;
-      H.pin = [190, 4, -90, 190, 0, -145];
+      // D-16: with the animator live, no consist is parked at Cempaka and
+      // the nearest one may sit outside this pin's streamed cells. Pin on
+      // the mover's consist nearest x=190 first so it streams in; the
+      // pair framing below then centres on its live matrix either way.
+      const mover0 = globalThis.__lmTrainMover;
+      let targetU = null;
+      if (mover0 && mover0.enabled && mover0.items && mover0.items.length) {
+        const it = mover0.items.reduce((best, cur) => (Math.abs(cur.x - 190) < Math.abs(best.x - 190) ? cur : best));
+        targetU = it.u;
+        H.pinCam = H.camera;
+        H.pin = [it.x, 4, it.z + 55, it.x, -3, it.z];
+      } else {
+        H.pinCam = H.camera;
+        H.pin = [190, 4, -90, 190, 0, -145];
+      }
       H.rendered = false;
       const dl = performance.now() + 15000;
       while (!H.rendered && performance.now() < dl) await new Promise((r) => requestAnimationFrame(r));
       await new Promise((r) => setTimeout(r, 2000));
       let found = null;
+      const candidates = [];
       H.scene.traverse((o) => {
         if (!o.isInstancedMesh || !/^city:towers:/.test(o.name || '')) return;
         const m = o.instanceMatrix.array;
         for (let i = 0; i < o.count; i++) {
           const e = m.slice(i * 16, i * 16 + 16);
-          if (Math.abs(e[12] - 190) <= 3 && Math.abs(Math.abs(e[14] - (-150)) - 19.5) <= 3) {
-            found = { at: [e[12], e[13], e[14]], draw: o.name };
+          if (Math.abs(Math.abs(e[14] - (-150)) - 19.5) <= 3) {
+            candidates.push({ at: [e[12], e[13], e[14]], draw: o.name });
           }
         }
       });
+      // D-16 moving trains: a consist is never parked at x=190, so the
+      // legacy ±3 m box cannot find one. When the animator is live, frame
+      // the streamed consist nearest Cempaka; thresholds below unchanged.
+      // Static/?notrains pages keep the exact legacy box behaviour.
+      const mover = globalThis.__lmTrainMover;
+      if (mover && mover.enabled && candidates.length) {
+        const it = mover.items.find((x) => x.u === targetU) || mover.items[0];
+        candidates.sort((a, b) => Math.abs(a.at[0] - it.x) - Math.abs(b.at[0] - it.x));
+        found = candidates[0].at[0] !== undefined && Math.abs(candidates[0].at[2] - it.z) <= 3 ? candidates[0] : null;
+        if (!found) found = candidates.find((c) => Math.abs(c.at[2] - it.z) <= 3) || null;
+      } else {
+        found = candidates.find((c) => Math.abs(c.at[0] - 190) <= 3) || null;
+      }
       return found;
     }).catch(() => null);
     let trainPair = null;
