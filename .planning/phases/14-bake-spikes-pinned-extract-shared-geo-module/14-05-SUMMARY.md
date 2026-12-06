@@ -29,14 +29,14 @@ key-files:
     - .planning/phases/14-bake-spikes-pinned-extract-shared-geo-module/14-artifact-scan.json
 decisions:
   - "Final pin 2026-12-06T101444Z__pbf published via the recorded path (tile scan 699/4980, affectedPct 14.0361 > 1 tolerance -> whole-window PBF/osmium leg on the recorded Geofabrik scratch file); census is fallback-dominant plainly: default 464/485 = 95.7% share, COVERAGE.md carries the Fallback-dominant skyline banner"
-  - "Task 3 human-verify (checkpoint:human-verify, gate blocking) is PENDING at this summary: automated step 1 (--final-pin) executed PASS by the executor, maintainer census approval not recorded by the executor"
+  - "Task 3 human-verify (checkpoint:human-verify, gate blocking) APPROVED by maintainer on 2026-12-06: resume signal 'approved' recorded; census accepted as honest with no corrections (see Checkpoint Status)"
 duration: "~15 min"
 completed: 2026-12-06
 ---
 
 # Phase 14 Plan 05: Final Authoritative Pin & Published Census Summary
 
-Final dated pin `2026-12-06T101444Z__pbf` (`pathTaken: pbf`, `active.json` flipped, `manifestSha256 4e70c68f…`) ships the census-locked extract Phases 15–18 consume: **485 buildings, 1442 roads, droppedPct 0.41% (outcome pass), water 15504 m²** — with the fallback-dominance stated plainly as a banner (**95.7%** of buildings on the locked 5 m fallback), not buried. Tasks 1–2 are complete and committed; **Task 3 (`checkpoint:human-verify`, blocking) is pending maintainer approval — see Checkpoint Status below. This summary does not mark the census human-approved.**
+Final dated pin `2026-12-06T101444Z__pbf` (`pathTaken: pbf`, `active.json` flipped, `manifestSha256 4e70c68f…`) ships the census-locked extract Phases 15–18 consume: **485 buildings, 1442 roads, droppedPct 0.41% (outcome pass), water 15504 m²** — with the fallback-dominance stated plainly as a banner (**95.7%** of buildings on the locked 5 m fallback), not buried. Tasks 1–2 are complete and committed; **Task 3 (`checkpoint:human-verify`, blocking) was APPROVED by the maintainer on 2026-12-06 (resume signal "approved") — see Checkpoint Status below.**
 
 ## Final pin headline numbers (verification transcript values)
 
@@ -60,17 +60,19 @@ Final dated pin `2026-12-06T101444Z__pbf` (`pathTaken: pbf`, `active.json` flipp
 
 - Task 1: `node tools/check-bake-extract.js` exit 0 PASS (24 checks; the three `--final-pin` locks report `deferred-final-pin`); `node tools/check-cli-contract.js` exit 0 PASS; `node tools/check-geo-module.js --self-check` exit 0 PASS (62 assertions). Gate probe: `node tools/check-bake-extract.js --final-pin` on the pre-final pin exit 1 with the sole failure `final-pin-width-table` (expected — old pin `widthTable {}`).
 - Task 2: bake exit 0 (pin above, warnings `[]`); `node tools/check-bake-extract.js --final-pin` initially failed only `artifact-scan` (stale `recordedFromPin`), then PASS all checks after the pointer refresh; `node tools/check-geo-module.js --self-check` PASS; `node tools/check-cli-contract.js` PASS; `npm run check:capture` 333/333 unmutated; pre-commit capture hook 333/333 on both commits.
-- Task 3 step 1 (executor-run, maintainer steps 2–4 pending): `node tools/check-bake-extract.js --final-pin` exit 0 PASS, all 24 checks true including `final-pin-height-resolver`, `final-pin-width-table`, `final-pin-banner`, `artifact-scan`, `offline-scan`, `redecode-parity`.
+- Task 3 step 1 (executor-run): `node tools/check-bake-extract.js --final-pin` exit 0 PASS, all 24 checks true including `final-pin-height-resolver`, `final-pin-width-table`, `final-pin-banner`, `artifact-scan`, `offline-scan`, `redecode-parity`. Maintainer steps 2–4 completed by the maintainer approval recorded below.
 
 Requirements addressed: BAKE-01 (final dated pin, complete manifest, per-artifact SHA-256, no-overwrite, active pointer), BAKE-03 (published census in COVERAGE.md + manifest.counts with all buckets, topology methods, validity counts, clipped-at-edge, water area, fallback banner), BAKE-04 (ODbL sidecar + manifest.attribution asserted on the final pin), BAKE-05 (offline consumption: token scan + `--redecode` parity from stored bytes, network confined to the bake verb).
 
-## Checkpoint Status — Task 3 PENDING (blocking)
+## Checkpoint Status — Task 3 APPROVED (maintainer, 2026-12-06)
 
-Task 3 is `checkpoint:human-verify` with `gate="blocking"`. The executor completed Tasks 1–2 and step 1 of the how-to-verify list; steps 2–4 (maintainer reading COVERAGE.md/manifest/attribution and confirming census honesty) have **not** been performed or approved by the executor.
+Task 3 is `checkpoint:human-verify` with `gate="blocking"`. The executor completed Tasks 1–2 and step 1 of the how-to-verify list, then stopped at the checkpoint. The maintainer completed steps 2–4 and approved the census.
 
+- **Maintainer approval recorded:** resume signal **"approved"**, date **2026-12-06**. The published census is accepted as honest with no corrections.
+- Verification transcript values accepted by the maintainer: pin `2026-12-06T101444Z__pbf`, pathTaken `pbf`, affectedPct 14.0361, buildings 485, roads 1442, droppedPct 0.41% (outcome pass), **banner present** — Fallback-dominant skyline at 95.7% share (464/485, suspectShare 0.9567 in `14-height-census.json`, over the 0.7 threshold) — and ATTRIBUTION.md present with © OpenStreetMap contributors + ODbL URL.
 - How-to-verify step 1 (executor-run): `node tools/check-bake-extract.js --final-pin` → exit 0, verdict PASS on the final pin.
-- Steps 2–4 for the maintainer: open `mods/putrajaya_test/extract/active.json` → pin `2026-12-06T101444Z__pbf` → its `COVERAGE.md` (centre 2.934,101.681; 2400×2000 m; pathTaken pbf matches the scan verdict line); confirm road-class counts, building count, height buckets incl. `tileSuspectDefault5m`, droppedPct 0.41% with outcome pass, clipped counts 42/138, roundabout method `closed-ring-proxy`, water 15504 m2; banner present at 95.7% (consistent with `14-height-census.json` suspectShare 0.9567); confirm `ATTRIBUTION.md` shows © OpenStreetMap contributors with the ODbL URL.
-- Resume signal (verbatim from plan): Type "approved" or describe census corrections needed
+- Steps 2–4 (maintainer-confirmed): `mods/putrajaya_test/extract/active.json` → pin `2026-12-06T101444Z__pbf` → its `COVERAGE.md` (centre 2.934,101.681; 2400×2000 m; pathTaken pbf matches the scan verdict line); road-class counts, building count, height buckets incl. `tileSuspectDefault5m`, droppedPct 0.41% with outcome pass, clipped counts 42/138, roundabout method `closed-ring-proxy`, water 15504 m2 confirmed present; banner present at 95.7% (consistent with `14-height-census.json` suspectShare 0.9567); `ATTRIBUTION.md` shows © OpenStreetMap contributors with the ODbL URL.
+- Resume signal (verbatim from plan): Type "approved" or describe census corrections needed — maintainer signal received: **approved** (2026-12-06)
 
 ## Commits
 
@@ -119,4 +121,4 @@ None — no surface beyond the plan threat model: T-14-15 mitigated by pin-exist
 
 ## Self-Check: PASSED
 
-Verified on disk before committing this summary: final pin `manifest.json`, `features.geojson`, `COVERAGE.md`, `ATTRIBUTION.md`, `tiles.json`, `raw/window.geojson`, plus `active.json`, `toolkit/lib/bake-extract.js`, `tools/check-bake-extract.js`, `tools/check-cli-contract.js` present; commits `93fcb9e` and `7fd0841` verified in `git log`; earlier pin manifest hashes unchanged (090606 `BB9F454E…`, 092842 `5C450BA1…`, 095124 `2BC88E4A…`); no unintended deletions; working tree clean except this SUMMARY (committed with it). STATE.md/ROADMAP.md untouched (orchestrator-owned). Task 3 human-verify remains pending — plan completion awaits the maintainer signal above.
+Verified on disk before committing this summary: final pin `manifest.json`, `features.geojson`, `COVERAGE.md`, `ATTRIBUTION.md`, `tiles.json`, `raw/window.geojson`, plus `active.json`, `toolkit/lib/bake-extract.js`, `tools/check-bake-extract.js`, `tools/check-cli-contract.js` present; commits `93fcb9e` and `7fd0841` verified in `git log`; earlier pin manifest hashes unchanged (090606 `BB9F454E…`, 092842 `5C450BA1…`, 095124 `2BC88E4A…`); no unintended deletions; working tree clean except this SUMMARY (committed with it). STATE.md/ROADMAP.md untouched (orchestrator-owned). Task 3 human-verify APPROVED by the maintainer on 2026-12-06 (resume signal "approved") — plan complete.
