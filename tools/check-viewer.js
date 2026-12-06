@@ -206,6 +206,7 @@ const PBF_TOKENS = [
   `require(${SQ}pbf${SQ})`, `require(${DQ}pbf${DQ})`,
 ];
 const TILEJSON_TOKEN = 'https://tiles.' + 'openfreemap.org/planet';
+const DOM_SINK_TOKENS = ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write'];
 
 function countOccurrences(text, needle) {
   if (!needle) return 0;
@@ -233,6 +234,21 @@ function scanViewerText(text) {
   if (text.includes(TILEJSON_TOKEN)) violations.push('hosted tile index URL');
   const stripped = text.split(COPYRIGHT_URL).join('');
   if (/https?:\/\//.test(stripped)) violations.push('external URL outside the attribution allowlist');
+  // WR-07: websocket schemes and protocol-relative references carry no
+  // http(s) literal, so the scheme test above misses them.
+  if (/\bwss?:\/\//i.test(stripped)) violations.push('websocket URL scheme outside the attribution allowlist');
+  if (/(?:src|href)\s*=\s*['"]\/\//i.test(stripped) || /(?:src|href)\s*=\s*\/\//i.test(stripped)) {
+    violations.push('protocol-relative URL in src/href attribute');
+  }
+  if (/['"`]\/\//.test(stripped)) violations.push('protocol-relative URL literal');
+  if (/\bWebSocket\s*\(/.test(text) || /\bXMLHttpRequest\b/.test(text)) {
+    violations.push('socket/XHR network constructor');
+  }
+  // IN-04: DOM HTML sinks would turn pin/road data into markup; the
+  // viewer writes only through textContent by contract.
+  for (const tok of DOM_SINK_TOKENS) {
+    if (text.includes(tok)) violations.push(`DOM HTML sink token (${tok})`);
+  }
   return violations;
 }
 
@@ -284,27 +300,74 @@ function constStringLiteral(src, name) {
 }
 
 // Fetch-argument resolution, shared by the default run and --self-check
-// fixtures (plan 15-05): every fetch( argument must resolve — through its
-// const definition when it is a bare identifier — to a same-origin /__
-// URL, and a template pin URL must start with /__extract/${. Returns the
-// violation labels plus the fetch-call count.
+// fixtures (plan 15-05, hardened WR-07): every network-call argument must
+// resolve — through its const definition when it is a bare identifier —
+// to a same-origin URL. fetch calls (including spaced, optional-chained,
+// member, and const-aliased spellings) must resolve under /__, and a
+// template pin URL must start with /__extract/${. Dynamic import, Worker,
+// importScripts, and sendBeacon arguments must resolve to same-origin
+// relative URLs (never protocol-relative or schemed). Returns the
+// violation labels plus the egress-call count.
 function fetchArgViolations(text) {
   const violations = [];
-  const fetchArgs = [...text.matchAll(/fetch\(([^)]*)\)/g)].map((m) => m[1].trim());
-  for (const arg of fetchArgs) {
-    let resolvedFetch = null;
-    if (arg.startsWith("'") || arg.startsWith('"') || arg.startsWith('`')) {
-      resolvedFetch = arg.slice(1);
-    } else if (/^[A-Za-z_$][\w$]*$/.test(arg)) {
-      resolvedFetch = constStringLiteral(text, arg);
+  let count = 0;
+  const firstArg = (raw) => {
+    let quote = null;
+    let depth = 0;
+    for (let i = 0; i < raw.length; i += 1) {
+      const c = raw[i];
+      if (quote) { if (c === quote) quote = null; continue; }
+      if (c === "'" || c === '"' || c === '`') { quote = c; continue; }
+      if (c === '(' || c === '{' || c === '[') depth += 1;
+      else if (c === ')' || c === '}' || c === ']') depth -= 1;
+      else if (c === ',' && depth === 0) return raw.slice(0, i).trim();
     }
-    if (resolvedFetch === null || !resolvedFetch.startsWith('/__')) {
-      violations.push(`fetch argument ${arg} must resolve to a same-origin /__ URL (got ${resolvedFetch})`);
-    } else if (resolvedFetch.includes('${') && !resolvedFetch.startsWith('/__extract/${')) {
+    return raw.trim();
+  };
+  const resolveArg = (raw) => {
+    const arg = firstArg(raw);
+    if (arg.startsWith("'") || arg.startsWith('"') || arg.startsWith('`')) {
+      return { arg, resolved: arg.slice(1) };
+    }
+    if (/^[A-Za-z_$][\w$]*$/.test(arg)) {
+      return { arg, resolved: constStringLiteral(text, arg) };
+    }
+    return { arg, resolved: null };
+  };
+  const checkFetchLike = (raw, label) => {
+    count += 1;
+    const { arg, resolved } = resolveArg(raw);
+    if (resolved === null || !resolved.startsWith('/__')) {
+      violations.push(`${label} argument ${arg} must resolve to a same-origin /__ URL (got ${resolved})`);
+    } else if (resolved.includes('${') && !resolved.startsWith('/__extract/${')) {
       violations.push('template pin URL must start with /__extract/${');
     }
+  };
+  const checkModuleLike = (raw, label) => {
+    count += 1;
+    const { arg, resolved } = resolveArg(raw);
+    const ok = resolved !== null
+      && !resolved.startsWith('//')
+      && !/^[a-z][a-z0-9+.-]*:/i.test(resolved)
+      && (resolved.startsWith('./') || resolved.startsWith('../') || resolved.startsWith('/'));
+    if (!ok) {
+      violations.push(`${label} argument ${arg} must resolve to a same-origin relative URL (got ${resolved})`);
+    }
+  };
+  for (const m of text.matchAll(/\bfetch\s*(?:\?\.)?\s*\(([^)]*)\)/g)) checkFetchLike(m[1], 'fetch');
+  const aliasNames = new Set();
+  for (const m of text.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:[A-Za-z_$][\w$]*\s*\.\s*)?fetch\b/g)) {
+    aliasNames.add(m[1]);
   }
-  return { violations, count: fetchArgs.length };
+  for (const alias of aliasNames) {
+    const aliasRe = new RegExp('\\b' + alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*\\(([^)]*)\\)', 'g');
+    for (const m of text.matchAll(aliasRe)) checkFetchLike(m[1], `fetch alias ${alias}`);
+  }
+  for (const m of text.matchAll(/\bimport\s*\(([^)]*)\)/g)) checkModuleLike(m[1], 'dynamic import');
+  for (const m of text.matchAll(/\bWorker\s*\(([^)]*)\)/g)) checkModuleLike(m[1], 'Worker');
+  for (const m of text.matchAll(/\bimportScripts\s*\(([^)]*)\)/g)) checkModuleLike(m[1], 'importScripts');
+  for (const m of text.matchAll(/\bsendBeacon\s*\(([^)]*)\)/g)) checkModuleLike(m[1], 'sendBeacon');
+  return { violations, count };
 }
 
 // Attribution allowlist accounting, shared by the default run and
@@ -484,6 +547,34 @@ async function main() {
       const localFetchFixture = "const U = '/__extract/active.json'; fetch(U);";
       expect(fetchArgViolations(localFetchFixture).violations.length === 0, 'zero-network-scan-self-check',
         'same-origin fetch fixture must pass fetch-argument resolution');
+      // WR-07 hardened fixtures: protocol-relative references, websocket
+      // schemes, spaced/aliased fetch spellings, and dynamic module egress
+      // must each be detected; a spaced same-origin fetch must pass.
+      const protoRelFixture = '<script src="//evil.example.invalid/x.js"></script>';
+      expect(scanViewerText(protoRelFixture).length > 0, 'zero-network-scan-self-check',
+        'protocol-relative script-src fixture must be detected by the token scan');
+      const wssFixture = "const s = 'wss://example.invalid/socket';";
+      expect(scanViewerText(wssFixture).length > 0, 'zero-network-scan-self-check',
+        'websocket-scheme fixture must be detected by the token scan');
+      const spacedFetchFixture = "fetch ('https://example.invalid/data.json');";
+      expect(fetchArgViolations(spacedFetchFixture).violations.length > 0, 'zero-network-scan-self-check',
+        'spaced external fetch fixture must be detected');
+      const spacedLocalFixture = "fetch ('/__extract/active.json');";
+      expect(fetchArgViolations(spacedLocalFixture).violations.length === 0, 'zero-network-scan-self-check',
+        'spaced same-origin fetch fixture must pass fetch-argument resolution');
+      const dynImportFixture = "import('//example.invalid/x.js');";
+      expect(fetchArgViolations(dynImportFixture).violations.length > 0, 'zero-network-scan-self-check',
+        'dynamic-import external fixture must be detected');
+      const workerFixture = "new Worker('https://example.invalid/w.js');";
+      expect(fetchArgViolations(workerFixture).violations.length > 0, 'zero-network-scan-self-check',
+        'Worker external fixture must be detected');
+      const aliasFetchFixture = "const f = fetch; f('https://example.invalid/data.json');";
+      expect(fetchArgViolations(aliasFetchFixture).violations.length > 0, 'zero-network-scan-self-check',
+        'aliased-fetch external fixture must be detected');
+      // IN-04: a DOM HTML sink string must be detected by the token scan.
+      const sinkFixture = "el.innerHTML = value;";
+      expect(scanViewerText(sinkFixture).length > 0, 'zero-network-scan-self-check',
+        'DOM-sink fixture must be detected by the token scan');
       mark('zero-network-scan-self-check', before);
 
       // honestyPct denominator guard (Advisory 7, T-15-17): extract the
@@ -1062,6 +1153,9 @@ async function main() {
       expect(countOccurrences(appText, COPYRIGHT_URL) + countOccurrences(htmlText, COPYRIGHT_URL) === 1, 'attribution',
         'copyright URL must occur exactly once across first-party files');
       expect(appText.includes('customAttribution'), 'attribution', 'customAttribution must be configured in app.js');
+      const exactAttribution = "customAttribution: '<a href=\"" + COPYRIGHT_URL + "\">© OpenStreetMap contributors (ODbL)</a>'";
+      expect(appText.includes(exactAttribution), 'attribution',
+        'exact static customAttribution literal must be present verbatim (IN-04)');
       mark('attribution', before);
     }
   } finally {
