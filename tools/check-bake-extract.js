@@ -11,8 +11,12 @@
 // bake verb; the TileJSON URL appears only in the bake verb). Plan 14-03 adds:
 // dissolve stitch assertions, four-detector scan fixtures, the forced-PBF
 // fixture spawn with frozen-schema identity, fail-closed/warn-band validity
-// thresholds, and recorded artifact-scan consistency vs the active manifest.
-// Usage: node tools/check-bake-extract.js
+// thresholds, and recorded artifact-scan consistency vs the active manifest. Plan 14-05 adds:
+// projection-factor recompute, exact census-sum identities, synthetic-pin
+// height/width lock equality plus synthetic banner present/absent proof, and
+// --final-pin gating of the active-pin lock assertions (deferred-final-pin
+// without the flag, hard-fail with it).
+// Usage: node tools/check-bake-extract.js [--final-pin]
 // Exit codes: 0 pass, 1 a check failed, 2 harness error.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -20,6 +24,27 @@ const crypto = require('node:crypto');
 const process = require('node:process');
 const { spawnSync } = require('node:child_process');
 const { bakeFromFeatures } = require('../toolkit/lib/bake-extract.js');
+const { metresPerDegree, EARTH_R } = require('../toolkit/lib/geo/project.js');
+const { DEFAULT_HEIGHT_M, CLAMP, LEVELS_FACTOR_M } = require('../toolkit/lib/geo/heights.js');
+const { WIDTH_TABLE } = require('../toolkit/lib/geo/widths.js');
+
+const FINAL_PIN = process.argv.includes('--final-pin');
+
+function deepEqual(a, b) {
+  if (a === b) return true;
+  if (typeof a !== typeof b || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((v, i) => deepEqual(v, b[i]));
+  }
+  if (typeof a === 'object') {
+    const ka = Object.keys(a).sort();
+    const kb = Object.keys(b).sort();
+    if (ka.length !== kb.length) return false;
+    return ka.every((k, i) => k === kb[i] && deepEqual(a[k], b[k]));
+  }
+  return false;
+}
 
 const REPO = path.resolve(__dirname, '..');
 const failures = [];
@@ -423,6 +448,79 @@ async function main() {
     }
     mark('validity-thresholds', before);
 
+    // Synthetic-pin lock equality (14-05 T1): the fixture pin baked by the
+    // current code carries the census-locked heightResolver and WIDTH_TABLE
+    // from the shared tail, so both deep-equal the geo module exports here.
+    // The active pin predates the 14-04 locks; its versions of these checks
+    // are gated behind --final-pin (see final-pin-locks below).
+    before = failures.length;
+    if (synthManifest) {
+      const hr = synthManifest.heightResolver || {};
+      expect(hr.defaultM === DEFAULT_HEIGHT_M, 'synthetic-locks',
+        `synthetic manifest heightResolver.defaultM must equal heights.js DEFAULT_HEIGHT_M ${DEFAULT_HEIGHT_M} (got ${hr.defaultM})`);
+      expect(deepEqual(hr.clamp, CLAMP), 'synthetic-locks',
+        `synthetic manifest heightResolver.clamp must deep-equal heights.js CLAMP ${JSON.stringify(CLAMP)} (got ${JSON.stringify(hr.clamp)})`);
+      expect(hr.levelsFactorM === LEVELS_FACTOR_M, 'synthetic-locks',
+        `synthetic manifest heightResolver.levelsFactorM must equal heights.js LEVELS_FACTOR_M ${LEVELS_FACTOR_M} (got ${hr.levelsFactorM})`);
+      expect(deepEqual(synthManifest.widthTable, WIDTH_TABLE), 'synthetic-locks',
+        'synthetic manifest widthTable must deep-equal widths.js WIDTH_TABLE');
+    } else {
+      expect(false, 'synthetic-locks', 'synthetic manifest missing — height/width lock equality cannot be asserted');
+    }
+    mark('synthetic-locks', before);
+
+    // Fallback banner iff (14-05 T1, synthetic pins only): an all-5 m tile
+    // fixture pin must render the banner and an all-25 m fixture pin must
+    // not. The active 14-03 pin COVERAGE predates this finalization, so the
+    // active-pin banner iff is gated behind --final-pin below.
+    before = failures.length;
+    if (scratchRoot) {
+      const bannerBuilding = (id, rh, lon0, lat0) => ({
+        type: 'Feature',
+        properties: { kind: 'building', osm_id: id, render_height: rh, render_min_height: 0 },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [[
+            [lon0, lat0], [lon0 + 0.001, lat0], [lon0 + 0.001, lat0 + 0.001], [lon0, lat0 + 0.001], [lon0, lat0],
+          ]],
+        },
+      });
+      const banner5 = await bakeFromFeatures([
+        bannerBuilding(990201, 5, 101.680, 2.933),
+        bannerBuilding(990202, 5, 101.682, 2.935),
+      ], {
+        ...scanOptsBase,
+        outDir: path.join(scratchRoot, 'banner5-extract'),
+        pin: 'banner5-pin',
+        pathTaken: 'pbf',
+      });
+      expect(banner5 !== null && banner5.ok === true, 'synthetic-banner',
+        `all-render_height-5 synthetic bake must succeed (got ${JSON.stringify(banner5 && banner5.error)})`);
+      const banner5Cov = readTextSafe(path.join(scratchRoot, 'banner5-extract', 'banner5-pin', 'COVERAGE.md'));
+      expect(banner5Cov !== null && banner5Cov.includes('Fallback-dominant skyline:'), 'synthetic-banner',
+        'all-render_height-5 COVERAGE.md must contain the Fallback-dominant skyline banner (share 1.0 over 0.7)');
+      const banner25 = await bakeFromFeatures([
+        bannerBuilding(990203, 25, 101.680, 2.933),
+        bannerBuilding(990204, 25, 101.682, 2.935),
+      ], {
+        ...scanOptsBase,
+        outDir: path.join(scratchRoot, 'banner25-extract'),
+        pin: 'banner25-pin',
+        pathTaken: 'pbf',
+      });
+      expect(banner25 !== null && banner25.ok === true, 'synthetic-banner',
+        `all-render_height-25 synthetic bake must succeed (got ${JSON.stringify(banner25 && banner25.error)})`);
+      const banner25Cov = readTextSafe(path.join(scratchRoot, 'banner25-extract', 'banner25-pin', 'COVERAGE.md'));
+      expect(banner25Cov !== null && !banner25Cov.includes('Fallback-dominant skyline:'), 'synthetic-banner',
+        'all-render_height-25 COVERAGE.md must not contain the Fallback-dominant skyline banner (share 0)');
+      const bakeSrcNow = readTextSafe(path.join(REPO, 'toolkit/lib/bake-extract.js'));
+      expect(bakeSrcNow !== null && bakeSrcNow.includes('Fallback-dominant skyline:') && bakeSrcNow.includes('> 0.7'),
+        'synthetic-banner', 'renderCoverage in bake-extract.js must carry the banner literal computed from counts with threshold 0.7');
+    } else {
+      expect(false, 'synthetic-banner', 'scratch root missing — synthetic banner assertions cannot run');
+    }
+    mark('synthetic-banner', before);
+
     // Live pin resolution (shared by the remaining sections).
     const extractRoot = path.join(REPO, 'mods/putrajaya_test/extract');
     const active = readJsonSafe(path.join(extractRoot, 'active.json'));
@@ -445,6 +543,55 @@ async function main() {
         'manifest-fields', `${label} manifest thresholds must equal {artifactTolerancePct:1, droppedFailPct:2, droppedWarnPct:0.5}`);
     }
     mark('manifest-fields', before);
+
+    // Projection factors recomputed from geo/project.js (14-05 T1).
+    before = failures.length;
+    for (const [label, man] of [['synthetic', synthManifest], ['live', liveManifest]]) {
+      if (!man) {
+        expect(false, 'projection-factors', `${label} manifest missing — projection factors cannot be asserted`);
+        continue;
+      }
+      const proj = man.projection || {};
+      const expected = metresPerDegree(man.origin ? man.origin.lat0 : NaN);
+      expect(proj.R === 6371008.8 && proj.R === EARTH_R, 'projection-factors',
+        `${label} manifest projection.R must equal 6371008.8 (got ${proj.R})`);
+      expect(typeof proj.mPerDegLat === 'number' && Math.abs(proj.mPerDegLat - expected.lat) <= 0.01, 'projection-factors',
+        `${label} manifest projection.mPerDegLat ${proj.mPerDegLat} must be within 0.01 of metresPerDegree(origin.lat0).lat ${expected.lat}`);
+      expect(typeof proj.mPerDegLon === 'number' && Math.abs(proj.mPerDegLon - expected.lon) <= 0.01, 'projection-factors',
+        `${label} manifest projection.mPerDegLon ${proj.mPerDegLon} must be within 0.01 of metresPerDegree(origin.lat0).lon ${expected.lon}`);
+    }
+    mark('projection-factors', before);
+
+    // Census sums (14-05 T1): road-class values sum to total roads, the five
+    // height buckets sum exactly to buildings (quarantined/clamped are
+    // overlays outside the sum), surviving validity ok+repaired equals
+    // buildings (dropped footprints are pre-validity exclusions, so
+    // ok+repaired+dropped equals buildings+dropped), and clipped-at-edge
+    // counts are non-negative integers.
+    before = failures.length;
+    for (const [label, man] of [['synthetic', synthManifest], ['live', liveManifest]]) {
+      if (!man || !man.counts) {
+        expect(false, 'census-sums', `${label} manifest counts missing — census sums cannot be asserted`);
+        continue;
+      }
+      const c = man.counts;
+      const classSum = Object.values(c.roadsByClass || {}).reduce((s, n) => s + n, 0);
+      expect(classSum === c.roads, 'census-sums',
+        `${label} roadsByClass values must sum to counts.roads ${c.roads} (got ${classSum})`);
+      const h = c.heights || {};
+      const bucketSum = (h.tileCertain || 0) + (h.tileSuspectDefault5m || 0) + (h.measured || 0) + (h.levels || 0) + (h.default || 0);
+      expect(bucketSum === c.buildings, 'census-sums',
+        `${label} height buckets tileCertain+tileSuspectDefault5m+measured+levels+default must equal counts.buildings ${c.buildings} (got ${bucketSum})`);
+      const v = c.validity || {};
+      expect((v.ok || 0) + (v.repaired || 0) === c.buildings, 'census-sums',
+        `${label} validity ok+repaired must equal surviving counts.buildings ${c.buildings} (got ${(v.ok || 0) + (v.repaired || 0)}; dropped ${v.dropped} are pre-validity exclusions)`);
+      const clipped = c.clippedAtBboxEdge || {};
+      expect(Number.isInteger(clipped.buildings) && clipped.buildings >= 0, 'census-sums',
+        `${label} clippedAtBboxEdge.buildings must be a non-negative integer (got ${clipped.buildings})`);
+      expect(Number.isInteger(clipped.roads) && clipped.roads >= 0, 'census-sums',
+        `${label} clippedAtBboxEdge.roads must be a non-negative integer (got ${clipped.roads})`);
+    }
+    mark('census-sums', before);
 
     // No silent overwrite: a second bake to the same explicit pin fails and
     // leaves the existing pin byte-identical.
@@ -506,6 +653,20 @@ async function main() {
     }
     mark('tile-sha256-recompute', before);
 
+    // featuresSha256 recomputes from the live pin features.geojson bytes.
+    before = failures.length;
+    if (liveManifest && livePinDir) {
+      const featPath = path.join(livePinDir, 'features.geojson');
+      expect(fs.existsSync(featPath), 'features-sha256', 'live pin features.geojson must exist');
+      if (fs.existsSync(featPath)) {
+        expect(sha256Hex(fs.readFileSync(featPath)) === liveManifest.featuresSha256, 'features-sha256',
+          'live features.geojson bytes must hash to manifest.featuresSha256');
+      }
+    } else {
+      expect(false, 'features-sha256', 'live manifest missing — features hash cannot be recomputed');
+    }
+    mark('features-sha256', before);
+
     // Active pointer integrity.
     before = failures.length;
     if (active && liveManifest && liveManifestPath) {
@@ -565,11 +726,65 @@ async function main() {
       if (covText !== null && liveManifest.counts) {
         expect(covText.includes(String(liveManifest.counts.buildings)), 'coverage-from-counts',
           `COVERAGE.md must contain the buildings count (${liveManifest.counts.buildings}) rendered from manifest.counts`);
+        expect(covText.includes(String(liveManifest.counts.roads)), 'coverage-from-counts',
+          `COVERAGE.md must contain the roads count (${liveManifest.counts.roads}) rendered from manifest.counts`);
+        expect(covText.includes(String(Math.round(liveManifest.counts.waterAreaM2))), 'coverage-from-counts',
+          `COVERAGE.md must contain the waterAreaM2 integer (${Math.round(liveManifest.counts.waterAreaM2)}) rendered from manifest.counts`);
+        expect(covText.includes(String(liveManifest.pathTaken)), 'coverage-from-counts',
+          `COVERAGE.md must contain the pathTaken string (${liveManifest.pathTaken})`);
+        expect(covText.includes('© OpenStreetMap contributors'), 'coverage-from-counts',
+          'COVERAGE.md must contain the exact OSM contributors copyright string');
       }
     } else {
       expect(false, 'coverage-from-counts', 'live manifest missing — coverage cannot be asserted');
     }
     mark('coverage-from-counts', before);
+
+    // Final-pin active-pin locks (14-05 T1/T2): without --final-pin the
+    // heightResolver, widthTable, and banner-iff assertions against the
+    // active pin report deferred-final-pin and never fail the verdict (the
+    // pre-final active pin predates the 14-04 locks). With --final-pin they
+    // run against the active pin and hard-fail on any mismatch.
+    {
+      let fpBefore = failures.length;
+      if (FINAL_PIN) {
+        if (liveManifest) {
+          const hr = liveManifest.heightResolver || {};
+          expect(hr.defaultM === DEFAULT_HEIGHT_M && deepEqual(hr.clamp, CLAMP) && hr.levelsFactorM === LEVELS_FACTOR_M,
+            'final-pin-height-resolver',
+            `final pin heightResolver must equal heights.js exports (defaultM ${DEFAULT_HEIGHT_M}, clamp ${JSON.stringify(CLAMP)}, levelsFactorM ${LEVELS_FACTOR_M})`);
+        } else {
+          expect(false, 'final-pin-height-resolver', 'live manifest missing — final-pin heightResolver cannot be asserted');
+        }
+      }
+      checks['final-pin-height-resolver'] = FINAL_PIN ? (failures.length === fpBefore && !!liveManifest) : 'deferred-final-pin';
+      fpBefore = failures.length;
+      if (FINAL_PIN) {
+        if (liveManifest) {
+          expect(deepEqual(liveManifest.widthTable, WIDTH_TABLE), 'final-pin-width-table',
+            'final pin widthTable must deep-equal widths.js WIDTH_TABLE');
+        } else {
+          expect(false, 'final-pin-width-table', 'live manifest missing — final-pin widthTable cannot be asserted');
+        }
+      }
+      checks['final-pin-width-table'] = FINAL_PIN ? (failures.length === fpBefore && !!liveManifest) : 'deferred-final-pin';
+      fpBefore = failures.length;
+      if (FINAL_PIN) {
+        if (liveManifest && liveManifest.counts && livePinDir) {
+          const covNow = readTextSafe(path.join(livePinDir, 'COVERAGE.md'));
+          const hc = liveManifest.counts.heights || {};
+          const share = liveManifest.counts.buildings > 0
+            ? ((hc.default || 0) + (hc.tileSuspectDefault5m || 0)) / liveManifest.counts.buildings
+            : 0;
+          const bannerPresent = covNow !== null && covNow.includes('Fallback-dominant skyline:');
+          expect(covNow !== null && bannerPresent === (share > 0.7), 'final-pin-banner',
+            `final pin banner must be present iff fallback share over 0.7 (share ${(share * 100).toFixed(1)}%, banner present ${bannerPresent})`);
+        } else {
+          expect(false, 'final-pin-banner', 'live manifest or COVERAGE.md missing — final-pin banner iff cannot be asserted');
+        }
+      }
+      checks['final-pin-banner'] = FINAL_PIN ? (failures.length === fpBefore && !!liveManifest) : 'deferred-final-pin';
+    }
 
     // Recorded artifact scan (14-03 T3): the phase-dir artifact must exist,
     // carry the full scan shape plus live prerequisites, and — when recorded

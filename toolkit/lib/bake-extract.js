@@ -1154,6 +1154,7 @@ function renderCoverage(manifest) {
   const lines = [];
   lines.push(`# Putrajaya Extract Coverage — ${manifest.pin}`);
   lines.push('');
+  lines.push(`- Pin: ${manifest.pin}`);
   lines.push(`- Source: ${manifest.source} (pathTaken: ${manifest.pathTaken})`);
   lines.push(`- TileJSON version: ${manifest.tilejsonVersion} (segment: ${manifest.tileVersionSegment})`);
   lines.push(`- Fetched at: ${manifest.fetchedAt}`);
@@ -1188,25 +1189,30 @@ function renderCoverage(manifest) {
   lines.push('## Buildings and heights');
   lines.push('');
   lines.push(`- Buildings: ${c.buildings}`);
-  lines.push(`- Hide-3D buildings: ${c.hide3dBuildings}`);
   lines.push(`- Heights measured: ${c.heights.measured}, levels: ${c.heights.levels}, default: ${c.heights.default}`);
   lines.push(`- Heights tileCertain: ${c.heights.tileCertain}, tileSuspectDefault5m: ${c.heights.tileSuspectDefault5m}`);
   lines.push(`- Heights quarantined: ${c.heights.quarantined}, clamped: ${c.heights.clamped}`);
   if (c.buildings > 0) {
-    const fallbackPct = ((c.heights.default + c.heights.tileSuspectDefault5m) / c.buildings) * 100;
-    if (fallbackPct > 70) {
-      lines.push(`- Fallback-dominant skyline: ≈${Math.round(fallbackPct)}% of buildings use the tile 5 m default or locked fallback — downstream skyline claims must declare this`);
+    const fallbackShare = (c.heights.default + c.heights.tileSuspectDefault5m) / c.buildings;
+    if (fallbackShare > 0.7) {
+      lines.push(`- Fallback-dominant skyline: ${(fallbackShare * 100).toFixed(1)}% of buildings use the tile 5 m default or locked fallback — downstream skyline claims must declare this`);
     }
   }
+  lines.push(`- Hide-3D buildings: ${c.hide3dBuildings}`);
   lines.push('- Height histogram (top render_height values):');
   for (const [v, n] of c.heights.histogramTop) lines.push(`  - ${v} m: ${n}`);
   lines.push('');
   lines.push('## Validity');
   lines.push('');
   lines.push(`- ok: ${c.validity.ok}, repaired: ${c.validity.repaired}, windingFixed: ${c.validity.windingFixed}, dedupedPoints: ${c.validity.dedupedPoints}, holesDropped: ${c.validity.holesDropped}, multipolygonFeatures: ${c.validity.multipolygonFeatures}`);
-  lines.push(`- Dropped: ${c.validity.dropped} (${c.validity.droppedPct}%) — thresholds: warn band ${manifest.thresholds.droppedWarnPct}% to ${manifest.thresholds.droppedFailPct}%, bake fails closed above droppedFailPct ${manifest.thresholds.droppedFailPct}% with no pin written`);
+  lines.push(`- Dropped: ${c.validity.dropped} (${c.validity.droppedPct.toFixed(2)}%) — thresholds: warn band ${manifest.thresholds.droppedWarnPct}% to ${manifest.thresholds.droppedFailPct}%, bake fails closed above droppedFailPct ${manifest.thresholds.droppedFailPct}% with no pin written`);
+  const thresholdOutcome = c.validity.droppedPct > manifest.thresholds.droppedFailPct
+    ? 'fail-closed-not-written'
+    : (c.validity.droppedPct >= manifest.thresholds.droppedWarnPct ? 'warn' : 'pass');
+  lines.push(`- Validity threshold outcome for droppedPct ${c.validity.droppedPct.toFixed(2)}%: ${thresholdOutcome}`);
+  lines.push(`- Dropped ids sample: ${c.validity.droppedIdsSample && c.validity.droppedIdsSample.length ? c.validity.droppedIdsSample.join(', ') : 'none'}`);
   if (c.validity.droppedPct >= manifest.thresholds.droppedWarnPct && c.validity.droppedPct <= manifest.thresholds.droppedFailPct) {
-    lines.push(`- Validity threshold banner: droppedPct ${c.validity.droppedPct}% is inside the warn band up to the droppedFailPct threshold — pin written with warnings`);
+    lines.push(`- Validity threshold banner: droppedPct ${c.validity.droppedPct.toFixed(2)}% is inside the warn band up to the droppedFailPct threshold — pin written with warnings`);
   }
   lines.push(`- Dissolve: duplicatesRemoved ${c.dissolve.duplicatesRemoved}, stitched ${c.dissolve.stitched}, residualSplits ${c.dissolve.residualSplits}, polygonRoadsNormalized ${c.dissolve.polygonRoadsNormalized}`);
   lines.push('');
@@ -1218,7 +1224,7 @@ function renderCoverage(manifest) {
   lines.push('## Water');
   lines.push('');
   lines.push(`- Water features: ${c.water}`);
-  lines.push(`- Water area: ${c.waterAreaM2} m2`);
+  lines.push(`- Water area: ${Math.round(c.waterAreaM2)} m2`);
   lines.push('');
   lines.push('## Attribution');
   lines.push('');
@@ -1977,4 +1983,4 @@ async function bakeExtract(flags, pos) {
   });
 }
 
-module.exports = { bakeExtract, bakeFromFeatures, USAGE };
+module.exports = { bakeExtract, bakeFromFeatures, renderCoverage, USAGE };

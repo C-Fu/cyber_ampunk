@@ -54,6 +54,22 @@ if (!pfb.ok || pfb.obj.ok !== false || pfb.obj.verb !== 'forma-build' || fb.exit
   failures++;
 }
 
+// bake-extract (14-05): no args is a usage error naming stage args; a
+// --redecode to a missing directory must exit 1 in the redecode/args stage.
+const bk = run(['bake-extract']);
+const pbk = assertOneJson(bk.stdout);
+if (!pbk.ok || pbk.obj.ok !== false || pbk.obj.verb !== 'bake-extract' || pbk.obj.stage !== 'args' || bk.exit !== 1) {
+  console.log('FAIL: bake-extract (no args) — must be ok:false + verb:bake-extract + stage:args + exit 1', bk.exit);
+  failures++;
+}
+
+const brd = run(['bake-extract', '--redecode', 'mods/putrajaya_test/extract/does-not-exist-14-05']);
+const pbrd = assertOneJson(brd.stdout);
+if (!pbrd.ok || pbrd.obj.ok !== false || pbrd.obj.verb !== 'bake-extract' || brd.exit !== 1 || !(pbrd.obj.stage === 'redecode' || pbrd.obj.stage === 'args')) {
+  console.log('FAIL: bake-extract --redecode missing dir — must be ok:false + stage redecode/args + exit 1', brd.exit, pbrd.obj && pbrd.obj.stage);
+  failures++;
+}
+
 const ok = failures === 0;
 console.log(JSON.stringify({ ok, verdict: ok ? 'PASS' : 'FAIL', failures }));
 process.exit(ok ? 0 : 1);
