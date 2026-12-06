@@ -14,7 +14,10 @@
   "containmentRemoved": 206,
   "pathDecision": "pbf",
   "tolerancePct": 1,
-  "recordedFromPin": "2026-12-06T095124Z__pbf",
+  "recordedFromPin": "2026-12-06T101444Z__pbf",
+  "supersedes": [
+    "2026-12-06T095124Z__pbf"
+  ],
   "recordedAt": "2026-12-06T09:52:10.658Z",
   "prerequisites": {
     "osmiumVersion": "osmium version 1.19.1",
