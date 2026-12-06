@@ -925,6 +925,31 @@ function staticContract(html, build, entry) {
         rec.recover.styled = styled;
         mark(`${key}.recover.gameStylesheetApplied`, !!styled && styled.link === true && /index-EZerhYt4\.css/.test(styled.href || '') && styled.sheet === true, JSON.stringify(styled));
         mark(`${key}.recover.canvasCoversViewport`, !!styled && styled.cw >= styled.vw * 0.9 && styled.ch >= styled.vh * 0.9, JSON.stringify(styled));
+        // Resize refit (2026-12-06 browser report): the bundle registers its
+        // resize handler late in boot, so a resize during loading left the
+        // canvas at its boot size forever. The loader shim re-dispatches
+        // resize until sizes agree. Prove it on the first viewport only:
+        // grow the window and require the canvas to follow.
+        if (i === 0) {
+          await page.setViewportSize({ width: 1920, height: 900 }).catch(() => {});
+          // The bundle handler registers late in boot; the shim re-dispatches
+          // resize every 500ms, so poll for the refit rather than sleeping.
+          await page.waitForFunction(() => {
+            const c = document.querySelector('canvas');
+            if (!c) return false;
+            const r = c.getBoundingClientRect();
+            return r.width >= window.innerWidth * 0.9 && r.height >= window.innerHeight * 0.9;
+          }, null, { timeout: 45000 }).catch(() => {});
+          await page.waitForTimeout(400);
+          const resized = await page.evaluate(() => {
+            const c = document.querySelector('canvas');
+            const r = c ? c.getBoundingClientRect() : null;
+            return { cw: r ? r.width : 0, ch: r ? r.height : 0, vw: window.innerWidth, vh: window.innerHeight };
+          }).catch(() => null);
+          rec.recover.resized = resized;
+          mark(`${key}.recover.canvasRefitsOnResize`, !!resized && resized.cw >= resized.vw * 0.9 && resized.ch >= resized.vh * 0.9, JSON.stringify(resized));
+          await page.setViewportSize({ width: rec.viewportW || 1280, height: rec.viewportH || 720 }).catch(() => {});
+        }
       } finally {
         rec.pageErrors = pageErrors;
         await page.close().catch(() => {});

@@ -737,10 +737,36 @@
           document.head.appendChild(link);
         }
 
+        // Resize shim: the bundle registers its window-resize handler only late
+        // in boot (after the world is built), so a resize during loading —
+        // e.g. maximizing a snapped half-window — is missed forever and the
+        // renderer canvas keeps its boot size (game squeezed into part of the
+        // window, HUD at full width). Until the canvas size matches the
+        // window, re-dispatch resize; once the bundle handler is registered
+        // the next dispatch refits it properly via renderer.setSize.
+        var resizeShimStarted = false;
+        function startResizeShim() {
+          if (resizeShimStarted) return;
+          resizeShimStarted = true;
+          setInterval(function () {
+            var cs = document.querySelectorAll('canvas');
+            for (var i = 0; i < cs.length; i++) {
+              var w = cs[i].style && cs[i].style.width;
+              if (w && /^\d+px$/.test(w) && parseInt(w, 10) >= 300) {
+                if (w !== window.innerWidth + 'px' || cs[i].style.height !== window.innerHeight + 'px') {
+                  try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+                }
+                break;
+              }
+            }
+          }, 500);
+        }
+
         function importOnce() {
           if (handoffDone) return;
           if (document.getElementById('boot-module')) return;
           loadGameStylesheet();
+          startResizeShim();
           var el = document.createElement('script');
           el.id = 'boot-module';
           el.type = 'module';
