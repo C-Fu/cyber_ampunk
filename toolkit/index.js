@@ -15,7 +15,10 @@ const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'
 const FLAGS_WITH_VALUE = new Set(['--port', '--host', '--map', '--scenario', '--map-name', '--from', '--settle', '--only', '--mod', '--build-dir', '--seconds', '--ceiling',
   // forma-build (TOOL-02): every verb flag that consumes a following token is listed
   // here, so `--out builds/x` can never be read as the <script> positional (T-12-01).
-  '--out', '--name', '--lod1', '--mode', '--matid', '--validator-bin', '--entries']);
+  '--out', '--name', '--lod1', '--mode', '--matid', '--validator-bin', '--entries',
+  // bake-extract (BAKE-01): --center/--bbox/--redecode take values (WR-01); --out is
+  // already registered above and must not be duplicated. --force-pbf stays boolean.
+  '--center', '--bbox', '--redecode']);
 function splitArgs(argv) {
   const flags = {};
   const pos = [];
@@ -58,10 +61,15 @@ const { verify } = require('./lib/verify.js');
 const { doctor } = require('./lib/doctor.js');
 const { lintGlb, selftest: lintSelftest } = require('./lib/lintglb.js');
 const { formaBuild, USAGE: FORMA_BUILD_USAGE } = require('./lib/forma-build.js');
+const { bakeExtract, USAGE: BAKE_USAGE } = require('./lib/bake-extract.js');
 
 // forma-build: async (regex-gen + lintglb + optional validator), one JSON on stdout.
 verbs['forma-build'] = (args) => formaBuild(args.flags, args.pos);
 verbs['forma-build'].usage = FORMA_BUILD_USAGE;
+
+// bake-extract: async (network fetch stage confined to this verb), offline --redecode.
+verbs['bake-extract'] = (args) => bakeExtract(args.flags, args.pos);
+verbs['bake-extract'].usage = BAKE_USAGE;
 
 verbs.doctor = () => doctor();
 verbs.lintglb = (args) => {

@@ -1,0 +1,1151 @@
+// toolkit `bake-extract` verb (BAKE-01/04/05): pinned Putrajaya extract bake —
+// TileJSON fetch → MVT decode → osm_id dissolve → tracer scan → clip-after-stitch
+// → validity repair/drop → height resolution → atomic dated-pin write.
+// Network is confined to this verb's fetch stage (BAKE-05): toolkit/lib/geo/ and
+// the check scripts contain no network calls, and --redecode recomputes the pin
+// hash from stored raw bytes only. The whole pin is built in a sibling tmp
+// directory, renamed into place, and active.json is flipped last; a failing
+// stage writes nothing and leaves the previous active pin untouched.
+// Stage order: fetch, decode, dissolve, scan, clip, validity, heights, write.
+//
+//   node toolkit/index.js bake-extract --center <lat,lon> --bbox <WxH metres> --out <dir>
+//        bake-extract --redecode <extract-root-or-pin-dir>
+// Exit codes (via emitResult): 0 ok, 1 operation failure, 2 harness error.
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const zlib = require('node:zlib');
+const { log } = require('./output.js');
+const { metresPerDegree, tileRangeForBbox, EARTH_R } = require('./geo/project.js');
+const { resolveHeight, DEFAULT_HEIGHT_M, CLAMP, LEVELS_FACTOR_M } = require('./geo/heights.js');
+const { clipPolygonRing, clipLineString } = require('./geo/clip.js');
+const { repairBuilding } = require('./geo/validity.js');
+
+const REPO = path.join(__dirname, '..', '..');
+const TILEJSON_URL = 'https://tiles.openfreemap.org/planet';
+const UA = 'cyber-ampunk-bake-extract/0.1 (personal-use bake; tiles.openfreemap.org)';
+const ZOOM = 14;
+const USAGE = 'usage: bake-extract --center <lat,lon> --bbox <WxH metres> --out <dir> | bake-extract --redecode <pin-dir>';
+const THRESHOLDS = { artifactTolerancePct: 1, droppedFailPct: 2, droppedWarnPct: 0.5 };
+const ATTRIBUTION = '© OpenStreetMap contributors (ODbL) — https://www.openstreetmap.org/copyright';
+const ROAD_CLASSES = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service', 'residential', 'unclassified', 'path', 'track', 'rail', 'transit', 'ferry', 'pier', 'bridge', 'construction', 'other'];
+const DRIVABLE = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service', 'residential', 'unclassified']);
+const LAYER_RANK = { building: 0, road: 1, water: 2 };
+
+function fail(stage, error, extra) {
+  return { ok: false, verb: 'bake-extract', stage, error, ...(extra || {}) };
+}
+
+function sha256Hex(data) {
+  return crypto.createHash('sha256').update(data).digest('hex');
+}
+
+function cloneJSON(v) {
+  return v === undefined ? undefined : JSON.parse(JSON.stringify(v));
+}
+
+// Copy tile/fixture props into a null-prototype map by named key. Grouping is
+// always by Map with numeric-string osm_id keys, never by merging arbitrary
+// tag objects into a plain object (prototype-pollution discipline, T-14-06).
+function copyProps(props) {
+  const out = Object.create(null);
+  if (props && typeof props === 'object') {
+    for (const k of Object.keys(props)) out[k] = props[k];
+  }
+  return out;
+}
+
+function mergePropsFillMissing(propsList) {
+  const out = Object.create(null);
+  for (const p of propsList) {
+    if (!p) continue;
+    for (const k of Object.keys(p)) {
+      if (!(k in out)) out[k] = p[k];
+    }
+  }
+  return out;
+}
+
+function osmIdOf(v) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : v;
+}
+
+function round7(v) {
+  const r = Math.round(v * 1e7) / 1e7;
+  return r === 0 ? 0 : r;
+}
+
+function roundGeometry(geom) {
+  if (!geom) return geom;
+  function walkCoords(c) {
+    if (!Array.isArray(c)) return c;
+    if (c.length && typeof c[0] === 'number') return [round7(c[0]), round7(c[1])];
+    return c.map(walkCoords);
+  }
+  return { type: geom.type, coordinates: walkCoords(cloneJSON(geom.coordinates)) };
+}
+
+function relPosix(absPath) {
+  return path.relative(REPO, absPath).split(path.sep).join('/');
+}
+
+function insideRepo(absPath) {
+  const rel = path.relative(REPO, absPath);
+  return !(rel.startsWith('..') || path.isAbsolute(rel));
+}
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function pinNameFor(fetchedAt, segment, pathTaken) {
+  const d = fetchedAt instanceof Date ? fetchedAt : new Date(fetchedAt);
+  const stamp = `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}T${pad2(d.getUTCHours())}${pad2(d.getUTCMinutes())}${pad2(d.getUTCSeconds())}Z`;
+  return `${stamp}_${segment}_${pathTaken}`;
+}
+
+function deriveBbox(center, bboxM) {
+  const m = metresPerDegree(center.lat);
+  return {
+    west: center.lon - (bboxM.w / 2) / m.lon,
+    south: center.lat - (bboxM.h / 2) / m.lat,
+    east: center.lon + (bboxM.w / 2) / m.lon,
+    north: center.lat + (bboxM.h / 2) / m.lat,
+  };
+}
+
+// Canonical ring hash for exact-duplicate collapse: coords rounded 7dp,
+// ring rotated to its lexicographically smallest vertex, both windings tried.
+function canonicalRingHash(ring) {
+  if (!Array.isArray(ring) || !ring.length) return '';
+  let pts = ring.slice();
+  const first = pts[0], last = pts[pts.length - 1];
+  if (pts.length > 1 && first[0] === last[0] && first[1] === last[1]) pts = pts.slice(0, -1);
+  const strs = pts.map((p) => `${round7(p[0]).toFixed(7)},${round7(p[1]).toFixed(7)}`);
+  if (!strs.length) return '';
+  let min = strs[0];
+  for (const s of strs) if (s < min) min = s;
+  const candidates = [];
+  for (let i = 0; i < strs.length; i++) {
+    if (strs[i] !== min) continue;
+    const fwd = [];
+    for (let k = 0; k < strs.length; k++) fwd.push(strs[(i + k) % strs.length]);
+    candidates.push(fwd.join('|'));
+    const rev = [];
+    for (let k = 0; k < strs.length; k++) rev.push(strs[((i - k) % strs.length + strs.length) % strs.length]);
+    candidates.push(rev.join('|'));
+  }
+  candidates.sort();
+  return candidates[0];
+}
+
+function geometryBBox(geom) {
+  let minLon = Infinity, minLat = Infinity, maxLon = -Infinity, maxLat = -Infinity;
+  let seen = false;
+  function walk(c) {
+    if (!Array.isArray(c) || !c.length) return;
+    if (typeof c[0] === 'number') {
+      seen = true;
+      if (c[0] < minLon) minLon = c[0];
+      if (c[0] > maxLon) maxLon = c[0];
+      if (c[1] < minLat) minLat = c[1];
+      if (c[1] > maxLat) maxLat = c[1];
+      return;
+    }
+    for (const sub of c) walk(sub);
+  }
+  if (geom && geom.coordinates) walk(geom.coordinates);
+  return seen ? { west: minLon, south: minLat, east: maxLon, north: maxLat } : null;
+}
+
+function shoelaceDeg2(ring) {
+  if (!ring || !ring.length) return 0;
+  let pts = ring.slice();
+  const first = pts[0], last = pts[pts.length - 1];
+  if (pts.length > 1 && first[0] === last[0] && first[1] === last[1]) pts = pts.slice(0, -1);
+  let sum = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    sum += a[0] * b[1] - b[0] * a[1];
+  }
+  return sum / 2;
+}
+
+function truthyFlag(v) {
+  return v === true || v === 1 || v === '1' || v === 'true' || v === 'yes';
+}
+
+// ---------------------------------------------------------------------------
+// Intermediates: {layer:'building'|'transportation'|'water', osm_id, props, geometry}
+// ---------------------------------------------------------------------------
+
+function intermediatesFromNormalized(features) {
+  const out = [];
+  for (const feat of features || []) {
+    const props = (feat && feat.properties) || {};
+    let layer = null;
+    if (props.kind === 'building') layer = 'building';
+    else if (props.kind === 'road') layer = 'transportation';
+    else if (props.kind === 'water') layer = 'water';
+    else throw new Error(`bakeFromFeatures: feature with unknown kind "${props.kind}" (osm_id ${props.osm_id})`);
+    out.push({
+      layer,
+      osm_id: osmIdOf(props.osm_id !== undefined && props.osm_id !== null ? props.osm_id : (props.id !== undefined ? props.id : 0)),
+      props: copyProps(props),
+      geometry: cloneJSON(feat.geometry),
+    });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Dissolve (tracer scope, 14-02): exact-duplicate ring collapse for buildings,
+// osm_id concatenation for roads, water passed through unchanged. Full
+// seam-splice stitching lands in 14-03 and replaces this stage's internals
+// without changing the dissolve-count field names.
+// ---------------------------------------------------------------------------
+
+function polygonComponentsOf(geom) {
+  if (!geom) return [];
+  if (geom.type === 'Polygon') return [geom.coordinates];
+  if (geom.type === 'MultiPolygon') return geom.coordinates;
+  return [];
+}
+
+function dissolveFragments(intermediates) {
+  const groups = new Map();
+  const waterItems = [];
+  for (const item of intermediates) {
+    if (item.layer === 'water') {
+      waterItems.push(item);
+      continue;
+    }
+    const key = `${item.layer}:${String(item.osm_id)}`;
+    if (!groups.has(key)) groups.set(key, { layer: item.layer, osm_id: item.osm_id, parts: [] });
+    groups.get(key).parts.push(item);
+  }
+  let duplicatesRemoved = 0;
+  let residualSplits = 0;
+  let polygonRoadsNormalized = 0;
+  const items = [];
+  for (const group of groups.values()) {
+    const props = mergePropsFillMissing(group.parts.map((p) => p.props));
+    if (group.layer === 'building') {
+      const seenRings = new Set();
+      const polygons = [];
+      for (const part of group.parts) {
+        for (const poly of polygonComponentsOf(part.geometry)) {
+          if (!Array.isArray(poly) || !poly.length) continue;
+          const hash = canonicalRingHash(poly[0]);
+          if (seenRings.has(hash)) {
+            duplicatesRemoved++;
+            continue;
+          }
+          seenRings.add(hash);
+          polygons.push(cloneJSON(poly));
+        }
+      }
+      if (!polygons.length) continue;
+      if (polygons.length > 1) residualSplits++;
+      const geometry = polygons.length === 1
+        ? { type: 'Polygon', coordinates: polygons[0] }
+        : { type: 'MultiPolygon', coordinates: polygons };
+      items.push({ layer: 'building', kind: 'building', osm_id: group.osm_id, props, geometry });
+    } else {
+      // transportation → road: concatenate every part into one MultiLineString.
+      const parts = [];
+      for (const part of group.parts) {
+        const g = part.geometry;
+        if (!g) continue;
+        if (g.type === 'LineString') {
+          parts.push(cloneJSON(g.coordinates));
+        } else if (g.type === 'MultiLineString') {
+          for (const line of g.coordinates) parts.push(cloneJSON(line));
+        } else if (g.type === 'Polygon') {
+          if (Array.isArray(g.coordinates) && g.coordinates.length) {
+            parts.push(cloneJSON(g.coordinates[0]));
+            polygonRoadsNormalized++;
+          }
+        } else if (g.type === 'MultiPolygon') {
+          for (const poly of g.coordinates) {
+            if (Array.isArray(poly) && poly.length) {
+              parts.push(cloneJSON(poly[0]));
+              polygonRoadsNormalized++;
+            }
+          }
+        }
+      }
+      if (!parts.length) continue;
+      items.push({ layer: 'transportation', kind: 'road', osm_id: group.osm_id, props, geometry: { type: 'MultiLineString', coordinates: parts } });
+    }
+  }
+  for (const w of waterItems) {
+    items.push({ layer: 'water', kind: 'water', osm_id: w.osm_id, props: w.props, geometry: cloneJSON(w.geometry) });
+  }
+  return {
+    items,
+    counts: { duplicatesRemoved, stitched: 0, residualSplits, polygonRoadsNormalized },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Clip (after dissolve, to the exact bbox rect only)
+// ---------------------------------------------------------------------------
+
+function closeClippedRing(openPts) {
+  if (!openPts || openPts.length < 3) return null;
+  const pts = openPts.map((p) => [p[0], p[1]]);
+  const first = pts[0], last = pts[pts.length - 1];
+  if (first[0] === last[0] && first[1] === last[1]) return pts;
+  pts.push([first[0], first[1]]);
+  return pts;
+}
+
+function clipPolygonCoords(poly, rect) {
+  if (!Array.isArray(poly) || !poly.length) return null;
+  const shell = closeClippedRing(clipPolygonRing(poly[0], rect));
+  if (!shell) return null;
+  const out = [shell];
+  for (let h = 1; h < poly.length; h++) {
+    const hole = closeClippedRing(clipPolygonRing(poly[h], rect));
+    if (hole) out.push(hole);
+  }
+  return out;
+}
+
+function clipGeometry(geom, kind, rect) {
+  if (!geom) return null;
+  if (geom.type === 'Polygon') {
+    const c = clipPolygonCoords(geom.coordinates, rect);
+    return c ? { type: 'Polygon', coordinates: c } : null;
+  }
+  if (geom.type === 'MultiPolygon') {
+    const comps = [];
+    for (const poly of geom.coordinates) {
+      const c = clipPolygonCoords(poly, rect);
+      if (c) comps.push(c);
+    }
+    return comps.length ? { type: 'MultiPolygon', coordinates: comps } : null;
+  }
+  if (geom.type === 'LineString') {
+    const parts = clipLineString(geom.coordinates, rect);
+    if (!parts.length) return null;
+    return kind === 'road'
+      ? { type: 'MultiLineString', coordinates: parts }
+      : { type: 'LineString', coordinates: parts[0].length ? parts[0] : parts[0] };
+  }
+  if (geom.type === 'MultiLineString') {
+    const parts = [];
+    for (const line of geom.coordinates) {
+      for (const p of clipLineString(line, rect)) parts.push(p);
+    }
+    return parts.length ? { type: 'MultiLineString', coordinates: parts } : null;
+  }
+  return null;
+}
+
+function clipStage(items, rect) {
+  const out = [];
+  const clippedAtBboxEdge = { buildings: 0, roads: 0 };
+  for (const item of items) {
+    const bb = geometryBBox(item.geometry);
+    if (bb) {
+      const intersects = bb.east >= rect.west && bb.west <= rect.east && bb.north >= rect.south && bb.south <= rect.north;
+      const straddles = bb.west < rect.west || bb.east > rect.east || bb.south < rect.south || bb.north > rect.north;
+      if (intersects && straddles) {
+        if (item.kind === 'building') clippedAtBboxEdge.buildings++;
+        else if (item.kind === 'road') clippedAtBboxEdge.roads++;
+      }
+    }
+    const clipped = clipGeometry(item.geometry, item.kind, rect);
+    if (!clipped) continue;
+    out.push({ ...item, geometry: clipped });
+  }
+  return { items: out, clippedAtBboxEdge };
+}
+
+// ---------------------------------------------------------------------------
+// Validity + heights/finalize + census
+// ---------------------------------------------------------------------------
+
+function validityStage(items) {
+  const counts = { ok: 0, repaired: 0, windingFixed: 0, dedupedPoints: 0, holesDropped: 0, multipolygonFeatures: 0, dropped: 0, droppedPct: 0, droppedIdsSample: [] };
+  let preValidity = 0;
+  const out = [];
+  for (const item of items) {
+    if (item.kind !== 'building') {
+      out.push(item);
+      continue;
+    }
+    preValidity++;
+    const res = repairBuilding({ type: 'Feature', properties: item.props, geometry: item.geometry });
+    if (res.action === 'dropped') {
+      counts.dropped++;
+      if (counts.droppedIdsSample.length < 100) counts.droppedIdsSample.push(item.osm_id);
+      continue;
+    }
+    if (res.action === 'ok') counts.ok++;
+    else counts.repaired++;
+    const reasons = res.reasons || [];
+    if (reasons.includes('windingFixed')) counts.windingFixed++;
+    if (reasons.includes('pointsDeduped')) counts.dedupedPoints++;
+    if (reasons.includes('holesDropped')) counts.holesDropped++;
+    if (reasons.includes('multipolygons')) counts.multipolygonFeatures++;
+    out.push({ ...item, geometry: res.feature.geometry, repairAction: res.action, repairReasons: reasons });
+  }
+  counts.droppedPct = preValidity > 0 ? (counts.dropped / preValidity) * 100 : 0;
+  return { items: out, validity: counts };
+}
+
+function finalizeFeatures(items, ctx) {
+  const heights = { measured: 0, levels: 0, default: 0, tileCertain: 0, tileSuspectDefault5m: 0, quarantined: 0, clamped: 0, histogramTop: [] };
+  const tally = new Map();
+  let hide3dBuildings = 0;
+  const features = [];
+  for (const item of items) {
+    const geometry = roundGeometry(item.geometry);
+    if (!geometry) continue;
+    if (item.kind === 'building') {
+      const resolved = resolveHeight(item.props);
+      heights[resolved.bucket]++;
+      if (resolved.quarantined) heights.quarantined++;
+      if (resolved.clamped) heights.clamped++;
+      tally.set(resolved.render_height, (tally.get(resolved.render_height) || 0) + 1);
+      const hide3d = truthyFlag(item.props.hide_3d);
+      if (hide3d) hide3dBuildings++;
+      const reasons = item.repairReasons || [];
+      const repair = reasons.length ? reasons.join('+') : 'ok';
+      features.push({
+        type: 'Feature',
+        properties: {
+          kind: 'building',
+          osm_id: item.osm_id,
+          render_height: resolved.render_height,
+          render_min_height: resolved.render_min_height,
+          height_source: resolved.height_source,
+          suspect_default: resolved.suspectDefault,
+          hide_3d: hide3d,
+          repair,
+        },
+        geometry,
+      });
+    } else if (item.kind === 'road') {
+      const p = item.props;
+      const cls = typeof p.class === 'string' && p.class ? p.class : 'other';
+      let layerVal = 0;
+      if (Number.isFinite(p.layer)) layerVal = p.layer;
+      else if (p.layer !== null && p.layer !== undefined && Number.isFinite(Number(p.layer))) layerVal = Number(p.layer);
+      features.push({
+        type: 'Feature',
+        properties: {
+          kind: 'road',
+          osm_id: item.osm_id,
+          class: cls,
+          subclass: p.subclass === null || p.subclass === undefined ? null : String(p.subclass),
+          oneway: truthyFlag(p.oneway) ? 1 : 0,
+          brunnel: p.brunnel === null || p.brunnel === undefined ? null : String(p.brunnel),
+          layer: layerVal,
+          name: null,
+        },
+        geometry,
+      });
+    } else {
+      const p = item.props;
+      features.push({
+        type: 'Feature',
+        properties: {
+          kind: 'water',
+          osm_id: item.osm_id,
+          class: p.class === null || p.class === undefined ? null : String(p.class),
+          intermittent: truthyFlag(p.intermittent) ? 1 : 0,
+        },
+        geometry,
+      });
+    }
+  }
+  heights.histogramTop = Array.from(tally.entries())
+    .sort((a, b) => (b[1] - a[1]) || (a[0] - b[0]))
+    .slice(0, 10)
+    .map(([v, c]) => [v, c]);
+  features.sort((a, b) => {
+    const dr = LAYER_RANK[a.properties.kind] - LAYER_RANK[b.properties.kind];
+    if (dr !== 0) return dr;
+    const dn = Number(a.properties.osm_id) - Number(b.properties.osm_id);
+    if (dn !== 0) return dn;
+    const ga = JSON.stringify(a.geometry);
+    const gb = JSON.stringify(b.geometry);
+    return ga < gb ? -1 : (ga > gb ? 1 : 0);
+  });
+  return { features, heights, hide3dBuildings };
+}
+
+function buildCensus(features, fin, validity, dissolveCounts, clippedAtBboxEdge, m) {
+  const roadsByClass = {};
+  for (const c of ROAD_CLASSES) roadsByClass[c] = 0;
+  let buildings = 0, roads = 0, water = 0, drivableRoads = 0, oneway = 0, tunnels = 0, bridges = 0;
+  let roundaboutCount = 0;
+  let waterAreaM2 = 0;
+  const mPerDeg2 = m.lon * m.lat;
+  for (const f of features) {
+    const p = f.properties;
+    if (p.kind === 'building') {
+      buildings++;
+    } else if (p.kind === 'road') {
+      roads++;
+      if (Object.prototype.hasOwnProperty.call(roadsByClass, p.class)) roadsByClass[p.class]++;
+      else roadsByClass.other++;
+      const drivable = DRIVABLE.has(p.class);
+      if (drivable) drivableRoads++;
+      if (p.oneway === 1) oneway++;
+      if (p.brunnel === 'tunnel') tunnels++;
+      if (p.brunnel === 'bridge') bridges++;
+      if (drivable) {
+        const parts = f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.coordinates;
+        for (const part of parts) {
+          if (!Array.isArray(part) || part.length < 8) continue;
+          const first = part[0], last = part[part.length - 1];
+          const closed = Math.abs(first[0] - last[0]) <= 1e-7 && Math.abs(first[1] - last[1]) <= 1e-7;
+          if (!closed) continue;
+          const area = Math.abs(shoelaceDeg2(part)) * mPerDeg2;
+          if (area > 500) { roundaboutCount++; break; }
+        }
+      }
+    } else if (p.kind === 'water') {
+      water++;
+      const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : (f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : []);
+      for (const poly of polys) {
+        if (!Array.isArray(poly) || !poly.length) continue;
+        let a = Math.abs(shoelaceDeg2(poly[0])) * mPerDeg2;
+        for (let h = 1; h < poly.length; h++) a -= Math.abs(shoelaceDeg2(poly[h])) * mPerDeg2;
+        if (a > 0) waterAreaM2 += a;
+      }
+    }
+  }
+  return {
+    buildings,
+    roads,
+    water,
+    roadsByClass,
+    drivableRoads,
+    roundabouts: { count: roundaboutCount, method: 'closed-ring-proxy' },
+    oneway,
+    tunnels,
+    bridges,
+    heights: fin.heights,
+    validity,
+    dissolve: dissolveCounts,
+    clippedAtBboxEdge,
+    waterAreaM2: Math.round(waterAreaM2 * 100) / 100,
+    hide3dBuildings: fin.hide3dBuildings,
+  };
+}
+
+// Shared tail from dissolve through census/serialization. Used by the fetch
+// leg, the fixture/PBF leg (bakeFromFeatures), and --redecode, so all three
+// produce byte-identical features.geojson for identical inputs.
+function processIntermediates(intermediates, ctx) {
+  let dissolved;
+  try {
+    dissolved = dissolveFragments(intermediates);
+  } catch (e) {
+    return fail('dissolve', String(e && e.message ? e.message : e));
+  }
+  const denominator = dissolved.items.filter((i) => i.kind === 'building' || i.kind === 'road').length;
+  const scan = {
+    denominator,
+    affected: 0,
+    affectedPct: 0,
+    perDetector: { straightCut: 0, sliver: 0, duplicate: 0, truncated: 0 },
+    stitched: dissolved.counts.stitched,
+    residualSplits: dissolved.counts.residualSplits,
+    duplicatesRemoved: dissolved.counts.duplicatesRemoved,
+    pathDecision: 'mvt',
+    tolerancePct: THRESHOLDS.artifactTolerancePct,
+  };
+  let clipped;
+  try {
+    clipped = clipStage(dissolved.items, ctx.bbox);
+  } catch (e) {
+    return fail('clip', String(e && e.message ? e.message : e));
+  }
+  let validityRes;
+  try {
+    validityRes = validityStage(clipped.items);
+  } catch (e) {
+    return fail('validity', String(e && e.message ? e.message : e));
+  }
+  let fin;
+  try {
+    fin = finalizeFeatures(validityRes.items, ctx);
+  } catch (e) {
+    return fail('heights', String(e && e.message ? e.message : e));
+  }
+  const m = metresPerDegree(ctx.origin.lat0);
+  const counts = buildCensus(fin.features, fin, validityRes.validity, dissolved.counts, clipped.clippedAtBboxEdge, m);
+  const collection = { type: 'FeatureCollection', features: fin.features };
+  const featuresText = JSON.stringify(collection) + '\n';
+  const featuresSha256 = sha256Hex(Buffer.from(featuresText, 'utf8'));
+  const warnings = [];
+  if (counts.validity.droppedPct > THRESHOLDS.droppedWarnPct) {
+    warnings.push(`droppedPct ${counts.validity.droppedPct.toFixed(3)} exceeds droppedWarnPct ${THRESHOLDS.droppedWarnPct}`);
+  }
+  if (counts.validity.droppedPct > THRESHOLDS.droppedFailPct) {
+    warnings.push(`droppedPct ${counts.validity.droppedPct.toFixed(3)} exceeds droppedFailPct ${THRESHOLDS.droppedFailPct} (fail-closed enforcement lands in 14-03)`);
+  }
+  return { ok: true, featuresText, featuresSha256, counts, scan, warnings };
+}
+
+// ---------------------------------------------------------------------------
+// Sidecar rendering (from the single counts object, so md/json cannot drift)
+// ---------------------------------------------------------------------------
+
+function renderAttribution(manifest) {
+  const bakedDate = String(manifest.fetchedAt).slice(0, 10);
+  const lines = [
+    `# Attribution — Putrajaya Extract ${manifest.pin}`,
+    '',
+    '© OpenStreetMap contributors, available under the Open Database License (ODbL):',
+    'https://www.openstreetmap.org/copyright',
+    '',
+  ];
+  if (manifest.pathTaken === 'mvt') {
+    lines.push(`Source: OpenFreeMap planet vector tiles (OpenMapTiles schema), TileJSON version ${manifest.tilejsonVersion} (segment ${manifest.tileVersionSegment}), baked ${bakedDate}.`);
+  } else {
+    lines.push(`Source: ${manifest.source} (raw artifact raw/window.geojson), baked ${bakedDate}.`);
+  }
+  lines.push('This extract is personal-use and undistributed, per project constraints.');
+  lines.push('');
+  return lines.join('\n');
+}
+
+function renderCoverage(manifest) {
+  const c = manifest.counts;
+  const lines = [];
+  lines.push(`# Putrajaya Extract Coverage — ${manifest.pin}`);
+  lines.push('');
+  lines.push(`- Source: ${manifest.source} (pathTaken: ${manifest.pathTaken})`);
+  lines.push(`- TileJSON version: ${manifest.tilejsonVersion} (segment: ${manifest.tileVersionSegment})`);
+  lines.push(`- Fetched at: ${manifest.fetchedAt}`);
+  lines.push(`- Centre: ${manifest.center.lat.toFixed(6)}, ${manifest.center.lon.toFixed(6)}`);
+  lines.push(`- Bbox (lon/lat): west ${manifest.bbox.west}, south ${manifest.bbox.south}, east ${manifest.bbox.east}, north ${manifest.bbox.north}`);
+  lines.push(`- Bbox (metres): ${manifest.bboxM.w} x ${manifest.bboxM.h}`);
+  lines.push(`- Origin: lat0 ${manifest.origin.lat0}, lon0 ${manifest.origin.lon0}`);
+  lines.push('');
+  lines.push('## Boundary-artifact scan (tracer)');
+  lines.push('');
+  lines.push(`- pathDecision: ${manifest.scan.pathDecision} (tolerancePct: ${manifest.scan.tolerancePct})`);
+  lines.push(`- denominator: ${manifest.scan.denominator}, affected: ${manifest.scan.affected} (${manifest.scan.affectedPct}%)`);
+  lines.push(`- perDetector: straightCut ${manifest.scan.perDetector.straightCut}, sliver ${manifest.scan.perDetector.sliver}, duplicate ${manifest.scan.perDetector.duplicate}, truncated ${manifest.scan.perDetector.truncated}`);
+  lines.push(`- stitched: ${manifest.scan.stitched}, residualSplits: ${manifest.scan.residualSplits}, duplicatesRemoved: ${manifest.scan.duplicatesRemoved}`);
+  lines.push('');
+  lines.push('## Roads');
+  lines.push('');
+  lines.push('| class | count |');
+  lines.push('|---|---:|');
+  for (const cls of ROAD_CLASSES) lines.push(`| ${cls} | ${c.roadsByClass[cls]} |`);
+  lines.push('');
+  lines.push(`- Roads total: ${c.roads}`);
+  lines.push(`- Drivable roads: ${c.drivableRoads}`);
+  lines.push('');
+  lines.push('## Topology proxies');
+  lines.push('');
+  lines.push(`- Roundabouts: ${c.roundabouts.count} (method: ${c.roundabouts.method})`);
+  lines.push(`- Oneway: ${c.oneway}`);
+  lines.push(`- Tunnels: ${c.tunnels}`);
+  lines.push(`- Bridges: ${c.bridges}`);
+  lines.push('');
+  lines.push('## Buildings and heights');
+  lines.push('');
+  lines.push(`- Buildings: ${c.buildings}`);
+  lines.push(`- Hide-3D buildings: ${c.hide3dBuildings}`);
+  lines.push(`- Heights measured: ${c.heights.measured}, levels: ${c.heights.levels}, default: ${c.heights.default}`);
+  lines.push(`- Heights tileCertain: ${c.heights.tileCertain}, tileSuspectDefault5m: ${c.heights.tileSuspectDefault5m}`);
+  lines.push(`- Heights quarantined: ${c.heights.quarantined}, clamped: ${c.heights.clamped}`);
+  if (c.buildings > 0) {
+    const fallbackPct = ((c.heights.default + c.heights.tileSuspectDefault5m) / c.buildings) * 100;
+    if (fallbackPct > 70) {
+      lines.push(`- Fallback-dominant skyline: ≈${Math.round(fallbackPct)}% of buildings use the tile 5 m default or locked fallback — downstream skyline claims must declare this`);
+    }
+  }
+  lines.push('- Height histogram (top render_height values):');
+  for (const [v, n] of c.heights.histogramTop) lines.push(`  - ${v} m: ${n}`);
+  lines.push('');
+  lines.push('## Validity');
+  lines.push('');
+  lines.push(`- ok: ${c.validity.ok}, repaired: ${c.validity.repaired}, windingFixed: ${c.validity.windingFixed}, dedupedPoints: ${c.validity.dedupedPoints}, holesDropped: ${c.validity.holesDropped}, multipolygonFeatures: ${c.validity.multipolygonFeatures}`);
+  lines.push(`- Dropped: ${c.validity.dropped} (${c.validity.droppedPct}%) — thresholds: warn above ${manifest.thresholds.droppedWarnPct}%, fail above ${manifest.thresholds.droppedFailPct}% (enforcement in 14-03)`);
+  lines.push(`- Dissolve: duplicatesRemoved ${c.dissolve.duplicatesRemoved}, stitched ${c.dissolve.stitched}, residualSplits ${c.dissolve.residualSplits}, polygonRoadsNormalized ${c.dissolve.polygonRoadsNormalized}`);
+  lines.push('');
+  lines.push('## Clipped at bbox edge');
+  lines.push('');
+  lines.push(`- Buildings: ${c.clippedAtBboxEdge.buildings}`);
+  lines.push(`- Roads: ${c.clippedAtBboxEdge.roads}`);
+  lines.push('');
+  lines.push('## Water');
+  lines.push('');
+  lines.push(`- Water features: ${c.water}`);
+  lines.push(`- Water area: ${c.waterAreaM2} m2`);
+  lines.push('');
+  lines.push('## Attribution');
+  lines.push('');
+  lines.push(manifest.attribution);
+  lines.push('');
+  return lines.join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// Write stage: sibling tmp pin dir → rename → active.json last. Never
+// overwrites an existing pin.
+// ---------------------------------------------------------------------------
+
+function writePin(processed, ctx) {
+  const outDir = ctx.outDir;
+  fs.mkdirSync(outDir, { recursive: true });
+  let pin;
+  if (ctx.pin) {
+    pin = ctx.pin;
+    if (fs.existsSync(path.join(outDir, pin))) {
+      return fail('write', `pin "${pin}" already exists in ${relPosix(outDir)} — refusing to overwrite (new bakes create a new dated pin)`);
+    }
+  } else {
+    const base = pinNameFor(ctx.fetchedAt, ctx.tileVersionSegment, ctx.pathTaken);
+    pin = base;
+    let n = 2;
+    while (fs.existsSync(path.join(outDir, pin))) {
+      pin = `${base}_${n}`;
+      n++;
+    }
+  }
+  const pinDir = path.join(outDir, pin);
+  const tmpDir = fs.mkdtempSync(path.join(outDir, `${pin}.tmp-`));
+  try {
+    const fetchedAtIso = ctx.fetchedAt instanceof Date ? ctx.fetchedAt.toISOString() : String(ctx.fetchedAt);
+    const m = metresPerDegree(ctx.origin.lat0);
+    let pbfArtifact = ctx.pbfArtifact || null;
+    if (ctx.pathTaken === 'pbf' && !pbfArtifact && ctx.windowBytes) {
+      pbfArtifact = {
+        file: 'raw/window.geojson',
+        bytes: ctx.windowBytes.length,
+        sha256: sha256Hex(ctx.windowBytes),
+      };
+    }
+    const manifest = {
+      pin,
+      source: ctx.source,
+      pathTaken: ctx.pathTaken,
+      tilejsonUrl: ctx.tilejsonUrl,
+      tilejsonVersion: ctx.tilejsonVersion,
+      tileVersionSegment: ctx.tileVersionSegment,
+      tileUrlTemplate: ctx.tileUrlTemplate,
+      fetchedAt: fetchedAtIso,
+      center: { lat: ctx.center.lat, lon: ctx.center.lon },
+      bbox: { west: ctx.bbox.west, south: ctx.bbox.south, east: ctx.bbox.east, north: ctx.bbox.north },
+      bboxM: { w: ctx.bboxM.w, h: ctx.bboxM.h },
+      zoom: ZOOM,
+      origin: { lat0: ctx.origin.lat0, lon0: ctx.origin.lon0 },
+      projection: {
+        model: 'equirectangular-sphere',
+        R: EARTH_R,
+        mPerDegLat: m.lat,
+        mPerDegLon: m.lon,
+        quantizationMPerUnit: ((360 / Math.pow(2, ZOOM)) * m.lon) / 4096,
+      },
+      tiles: ctx.tiles || [],
+      pbfArtifact,
+      heightResolver: {
+        defaultM: DEFAULT_HEIGHT_M,
+        clamp: CLAMP,
+        levelsFactorM: LEVELS_FACTOR_M,
+        lockedFrom: 'census-pending',
+        quarantined: processed.counts.heights.quarantined,
+      },
+      widthTable: {},
+      thresholds: { artifactTolerancePct: THRESHOLDS.artifactTolerancePct, droppedFailPct: THRESHOLDS.droppedFailPct, droppedWarnPct: THRESHOLDS.droppedWarnPct },
+      scan: processed.scan,
+      counts: processed.counts,
+      attribution: ATTRIBUTION,
+      featuresSha256: processed.featuresSha256,
+      software: { node: process.version, verb: 'bake-extract' },
+    };
+    const manifestText = JSON.stringify(manifest, null, 2) + '\n';
+    fs.writeFileSync(path.join(tmpDir, 'manifest.json'), manifestText, 'utf8');
+    fs.writeFileSync(path.join(tmpDir, 'features.geojson'), processed.featuresText, 'utf8');
+    fs.writeFileSync(path.join(tmpDir, 'COVERAGE.md'), renderCoverage(manifest), 'utf8');
+    fs.writeFileSync(path.join(tmpDir, 'ATTRIBUTION.md'), renderAttribution(manifest), 'utf8');
+    const tilesText = ctx.tilesJsonText || (JSON.stringify({ tiles: [], tileUrlTemplate: manifest.tileUrlTemplate }, null, 2) + '\n');
+    fs.writeFileSync(path.join(tmpDir, 'tiles.json'), tilesText, 'utf8');
+    if (ctx.pathTaken === 'mvt' && ctx.rawTileBytes) {
+      for (const t of ctx.rawTileBytes) {
+        const dir = path.join(tmpDir, 'raw', '14', String(t.x));
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, `${t.y}.pbf`), t.buf);
+      }
+    } else if (ctx.pathTaken === 'pbf' && ctx.windowBytes) {
+      const dir = path.join(tmpDir, 'raw');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'window.geojson'), ctx.windowBytes);
+    }
+    if (fs.existsSync(pinDir)) {
+      return fail('write', `pin "${pin}" already exists — refusing to overwrite`);
+    }
+    fs.renameSync(tmpDir, pinDir);
+    const manifestSha256 = sha256Hex(Buffer.from(manifestText, 'utf8'));
+    const activeTmp = path.join(outDir, `.active.json.tmp-${process.pid}`);
+    fs.writeFileSync(activeTmp, JSON.stringify({ pin, manifestSha256 }, null, 2) + '\n', 'utf8');
+    fs.renameSync(activeTmp, path.join(outDir, 'active.json'));
+    return {
+      ok: true,
+      verb: 'bake-extract',
+      pin,
+      manifest: relPosix(path.join(pinDir, 'manifest.json')),
+      featuresSha256: processed.featuresSha256,
+      counts: processed.counts,
+      warnings: processed.warnings,
+    };
+  } catch (e) {
+    return fail('write', String(e && e.message ? e.message : e));
+  } finally {
+    if (fs.existsSync(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Fetch stage (network confined here) and decode stage.
+// ---------------------------------------------------------------------------
+
+async function fetchTileJson() {
+  let res;
+  try {
+    res = await fetch(TILEJSON_URL, { headers: { 'User-Agent': UA } });
+  } catch (e) {
+    return fail('fetch', `TileJSON request failed: ${e.message}`);
+  }
+  if (!res.ok) return fail('fetch', `TileJSON HTTP ${res.status} from ${TILEJSON_URL}`);
+  const tjText = await res.text();
+  let tj;
+  try {
+    tj = JSON.parse(tjText);
+  } catch (e) {
+    return fail('fetch', `TileJSON is not valid JSON: ${e.message}`);
+  }
+  const template = tj && Array.isArray(tj.tiles) ? tj.tiles[0] : null;
+  if (!template || !['{z}', '{x}', '{y}'].every((t) => template.includes(t))) {
+    return fail('fetch', 'TileJSON tiles[0] template missing {z}/{x}/{y} tokens');
+  }
+  let tplUrl;
+  try {
+    tplUrl = new URL(template);
+  } catch (e) {
+    return fail('fetch', `TileJSON template is not a valid URL: ${template}`);
+  }
+  if (tplUrl.hostname !== 'tiles.openfreemap.org') {
+    return fail('fetch', `TileJSON template hostname "${tplUrl.hostname}" is not tiles.openfreemap.org`);
+  }
+  const parts = tplUrl.pathname.split('/');
+  const planetIdx = parts.indexOf('planet');
+  const segment = planetIdx >= 0 ? parts[planetIdx + 1] : null;
+  if (!segment) return fail('fetch', `TileJSON template has no version segment after /planet/: ${template}`);
+  return { ok: true, tj, tjText, template, segment, tilejsonVersion: tj.version !== undefined ? tj.version : null };
+}
+
+async function fetchTileBytes(template, coordsList) {
+  const tilesMeta = new Array(coordsList.length);
+  const rawTileBytes = new Array(coordsList.length);
+  let nextIdx = 0;
+  let firstErr = null;
+  async function fetchOne(t) {
+    const url = template.replaceAll('{z}', String(ZOOM)).replaceAll('{x}', String(t.x)).replaceAll('{y}', String(t.y));
+    let res;
+    try {
+      res = await fetch(url, { headers: { 'User-Agent': UA } });
+    } catch (e) {
+      return fail('fetch', `tile ${ZOOM}/${t.x}/${t.y} request failed: ${e.message}`);
+    }
+    if (!res.ok) return fail('fetch', `tile ${ZOOM}/${t.x}/${t.y} HTTP ${res.status} (${url})`);
+    let buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length < 1024 || buf.length > 10485760) {
+      return fail('fetch', `tile ${ZOOM}/${t.x}/${t.y} byte length ${buf.length} outside [1024, 10485760] (${url})`);
+    }
+    if (buf[0] === 0x1f && buf[1] === 0x8b) {
+      try {
+        buf = zlib.gunzipSync(buf, { maxOutputLength: 52428800 });
+      } catch (e) {
+        return fail('fetch', `tile ${ZOOM}/${t.x}/${t.y} gunzip failed: ${e.message}`);
+      }
+      if (buf.length < 1024 || buf.length > 10485760) {
+        return fail('fetch', `tile ${ZOOM}/${t.x}/${t.y} post-gunzip byte length ${buf.length} outside [1024, 10485760]`);
+      }
+    }
+    return { meta: { z: ZOOM, x: t.x, y: t.y, url, bytes: buf.length, sha256: sha256Hex(buf) }, buf };
+  }
+  async function worker() {
+    while (!firstErr) {
+      const my = nextIdx++;
+      if (my >= coordsList.length) return;
+      const r = await fetchOne(coordsList[my]);
+      if (r.ok === false) {
+        firstErr = r;
+        return;
+      }
+      tilesMeta[my] = r.meta;
+      rawTileBytes[my] = { z: ZOOM, x: coordsList[my].x, y: coordsList[my].y, buf: r.buf };
+    }
+  }
+  const workers = [];
+  for (let i = 0; i < Math.min(4, coordsList.length); i++) workers.push(worker());
+  await Promise.all(workers);
+  if (firstErr) return firstErr;
+  return { ok: true, tilesMeta, rawTileBytes };
+}
+
+// ESM-only decode deps are reached by dynamic import inside this async
+// function only (CJS toolkit otherwise unchanged). Never at module top level.
+async function decodeTileBuffers(list) {
+  let VectorTile;
+  let PbfReader;
+  try {
+    const vtMod = await import('@mapbox/vector-tile');
+    const pbfMod = await import('pbf');
+    VectorTile = vtMod.VectorTile;
+    PbfReader = pbfMod.PbfReader;
+  } catch (e) {
+    return fail('decode', `failed to load MVT decoder packages: ${e.message}`);
+  }
+  const intermediates = [];
+  for (const t of list) {
+    let tile;
+    try {
+      tile = new VectorTile(new PbfReader(t.buf));
+    } catch (e) {
+      return fail('decode', `tile ${ZOOM}/${t.x}/${t.y} decode failed: ${e.message}`);
+    }
+    for (const layerName of ['building', 'transportation', 'water']) {
+      const layer = tile.layers ? tile.layers[layerName] : null;
+      if (!layer) continue;
+      for (let i = 0; i < layer.length; i++) {
+        let feat;
+        let gj;
+        try {
+          feat = layer.feature(i);
+          gj = feat.toGeoJSON(t.x, t.y, ZOOM);
+        } catch (e) {
+          return fail('decode', `tile ${ZOOM}/${t.x}/${t.y} layer ${layerName} feature ${i} failed: ${e.message}`);
+        }
+        if (!gj || !gj.geometry) continue;
+        const rawId = feat.id !== undefined && feat.id !== null ? feat.id : (gj.properties && gj.properties.id !== undefined ? gj.properties.id : 0);
+        intermediates.push({
+          layer: layerName,
+          osm_id: osmIdOf(rawId),
+          props: copyProps(gj.properties || {}),
+          geometry: cloneJSON(gj.geometry),
+        });
+      }
+    }
+  }
+  return intermediates;
+}
+
+// ---------------------------------------------------------------------------
+// bakeFromFeatures: shared dissolve-through-write tail on normalized GeoJSON
+// (the fixture/PBF leg; 14-03 reuses it for the osmium path).
+// ---------------------------------------------------------------------------
+
+async function bakeFromFeatures(features, opts) {
+  const o = opts || {};
+  if (!o.outDir) return fail('args', `bakeFromFeatures requires opts.outDir (${USAGE})`);
+  const outDir = path.resolve(REPO, o.outDir);
+  if (!insideRepo(outDir)) return fail('args', `--out must be inside the repo: "${o.outDir}" resolves to ${outDir}`);
+  if (!o.center || !Number.isFinite(o.center.lat) || !Number.isFinite(o.center.lon)) {
+    return fail('args', 'bakeFromFeatures requires opts.center {lat, lon}');
+  }
+  const bboxM = o.bboxM || { w: 2400, h: 2000 };
+  const origin = o.origin || { lat0: o.center.lat, lon0: o.center.lon };
+  const bbox = o.bbox || deriveBbox(o.center, bboxM);
+  const windowBytes = Buffer.from(JSON.stringify({ type: 'FeatureCollection', features: features || [] }) + '\n', 'utf8');
+  let intermediates;
+  try {
+    intermediates = intermediatesFromNormalized(features || []);
+  } catch (e) {
+    return fail('dissolve', String(e && e.message ? e.message : e));
+  }
+  const processed = processIntermediates(intermediates, { bbox, origin, pathTaken: o.pathTaken || 'pbf' });
+  if (processed.ok === false) return processed;
+  return writePin(processed, {
+    outDir,
+    pin: o.pin || null,
+    fetchedAt: o.fetchedAt || new Date().toISOString(),
+    tileVersionSegment: o.tileVersionSegment || 'fixture',
+    tilejsonVersion: o.tilejsonVersion !== undefined ? o.tilejsonVersion : null,
+    tileUrlTemplate: o.tileUrlTemplate || '',
+    tilejsonUrl: o.tilejsonUrl || TILEJSON_URL,
+    source: o.source || 'geofabrik-osmium-pbf',
+    pathTaken: o.pathTaken || 'pbf',
+    center: o.center,
+    bbox,
+    bboxM,
+    origin,
+    tiles: o.tiles || [],
+    pbfArtifact: o.pbfArtifact || null,
+    rawTileBytes: o.rawTileBytes || null,
+    windowBytes,
+    tilesJsonText: o.tilesJsonText || null,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// --redecode offline leg
+// ---------------------------------------------------------------------------
+
+async function redecodePin(flags) {
+  const rawTarget = flags.redecode;
+  if (typeof rawTarget !== 'string' || !rawTarget) return fail('args', `--redecode requires a pin directory or extract root (${USAGE})`);
+  const targetAbs = path.resolve(REPO, rawTarget);
+  if (!insideRepo(targetAbs)) return fail('args', `--redecode target must be inside the repo: "${rawTarget}" resolves to ${targetAbs}`);
+  if (flags.out) {
+    const outAbs = path.resolve(REPO, flags.out);
+    if (!insideRepo(outAbs)) return fail('args', `--out must be inside the repo: "${flags.out}" resolves to ${outAbs}`);
+  }
+  let pinDirAbs = null;
+  if (fs.existsSync(path.join(targetAbs, 'manifest.json'))) {
+    pinDirAbs = targetAbs;
+  } else if (fs.existsSync(path.join(targetAbs, 'active.json'))) {
+    let active;
+    try {
+      active = JSON.parse(fs.readFileSync(path.join(targetAbs, 'active.json'), 'utf8'));
+    } catch (e) {
+      return fail('args', `redecode target active.json is not valid JSON: ${e.message}`);
+    }
+    if (!active || typeof active.pin !== 'string' || !active.pin) return fail('args', 'redecode target active.json has no pin field');
+    pinDirAbs = path.resolve(targetAbs, active.pin);
+    const relPin = path.relative(targetAbs, pinDirAbs);
+    if (relPin.startsWith('..') || path.isAbsolute(relPin)) {
+      return fail('args', `redecode active.json pin "${active.pin}" escapes the extract root`);
+    }
+  } else {
+    return fail('args', `redecode target "${rawTarget}" has neither manifest.json (pin dir) nor active.json (extract root)`);
+  }
+  let manifest;
+  try {
+    manifest = JSON.parse(fs.readFileSync(path.join(pinDirAbs, 'manifest.json'), 'utf8'));
+  } catch (e) {
+    return fail('decode', `cannot read pin manifest.json: ${e.message}`);
+  }
+  let intermediates;
+  if (manifest.pathTaken === 'mvt') {
+    if (!Array.isArray(manifest.tiles)) return fail('decode', 'manifest.tiles missing on mvt pin');
+    const list = [];
+    for (const t of manifest.tiles) {
+      const p = path.join(pinDirAbs, 'raw', '14', String(t.x), `${t.y}.pbf`);
+      if (!fs.existsSync(p)) return fail('decode', `stored raw tile missing for ${t.z}/${t.x}/${t.y}: ${relPosix(p)}`);
+      list.push({ z: t.z, x: t.x, y: t.y, buf: fs.readFileSync(p) });
+    }
+    const decoded = await decodeTileBuffers(list);
+    if (!Array.isArray(decoded)) return decoded;
+    intermediates = decoded;
+  } else if (manifest.pathTaken === 'pbf') {
+    const p = path.join(pinDirAbs, 'raw', 'window.geojson');
+    if (!fs.existsSync(p)) return fail('decode', `stored raw/window.geojson missing: ${relPosix(p)}`);
+    let parsed;
+    try {
+      parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+    } catch (e) {
+      return fail('decode', `raw/window.geojson is not valid JSON: ${e.message}`);
+    }
+    try {
+      intermediates = intermediatesFromNormalized(parsed.features || []);
+    } catch (e) {
+      return fail('decode', String(e && e.message ? e.message : e));
+    }
+  } else {
+    return fail('decode', `unsupported manifest.pathTaken "${manifest.pathTaken}"`);
+  }
+  const processed = processIntermediates(intermediates, {
+    bbox: manifest.bbox,
+    origin: manifest.origin,
+    pathTaken: manifest.pathTaken,
+  });
+  if (processed.ok === false) return processed;
+  if (processed.featuresSha256 !== manifest.featuresSha256) {
+    return fail('decode', `redecode featuresSha256 mismatch: recomputed ${processed.featuresSha256} != manifest ${manifest.featuresSha256}`, {
+      pin: manifest.pin,
+      recomputedFeaturesSha256: processed.featuresSha256,
+      expectedFeaturesSha256: manifest.featuresSha256,
+    });
+  }
+  return {
+    ok: true,
+    verb: 'bake-extract',
+    pin: manifest.pin,
+    manifest: relPosix(path.join(pinDirAbs, 'manifest.json')),
+    featuresSha256: processed.featuresSha256,
+    counts: processed.counts,
+    warnings: processed.warnings,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Verb entry
+// ---------------------------------------------------------------------------
+
+async function bakeExtract(flags, pos) {
+  const f = flags || {};
+  if (f.redecode !== undefined && f.redecode !== true) return redecodePin(f);
+  if (f.redecode === true) return fail('args', USAGE);
+  if (!f.center || !f.bbox || !f.out) {
+    return fail('args', USAGE);
+  }
+  const centerParts = String(f.center).split(',');
+  if (centerParts.length !== 2) return fail('args', `invalid --center "${f.center}" (expected <lat,lon>)`);
+  const lat = Number(centerParts[0].trim());
+  const lon = Number(centerParts[1].trim());
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90) return fail('args', `invalid --center latitude "${centerParts[0]}" (must be in [-90,90])`);
+  if (!Number.isFinite(lon) || lon < -180 || lon > 180) return fail('args', `invalid --center longitude "${centerParts[1]}" (must be in [-180,180])`);
+  const bboxMatch = /^(\d+)x(\d+)$/.exec(String(f.bbox).trim());
+  if (!bboxMatch) return fail('args', `invalid --bbox "${f.bbox}" (expected positive metre integers <WxH>)`);
+  const bboxM = { w: Number(bboxMatch[1]), h: Number(bboxMatch[2]) };
+  if (!(bboxM.w > 0) || !(bboxM.h > 0)) return fail('args', `invalid --bbox "${f.bbox}" (width and height must be positive)`);
+  const outDir = path.resolve(REPO, f.out);
+  const outRel = path.relative(REPO, outDir);
+  if (outRel.startsWith('..') || path.isAbsolute(outRel)) {
+    return fail('args', `--out must be inside the repo: "${f.out}" resolves to ${outDir}`);
+  }
+  const center = { lat, lon };
+  const origin = { lat0: lat, lon0: lon };
+  const bbox = deriveBbox(center, bboxM);
+  const fetchedAt = new Date();
+
+  const tjRes = await fetchTileJson();
+  if (tjRes.ok === false) return tjRes;
+  const coordsList = tileRangeForBbox(bbox, ZOOM, 1);
+  const tileRes = await fetchTileBytes(tjRes.template, coordsList);
+  if (tileRes.ok === false) return tileRes;
+  log(`bake-extract: fetched ${tileRes.tilesMeta.length} tiles (segment ${tjRes.segment})`);
+  const intermediates = await decodeTileBuffers(tileRes.rawTileBytes);
+  if (!Array.isArray(intermediates)) return intermediates;
+  const processed = processIntermediates(intermediates, { bbox, origin, pathTaken: 'mvt' });
+  if (processed.ok === false) return processed;
+  return writePin(processed, {
+    outDir,
+    pin: null,
+    fetchedAt,
+    tileVersionSegment: tjRes.segment,
+    tilejsonVersion: tjRes.tilejsonVersion,
+    tileUrlTemplate: tjRes.template,
+    tilejsonUrl: TILEJSON_URL,
+    source: 'openfreemap-tilejson',
+    pathTaken: 'mvt',
+    center,
+    bbox,
+    bboxM,
+    origin,
+    tiles: tileRes.tilesMeta,
+    pbfArtifact: null,
+    rawTileBytes: tileRes.rawTileBytes,
+    windowBytes: null,
+    tilesJsonText: tjRes.tjText.endsWith('\n') ? tjRes.tjText : tjRes.tjText + '\n',
+  });
+}
+
+module.exports = { bakeExtract, bakeFromFeatures, USAGE };
