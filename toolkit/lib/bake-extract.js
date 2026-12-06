@@ -75,7 +75,9 @@ function mergePropsFillMissing(propsList) {
 
 function osmIdOf(v) {
   const n = Number(v);
-  return Number.isFinite(n) ? n : v;
+  // Non-numeric ids coerce to 0 at ingest: downstream grouping and the
+  // deterministic sort require a finite numeric osm_id (WR-14).
+  return Number.isFinite(n) ? n : 0;
 }
 
 function round7(v) {
@@ -219,7 +221,10 @@ function intermediatesFromNormalized(features) {
 // Roads: chain parts end-to-end within 1.5 m counting stitched per join;
 // unchainable residue stays MultiLineString counted residualSplits. Splice
 // failures surface only here and in scan evidence, never as validity drops.
-// Water passes through unchanged. Grouping uses Map with numeric-string
+// Water groups by osm_id like roads/buildings: all polygon components for
+// one id merge into a single feature (canonical-ring dedupe), so a lake
+// split across tiles ships as one feature, not seam-cut fragments.
+// Grouping uses Map with numeric-string
 // osm_id keys and null-prototype prop copies (T-14-09); splice pairs are
 // prefiltered by shared-vertex proximity within 1.5 m (T-14-10).
 // ---------------------------------------------------------------------------
@@ -495,12 +500,7 @@ function dissolveFragments(intermediates, opts) {
   const m = metresPerDegree(originLat);
   const lines = seamTileLines(o.fetchTiles, o.bbox);
   const groups = new Map();
-  const waterItems = [];
   for (const item of intermediates) {
-    if (item.layer === 'water') {
-      waterItems.push(item);
-      continue;
-    }
     const key = `${item.layer}:${String(item.osm_id)}`;
     if (!groups.has(key)) groups.set(key, { layer: item.layer, osm_id: item.osm_id, parts: [] });
     groups.get(key).parts.push(item);
@@ -510,6 +510,13 @@ function dissolveFragments(intermediates, opts) {
   let stitched = 0;
   let residualSplits = 0;
   let polygonRoadsNormalized = 0;
+  // Pre-validity disappearances (WR-06): groups with no surviving geometry
+  // are counted here so the dropped-footprint gate cannot be evaded by
+  // losing footprints before the validity stage.
+  let vanishedBuildings = 0;
+  let vanishedRoads = 0;
+  let vanishedWater = 0;
+  const vanishedBuildingIds = [];
   const items = [];
   for (const group of groups.values()) {
     const props = mergePropsFillMissing(group.parts.map((p) => p.props));
@@ -551,21 +558,10 @@ function dissolveFragments(intermediates, opts) {
         }
       }
       polygons = kept;
-      if (!polygons.length) continue;
-      // Duplicate evidence for the scan: post-dedupe polygons whose bboxes
-      // overlap with positive area, or the same osm_id twice in one tile.
-      let duplicateFlag = tileInfo.sameTileTwice;
-      if (!duplicateFlag) {
-        const boxes = polygons.map((p) => bboxOfPoints(ringOpen(p[0])));
-        outerBox:
-        for (let i = 0; i < boxes.length; i++) {
-          for (let j = i + 1; j < boxes.length; j++) {
-            if (bboxesOverlapPositive(boxes[i], boxes[j])) {
-              duplicateFlag = true;
-              break outerBox;
-            }
-          }
-        }
+      if (!polygons.length) {
+        vanishedBuildings++;
+        if (vanishedBuildingIds.length < 100) vanishedBuildingIds.push(group.osm_id);
+        continue;
       }
       // Step 3: seam splice fragment pairs sharing at least 2 vertices
       // within 1.5 m on a common tile-edge line, excising the cut edges.
@@ -587,6 +583,25 @@ function dissolveFragments(intermediates, opts) {
         }
       }
       if (polygons.length > 1) residualSplits++;
+      // Duplicate evidence for the scan is recomputed on the RESIDUAL
+      // polygons after splice (WR-05): fragments the splice healed into
+      // one polygon no longer count as duplicates.
+      let duplicateFlag = false;
+      if (polygons.length > 1) {
+        duplicateFlag = tileInfo.sameTileTwice;
+        if (!duplicateFlag) {
+          const boxes = polygons.map((p) => bboxOfPoints(ringOpen(p[0])));
+          outerBox:
+          for (let i = 0; i < boxes.length; i++) {
+            for (let j = i + 1; j < boxes.length; j++) {
+              if (bboxesOverlapPositive(boxes[i], boxes[j])) {
+                duplicateFlag = true;
+                break outerBox;
+              }
+            }
+          }
+        }
+      }
       const geometry = polygons.length === 1
         ? { type: 'Polygon', coordinates: polygons[0] }
         : { type: 'MultiPolygon', coordinates: polygons };
@@ -594,6 +609,36 @@ function dissolveFragments(intermediates, opts) {
         layer: 'building', kind: 'building', osm_id: group.osm_id, props, geometry,
         _duplicateFlag: duplicateFlag, _sourceTiles: tileInfo.tileKeys,
       });
+    } else if (group.layer === 'water') {
+      // Water dissolve (WR-10): merge every polygon component for this
+      // osm_id into one feature, with the same canonical-ring exact
+      // dedupe as buildings, instead of shipping tile fragments.
+      const seenRings = new Set();
+      const polygons = [];
+      for (const part of group.parts) {
+        for (const poly of polygonComponentsOf(part.geometry)) {
+          if (!Array.isArray(poly) || !poly.length) continue;
+          const hash = canonicalRingHash(poly[0]);
+          if (seenRings.has(hash)) {
+            duplicatesRemoved++;
+            continue;
+          }
+          seenRings.add(hash);
+          polygons.push(cloneJSON(poly));
+        }
+      }
+      if (!polygons.length) {
+        vanishedWater++;
+        continue;
+      }
+      // Preserve the MultiPolygon wrapper when any source part was a
+      // MultiPolygon, even if dedupe leaves one component: wrapper type
+      // is part of the byte-exact output.
+      const sawMultiPolygon = group.parts.some((part) => part.geometry && part.geometry.type === 'MultiPolygon');
+      const geometry = polygons.length === 1 && !sawMultiPolygon
+        ? { type: 'Polygon', coordinates: polygons[0] }
+        : { type: 'MultiPolygon', coordinates: polygons };
+      items.push({ layer: 'water', kind: 'water', osm_id: group.osm_id, props, geometry });
     } else {
       // transportation → road: collect every line part, then chain parts
       // end-to-end within 1.5 m; polygon roads normalized via exterior ring.
@@ -619,21 +664,30 @@ function dissolveFragments(intermediates, opts) {
           }
         }
       }
-      if (!parts.length) continue;
-      let duplicateFlag = tileInfo.sameTileTwice;
-      if (!duplicateFlag) {
-        const boxes = parts.map((p) => bboxOfPoints(p));
-        outerRoadBox:
-        for (let i = 0; i < boxes.length; i++) {
-          for (let j = i + 1; j < boxes.length; j++) {
-            if (bboxesOverlapPositive(boxes[i], boxes[j])) {
-              duplicateFlag = true;
-              break outerRoadBox;
+      if (!parts.length) {
+        vanishedRoads++;
+        continue;
+      }
+      const chained = chainRoadParts(parts, m);
+      // Duplicate evidence recomputed on the residual chains after
+      // chaining (WR-05): a bent multi-part road that chained into one
+      // line is healed geometry, not a duplicate.
+      let duplicateFlag = false;
+      if (chained.chains.length > 1) {
+        duplicateFlag = tileInfo.sameTileTwice;
+        if (!duplicateFlag) {
+          const boxes = chained.chains.map((p) => bboxOfPoints(p));
+          outerRoadBox:
+          for (let i = 0; i < boxes.length; i++) {
+            for (let j = i + 1; j < boxes.length; j++) {
+              if (bboxesOverlapPositive(boxes[i], boxes[j])) {
+                duplicateFlag = true;
+                break outerRoadBox;
+              }
             }
           }
         }
       }
-      const chained = chainRoadParts(parts, m);
       stitched += chained.joins;
       const endpointGap = chained.chains.length > 1;
       if (endpointGap) residualSplits++;
@@ -646,13 +700,11 @@ function dissolveFragments(intermediates, opts) {
       });
     }
   }
-  for (const w of waterItems) {
-    items.push({ layer: 'water', kind: 'water', osm_id: w.osm_id, props: w.props, geometry: cloneJSON(w.geometry) });
-  }
   return {
     items,
-    counts: { duplicatesRemoved, stitched, residualSplits, polygonRoadsNormalized },
+    counts: { duplicatesRemoved, stitched, residualSplits, polygonRoadsNormalized, vanishedBuildings, vanishedRoads, vanishedWater },
     containmentRemoved,
+    vanishedBuildingIds,
   };
 }
 
@@ -669,7 +721,7 @@ function closeClippedRing(openPts) {
   return pts;
 }
 
-function clipPolygonCoords(poly, rect) {
+function clipPolygonCoords(poly, rect, stats) {
   if (!Array.isArray(poly) || !poly.length) return null;
   const shell = closeClippedRing(clipPolygonRing(poly[0], rect));
   if (!shell) return null;
@@ -677,20 +729,21 @@ function clipPolygonCoords(poly, rect) {
   for (let h = 1; h < poly.length; h++) {
     const hole = closeClippedRing(clipPolygonRing(poly[h], rect));
     if (hole) out.push(hole);
+    else if (stats) stats.clippedHolesDropped++;
   }
   return out;
 }
 
-function clipGeometry(geom, kind, rect) {
+function clipGeometry(geom, kind, rect, stats) {
   if (!geom) return null;
   if (geom.type === 'Polygon') {
-    const c = clipPolygonCoords(geom.coordinates, rect);
+    const c = clipPolygonCoords(geom.coordinates, rect, stats);
     return c ? { type: 'Polygon', coordinates: c } : null;
   }
   if (geom.type === 'MultiPolygon') {
     const comps = [];
     for (const poly of geom.coordinates) {
-      const c = clipPolygonCoords(poly, rect);
+      const c = clipPolygonCoords(poly, rect, stats);
       if (c) comps.push(c);
     }
     return comps.length ? { type: 'MultiPolygon', coordinates: comps } : null;
@@ -700,7 +753,7 @@ function clipGeometry(geom, kind, rect) {
     if (!parts.length) return null;
     return kind === 'road'
       ? { type: 'MultiLineString', coordinates: parts }
-      : { type: 'LineString', coordinates: parts[0].length ? parts[0] : parts[0] };
+      : { type: 'LineString', coordinates: parts[0] };
   }
   if (geom.type === 'MultiLineString') {
     const parts = [];
@@ -715,6 +768,12 @@ function clipGeometry(geom, kind, rect) {
 function clipStage(items, rect) {
   const out = [];
   const clippedAtBboxEdge = { buildings: 0, roads: 0 };
+  // Whole features that clip away to nothing (WR-06) are counted by kind
+  // so they enter the validity denominator/numerator instead of vanishing.
+  const stats = { clippedHolesDropped: 0 };
+  let clippedAwayBuildings = 0;
+  let clippedAwayRoads = 0;
+  const clippedAwayBuildingIds = [];
   for (const item of items) {
     const bb = geometryBBox(item.geometry);
     if (bb) {
@@ -725,19 +784,48 @@ function clipStage(items, rect) {
         else if (item.kind === 'road') clippedAtBboxEdge.roads++;
       }
     }
-    const clipped = clipGeometry(item.geometry, item.kind, rect);
-    if (!clipped) continue;
+    const clipped = clipGeometry(item.geometry, item.kind, rect, stats);
+    if (!clipped) {
+      if (item.kind === 'building') {
+        clippedAwayBuildings++;
+        if (clippedAwayBuildingIds.length < 100) clippedAwayBuildingIds.push(item.osm_id);
+      } else if (item.kind === 'road') {
+        clippedAwayRoads++;
+      }
+      continue;
+    }
     out.push({ ...item, geometry: clipped });
   }
-  return { items: out, clippedAtBboxEdge };
+  return {
+    items: out,
+    clippedAtBboxEdge,
+    clippedAwayBuildings,
+    clippedAwayRoads,
+    clippedAwayBuildingIds,
+    clippedHolesDropped: stats.clippedHolesDropped,
+  };
 }
 
 // ---------------------------------------------------------------------------
 // Validity + heights/finalize + census
 // ---------------------------------------------------------------------------
 
-function validityStage(items) {
-  const counts = { ok: 0, repaired: 0, windingFixed: 0, dedupedPoints: 0, holesDropped: 0, multipolygonFeatures: 0, dropped: 0, droppedPct: 0, droppedIdsSample: [] };
+function validityStage(items, opts) {
+  const o = opts || {};
+  // Buildings that vanished before this stage (empty dissolve groups,
+  // clip-away at the bbox edge) count in BOTH numerator and denominator
+  // of droppedPct (WR-06), so the fail-closed gate cannot be evaded by
+  // losing invalid footprints upstream.
+  const preValidityDroppedBuildings = Number.isFinite(o.preValidityDroppedBuildings) ? o.preValidityDroppedBuildings : 0;
+  const counts = {
+    ok: 0, repaired: 0, windingFixed: 0, dedupedPoints: 0, holesDropped: 0,
+    ringClosed: 0, holeCrossingShell: 0, multipolygonFeatures: 0,
+    dropped: 0, preValidityDroppedBuildings, clippedHolesDropped: o.clippedHolesDropped || 0,
+    droppedPct: 0, droppedIdsSample: [],
+  };
+  for (const id of o.preValidityDroppedIds || []) {
+    if (counts.droppedIdsSample.length < 100) counts.droppedIdsSample.push(id);
+  }
   let preValidity = 0;
   const out = [];
   for (const item of items) {
@@ -755,13 +843,20 @@ function validityStage(items) {
     if (res.action === 'ok') counts.ok++;
     else counts.repaired++;
     const reasons = res.reasons || [];
-    if (reasons.includes('windingFixed')) counts.windingFixed++;
-    if (reasons.includes('pointsDeduped')) counts.dedupedPoints++;
-    if (reasons.includes('holesDropped')) counts.holesDropped++;
+    // Every reason repairBuilding emits is tallied (WR-08), using the
+    // per-occurrence counts so dedupedPoints/holesDropped mean what
+    // their names claim.
+    const rc = res.reasonCounts || null;
+    counts.windingFixed += rc ? (rc.windingFixed || 0) : (reasons.includes('windingFixed') ? 1 : 0);
+    counts.dedupedPoints += rc ? (rc.pointsDeduped || 0) : (reasons.includes('pointsDeduped') ? 1 : 0);
+    counts.holesDropped += rc ? (rc.holesDropped || 0) : (reasons.includes('holesDropped') ? 1 : 0);
+    counts.ringClosed += rc ? (rc.ringClosed || 0) : (reasons.includes('ringClosed') ? 1 : 0);
+    counts.holeCrossingShell += rc ? (rc.holeCrossingShell || 0) : (reasons.includes('holeCrossingShell') ? 1 : 0);
     if (reasons.includes('multipolygons')) counts.multipolygonFeatures++;
     out.push({ ...item, geometry: res.feature.geometry, repairAction: res.action, repairReasons: reasons });
   }
-  counts.droppedPct = preValidity > 0 ? (counts.dropped / preValidity) * 100 : 0;
+  const denominator = preValidity + preValidityDroppedBuildings;
+  counts.droppedPct = denominator > 0 ? ((counts.dropped + preValidityDroppedBuildings) / denominator) * 100 : 0;
   return { items: out, validity: counts };
 }
 
@@ -813,7 +908,14 @@ function finalizeFeatures(items, ctx) {
           oneway: truthyFlag(p.oneway) ? 1 : 0,
           brunnel: p.brunnel === null || p.brunnel === undefined ? null : String(p.brunnel),
           layer: layerVal,
-          name: null,
+          // Road names from the PBF leg are preserved (WR-09); the tile
+          // path carries no name prop and still yields null. --redecode
+          // passes preserveRoadNames:false for pins baked before this
+          // fix (their frozen names are all null) so stored pins still
+          // reproduce byte-exactly.
+          name: ctx && ctx.preserveRoadNames === false
+            ? null
+            : (p.name === null || p.name === undefined ? null : String(p.name)),
         },
         geometry,
       });
@@ -838,7 +940,10 @@ function finalizeFeatures(items, ctx) {
   features.sort((a, b) => {
     const dr = LAYER_RANK[a.properties.kind] - LAYER_RANK[b.properties.kind];
     if (dr !== 0) return dr;
-    const dn = Number(a.properties.osm_id) - Number(b.properties.osm_id);
+    const na = Number(a.properties.osm_id);
+    const nb = Number(b.properties.osm_id);
+    // Guarded: a NaN difference is !== 0 and would corrupt the sort.
+    const dn = Number.isFinite(na) && Number.isFinite(nb) ? na - nb : 0;
     if (dn !== 0) return dn;
     const ga = JSON.stringify(a.geometry);
     const gb = JSON.stringify(b.geometry);
@@ -1035,7 +1140,9 @@ function scanArtifacts(dissolvedFeatures, fetchTiles, ctx) {
   return {
     denominator,
     affected,
-    affectedPct: Math.round(rawPct * 10000) / 10000,
+    // 6dp so the stored percentage reproduces the raw-value threshold
+    // decision when auditors recompute it from the manifest (IN-07).
+    affectedPct: Math.round(rawPct * 1000000) / 1000000,
     perDetector,
     stitched: dissolveCounts.stitched || 0,
     residualSplits: dissolveCounts.residualSplits || 0,
@@ -1064,6 +1171,7 @@ function manifestScanOf(scanFull) {
     duplicatesRemoved: scanFull.duplicatesRemoved,
     pathDecision: scanFull.pathDecision,
     tolerancePct: scanFull.tolerancePct,
+    ...(scanFull.why ? { why: scanFull.why } : {}),
   };
 }
 
@@ -1077,12 +1185,39 @@ function processIntermediates(intermediates, ctx) {
   } catch (e) {
     return fail('dissolve', String(e && e.message ? e.message : e));
   }
-  const scan = ctx.scanOverride || scanArtifacts(dissolved.items, ctx.fetchTiles || [], {
-    bbox: ctx.bbox,
-    origin: ctx.origin,
-    dissolveCounts: dissolved.counts,
-    containmentRemoved: dissolved.containmentRemoved || 0,
-  });
+  let scan;
+  if (ctx.scanOverride) {
+    scan = ctx.scanOverride;
+  } else if (ctx.forcedPbf) {
+    // Forced-PBF leg (WR-04): no tile scan was run, so embed an explicit
+    // pbf decision record instead of re-scanning osmium features against
+    // invented synthetic tile lines, which could contradict pathTaken.
+    const denominator = dissolved.items.filter((it) => it.kind === 'building' || it.kind === 'road').length;
+    scan = {
+      denominator,
+      affected: 0,
+      affectedPct: 0,
+      perDetector: { straightCut: 0, sliver: 0, duplicate: 0, truncated: 0 },
+      stitched: dissolved.counts.stitched || 0,
+      residualSplits: dissolved.counts.residualSplits || 0,
+      duplicatesRemoved: dissolved.counts.duplicatesRemoved || 0,
+      containmentRemoved: dissolved.containmentRemoved || 0,
+      pathDecision: 'pbf',
+      tolerancePct: THRESHOLDS.artifactTolerancePct,
+      why: 'forced-pbf',
+    };
+  } else {
+    try {
+      scan = scanArtifacts(dissolved.items, ctx.fetchTiles || [], {
+        bbox: ctx.bbox,
+        origin: ctx.origin,
+        dissolveCounts: dissolved.counts,
+        containmentRemoved: dissolved.containmentRemoved || 0,
+      });
+    } catch (e) {
+      return fail('scan', String(e && e.message ? e.message : e));
+    }
+  }
   const manifestScan = manifestScanOf(scan);
   let clipped;
   try {
@@ -1092,7 +1227,15 @@ function processIntermediates(intermediates, ctx) {
   }
   let validityRes;
   try {
-    validityRes = validityStage(clipped.items);
+    validityRes = validityStage(clipped.items, {
+      preValidityDroppedBuildings:
+        (dissolved.counts.vanishedBuildings || 0) + (clipped.clippedAwayBuildings || 0),
+      clippedHolesDropped: clipped.clippedHolesDropped || 0,
+      preValidityDroppedIds: [
+        ...(dissolved.vanishedBuildingIds || []),
+        ...(clipped.clippedAwayBuildingIds || []),
+      ],
+    });
   } catch (e) {
     return fail('validity', String(e && e.message ? e.message : e));
   }
@@ -1119,6 +1262,9 @@ function processIntermediates(intermediates, ctx) {
   const featuresText = JSON.stringify(collection) + '\n';
   const featuresSha256 = sha256Hex(Buffer.from(featuresText, 'utf8'));
   const warnings = [];
+  if (scan.denominator === 0) {
+    warnings.push('empty window: scan denominator is 0 (no buildings or roads in the bake window) — pin records zero buildings/roads');
+  }
   if (counts.validity.droppedPct >= THRESHOLDS.droppedWarnPct &&
       counts.validity.droppedPct <= THRESHOLDS.droppedFailPct) {
     warnings.push(`droppedPct ${counts.validity.droppedPct.toFixed(3)} within warn band [droppedWarnPct ${THRESHOLDS.droppedWarnPct}, droppedFailPct ${THRESHOLDS.droppedFailPct}] threshold — pin written with warnings (dropped ${counts.validity.dropped})`);
@@ -1204,7 +1350,7 @@ function renderCoverage(manifest) {
   lines.push('');
   lines.push('## Validity');
   lines.push('');
-  lines.push(`- ok: ${c.validity.ok}, repaired: ${c.validity.repaired}, windingFixed: ${c.validity.windingFixed}, dedupedPoints: ${c.validity.dedupedPoints}, holesDropped: ${c.validity.holesDropped}, multipolygonFeatures: ${c.validity.multipolygonFeatures}`);
+  lines.push(`- ok: ${c.validity.ok}, repaired: ${c.validity.repaired}, windingFixed: ${c.validity.windingFixed}, dedupedPoints: ${c.validity.dedupedPoints}, holesDropped: ${c.validity.holesDropped}, multipolygonFeatures: ${c.validity.multipolygonFeatures}, ringClosed: ${c.validity.ringClosed || 0}, holeCrossingShell: ${c.validity.holeCrossingShell || 0}, preValidityDroppedBuildings: ${c.validity.preValidityDroppedBuildings || 0}, clippedHolesDropped: ${c.validity.clippedHolesDropped || 0}`);
   lines.push(`- Dropped: ${c.validity.dropped} (${c.validity.droppedPct.toFixed(2)}%) — thresholds: warn band ${manifest.thresholds.droppedWarnPct}% to ${manifest.thresholds.droppedFailPct}%, bake fails closed above droppedFailPct ${manifest.thresholds.droppedFailPct}% with no pin written`);
   const thresholdOutcome = c.validity.droppedPct > manifest.thresholds.droppedFailPct
     ? 'fail-closed-not-written'
@@ -1769,6 +1915,8 @@ async function bakeFromFeatures(features, opts) {
   const processed = processIntermediates(intermediates, {
     bbox, origin, pathTaken: o.pathTaken || 'pbf',
     fetchTiles: o.fetchTiles || [], scanOverride: o.scanOverride || null,
+    forcedPbf: o.forcedPbf === true,
+    preserveRoadNames: o.preserveRoadNames !== false,
   });
   if (processed.ok === false) return processed;
   // Tile-path simulation with no PBF input supplied: an over-tolerance scan
@@ -1871,12 +2019,29 @@ async function redecodePin(flags) {
   } else {
     return fail('decode', `unsupported manifest.pathTaken "${manifest.pathTaken}"`);
   }
+  // Road-name era detection (WR-09): pins baked before name preservation
+  // froze every road name as null although their raw window carries
+  // names. Redeode reproduces a stored pin under its own bake semantics;
+  // the era is read from the stored features and the final
+  // featuresSha256 comparison (plus per-tile/raw SHA checks above)
+  // still gates integrity, so a tampered features file cannot force a
+  // pass.
+  let preserveRoadNames = false;
+  try {
+    const stored = JSON.parse(fs.readFileSync(path.join(pinDirAbs, 'features.geojson'), 'utf8'));
+    const storedFeatures = Array.isArray(stored.features) ? stored.features : [];
+    preserveRoadNames = storedFeatures.some((f) => f && f.properties && f.properties.kind === 'road' &&
+      f.properties.name !== null && f.properties.name !== undefined);
+  } catch (e) {
+    return fail('decode', `stored features.geojson unreadable: ${e.message}`);
+  }
   const processed = processIntermediates(intermediates, {
     bbox: manifest.bbox,
     origin: manifest.origin,
     pathTaken: manifest.pathTaken,
     fetchTiles: manifest.pathTaken === 'mvt' && Array.isArray(manifest.tiles) ? manifest.tiles : [],
     enforceValidityThresholds: false,
+    preserveRoadNames,
   });
   if (processed.ok === false) return processed;
   if (processed.featuresSha256 !== manifest.featuresSha256) {
