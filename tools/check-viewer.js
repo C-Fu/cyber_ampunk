@@ -706,6 +706,17 @@ async function main() {
           const afterNul = await rawGet(port, '/__viewer/');
           expect(afterNul.status === 200, 'serve-fetch',
             `server must survive the NUL probes (GET /__viewer/ after got ${afterNul.status})`);
+          // Extract-mount allowlist (IN-07): only active.json and
+          // <pin>/features.geojson serve; other real files in the pin dir
+          // (manifest.json exists on disk) must 404 without content leak.
+          if (activePin !== '') {
+            const manifestUrl = `/__extract/${activePin}/manifest.json`;
+            const manifestRes = await rawGet(port, manifestUrl);
+            expect(manifestRes.status === 404, 'serve-fetch',
+              `extract allowlist: GET ${manifestUrl} must be 404 (got ${manifestRes.status})`);
+            expect(!manifestRes.body.includes('featuresSha256'), 'serve-fetch',
+              'extract allowlist: manifest probe must not leak manifest content');
+          }
           // Traversal probes (T-15-15, plan 15-05): raw-path spellings sent
           // verbatim — http.request path is NOT canonicalised client-side,
           // so the server sees exactly what an attacker would send. Each

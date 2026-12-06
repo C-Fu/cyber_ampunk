@@ -319,6 +319,13 @@ function serve(dirArg, portArg, hostArg, probeArg) {
       try { mountFileReal = fs.realpathSync.native(mountFile); } catch { /* path may not exist yet */ }
       const inMount = (x) => x === mReal || x.toLowerCase().startsWith(mReal.toLowerCase() + path.sep);
       if (!inMount(path.resolve(mountFile)) || (fs.existsSync(mountFile) && !inMount(mountFileReal))) { res.writeHead(403); res.end(); return; }
+      // The extract mount serves only the two contracted shapes (the pin
+      // pointer and the active features file); every other file in the
+      // extract tree (manifests, coverage notes, raw intermediates,
+      // historical pins' extras) stays off the network (IN-07).
+      if (prefix === '/__extract/' && rel !== 'active.json' && !/^[^/]+\/features\.geojson$/.test(rel)) {
+        res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('404 ' + p); return;
+      }
       fs.readFile(mountFile, (err, data) => {
         if (err) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('404 ' + p); return; }
         res.writeHead(200, {
