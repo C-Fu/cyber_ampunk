@@ -1,0 +1,3 @@
+# Vendored MapLibre bytes are SHA-256 pinned in tools/check-viewer.js;
+# never let line-ending conversion alter them on checkout.
+toolkit/viewer/vendor/* binary
