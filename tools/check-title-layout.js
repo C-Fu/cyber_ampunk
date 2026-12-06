@@ -907,6 +907,24 @@ function staticContract(html, build, entry) {
         mark(`${key}.recover.oneNewImport`, bundle.hits.length === hitsBefore + 1 && fin.added === addedBefore + 1 && fin.max === 1, JSON.stringify(rec.recover));
         mark(`${key}.recover.handedOff`, detached && fin.shells === 0 && fin.handoffSeen === true, JSON.stringify(rec.recover));
         mark(`${key}.recover.mapRequested`, mapSeen, `maps/<world>/map.json requests after the retry: ${JSON.stringify(bundle.mapHits)} (expected /maps/${world}/map.json)`);
+        // Regression (2026-12-06 browser report): the shell page linked no game
+        // stylesheet, so the booted game rendered as unstyled white DOM — every
+        // marker passed anyway. The loader now injects index-EZerhYt4.css at
+        // importOnce; assert it is present, loaded, and the canvas it lays out
+        // actually covers the viewport. Marker-only gates cannot see this class
+        // of failure; geometry can.
+        await page.waitForFunction(() => document.querySelector('canvas'), null, { timeout: 30000 }).catch(() => {});
+        const styled = await page.evaluate(() => {
+          const link = document.getElementById('game-stylesheet');
+          const c = document.querySelector('canvas');
+          const r = c ? c.getBoundingClientRect() : null;
+          let sheet = false;
+          try { sheet = !!(link && link.sheet); } catch { sheet = false; }
+          return { link: !!link, href: link && link.getAttribute('href'), sheet, cw: r ? r.width : 0, ch: r ? r.height : 0, vw: window.innerWidth, vh: window.innerHeight };
+        }).catch(() => null);
+        rec.recover.styled = styled;
+        mark(`${key}.recover.gameStylesheetApplied`, !!styled && styled.link === true && /index-EZerhYt4\.css/.test(styled.href || '') && styled.sheet === true, JSON.stringify(styled));
+        mark(`${key}.recover.canvasCoversViewport`, !!styled && styled.cw >= styled.vw * 0.9 && styled.ch >= styled.vh * 0.9, JSON.stringify(styled));
       } finally {
         rec.pageErrors = pageErrors;
         await page.close().catch(() => {});

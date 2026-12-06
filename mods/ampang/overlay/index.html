@@ -134,9 +134,12 @@
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/orbitron-latin.woff2" />
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/gloock-latin.woff2" />
     <!-- The captured game stylesheet (index-EZerhYt4.css) is NOT linked here: the
-         shell is self-contained (UI-SPEC §Asset Bindings). The bundle re-injects
-         it itself once a world is picked, and its retained shell-era rules fought
-         this page's inline CSS (tagline size, force-glazed fonts). -->
+         shell is self-contained (UI-SPEC §Asset Bindings), and pre-pick pages must
+         fetch no game assets. The boot loader injects it at pick/boot time
+         (loadGameStylesheet in importOnce) — the HUD the bundle builds is styled
+         by it, so without that injection the game renders unstyled. Do not
+         "simplify" this to a <head> link: retained shell-era rules also fought
+         this page's inline CSS (tagline size, force-glazed fonts) pre-pick. -->
     <style>
       /* CYBER_AMPUNK static title shell (UI-SPEC 10-UI-SPEC.md).
          Self-contained: the captured game stylesheet is not relied on for these classes. */
@@ -719,9 +722,25 @@
           if (errBox) errBox.hidden = true;
         }
 
+        // The captured game stylesheet styles the HUD/canvas layout the bundle
+        // builds. It is deliberately NOT linked in <head> (pre-pick pages must
+        // fetch no game assets), so it is injected here, synchronously with the
+        // one bundle import — by the time the bundle creates HUD DOM the rules
+        // are in flight and apply as they land. Idempotent; also the single
+        // injection point for the click, RETRY and ?nointro paths.
+        function loadGameStylesheet() {
+          if (document.getElementById('game-stylesheet')) return;
+          var link = document.createElement('link');
+          link.id = 'game-stylesheet';
+          link.rel = 'stylesheet';
+          link.href = '/assets/index-EZerhYt4.css';
+          document.head.appendChild(link);
+        }
+
         function importOnce() {
           if (handoffDone) return;
           if (document.getElementById('boot-module')) return;
+          loadGameStylesheet();
           var el = document.createElement('script');
           el.id = 'boot-module';
           el.type = 'module';

@@ -292,3 +292,5 @@ mover-aware (thresholds unchanged; legacy box kept for static pages).
 moving consists have no dynamic colliders (player collision uses the static
 placement boxes at the stations) â€” see `13-TRAIN-ANIMATOR.md` limitations.
 The first verdict above is preserved unedited.
+
+**Post-milestone addendum 2026-12-06 (browser report):** the shell page linked no game stylesheet, so in a real browser the booted game rendered as unstyled white DOM (every marker still passed; probe captures masked it by styling the canvas themselves). Fixed by injecting /assets/index-EZerhYt4.css synchronously in importOnce() (click/RETRY/?nointro paths; still zero game assets pre-pick — title scenario request log unchanged). Verified in fresh-profile Chrome: drive scenario screenshot read by eye (car, speedo, minimap, MESSAGE chip all styled), title scenario PASS, check-title-layout PASS with new recover.gameStylesheetApplied + recover.canvasCoversViewport regression markers, probe capture spot-check PASS (gameStylesheet:true).
