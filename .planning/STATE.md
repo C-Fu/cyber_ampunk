@@ -2,14 +2,15 @@
 gsd_state_version: 1.0
 milestone: v2.0
 milestone_name: Title-First Boot & Ampang Map v2
-status: verified
-last_updated: "2026-12-05T00:00:00.000Z"
-last_activity: 2026-12-05 — Phase 13 executed (density/motion/budget; 11-row gate PASS, VER-03/VER-04 partial — see 13-VERIFICATION.md)
+status: verifying
+last_updated: "2026-12-06T03:08:42.061Z"
+last_activity: 2026-12-06
 progress:
   total_phases: 4
-  completed_phases: 3
-  total_plans: 13
-  completed_plans: 13
+  completed_phases: 4
+  total_plans: 18
+  completed_plans: 18
+  percent: 100
 ---
 
 # Project State
@@ -26,7 +27,7 @@ See: .planning/PROJECT.md (updated 2026-12-03)
 Phase: 13 — Density Polish, Motion & Budget Verification
 Plan: complete (13-01 … 13-05)
 Status: Executed (13-VERIFICATION.md — gaps_found; 11-row gate PASS, capture unmutated; DENSITY-03/VER-04 partial per D-12, VER-03 partial on measured feature misses)
-Last activity: 2026-12-05 — Phase 13 plans executed (perf ceiling, 473 signs, 886 buildings, 6219 props + cables, station statics + static consists, LED breath, evidence gate). Perf ceiling re-baselined mid-session NVIDIA→Intel (`intel|gen-9|`: calls ≤25, interval p95 ≤68.75 ms) after headless Chrome stopped presenting the discrete GPU (D-15 recorded action). Deferred: D-09 extra NPC traffic (no data path), D-05 audio emitter hints (no field), train motion (no instance mover).
+Last activity: 2026-12-06
 
 ## Performance Metrics
 
