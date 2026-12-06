@@ -85,9 +85,76 @@ function dot(px, w, h, cx, cy, r, c) {
     }
   }
 }
+// Scanline even-odd polygon fill (game-space ring -> pixels via toPx). Used only
+// on the opts.waterPolys branch; the legacy Ampang canal path never calls it.
+function fillPolygon(px, w, h, ring, toPx, color) {
+  const pts = ring.map((p) => toPx(p[0], p[1]));
+  if (pts.length < 3) return;
+  let minY = pts[0][1], maxY = pts[0][1];
+  for (const p of pts) { if (p[1] < minY) minY = p[1]; if (p[1] > maxY) maxY = p[1]; }
+  const y0 = Math.max(0, minY), y1 = Math.min(h - 1, maxY);
+  for (let y = y0; y <= y1; y++) {
+    const xs = [];
+    for (let i = 0; i < pts.length; i++) {
+      const [x0, ey0] = pts[i];
+      const [x1, ey1] = pts[(i + 1) % pts.length];
+      if ((ey0 <= y && ey1 > y) || (ey1 <= y && ey0 > y)) {
+        xs.push(x0 + (y - ey0) * (x1 - x0) / (ey1 - ey0));
+      }
+    }
+    xs.sort((a, b) => a - b);
+    for (let i = 0; i + 1 < xs.length; i += 2) {
+      const xa = Math.max(0, Math.ceil(xs[i])), xb = Math.min(w - 1, Math.floor(xs[i + 1]));
+      for (let x = xa; x <= xb; x++) setPx(px, w, h, x, y, color);
+    }
+  }
+}
 
 // ---------- map render ----------
-async function render(map, outDir) {
+async function render(map, outDir, opts = {}) {
+  // Opts are read by NAMED FIELD ONLY (no spread/merge of caller objects).
+  // Defaults reproduce the legacy Ampang path exactly: waterPolys null (hardcoded
+  // canal), park 'downtown', landmarkAprons true, bridgeRoads [], junctionDiscs false.
+  // Malformed opts fail closed with TypeError BEFORE any canvas work.
+  if (opts === null || typeof opts !== 'object' || Array.isArray(opts)) {
+    throw new TypeError('render opts must be an object');
+  }
+  const waterPolys = opts.waterPolys === undefined ? null : opts.waterPolys;
+  const park = opts.park === undefined ? 'downtown' : opts.park;
+  const landmarkAprons = opts.landmarkAprons === undefined ? true : opts.landmarkAprons;
+  const bridgeRoads = opts.bridgeRoads === undefined ? [] : opts.bridgeRoads;
+  const junctionDiscs = opts.junctionDiscs === undefined ? false : opts.junctionDiscs;
+  if (waterPolys !== null) {
+    if (!Array.isArray(waterPolys)) throw new TypeError('opts.waterPolys must be an array of rings or null');
+    for (const ring of waterPolys) {
+      if (!Array.isArray(ring)) throw new TypeError('opts.waterPolys ring must be an array of [x,z] points');
+      for (const pt of ring) {
+        if (!Array.isArray(pt) || pt.length < 2 || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) {
+          throw new TypeError('opts.waterPolys points must be [finite, finite] pairs');
+        }
+      }
+    }
+  }
+  if (park !== null && park !== 'downtown') {
+    throw new TypeError("opts.park must be 'downtown' (legacy default) or null");
+  }
+  if (!Array.isArray(bridgeRoads)) throw new TypeError('opts.bridgeRoads must be an array of roads[] indices');
+  if (!Array.isArray(map.roads)) throw new TypeError('map.roads must be an array');
+  for (const idx of bridgeRoads) {
+    if (!Number.isInteger(idx) || idx < 0 || idx >= map.roads.length) {
+      throw new TypeError('opts.bridgeRoads index out of range: ' + idx);
+    }
+  }
+  if (junctionDiscs) {
+    if (!Array.isArray(map.nodes)) throw new TypeError('map.nodes must be an array when junctionDiscs is true');
+    for (const road of map.roads) {
+      if (!Number.isInteger(road.a) || !Number.isInteger(road.b) ||
+          road.a < 0 || road.b < 0 || road.a >= map.nodes.length || road.b >= map.nodes.length ||
+          !Number.isFinite(road.width)) {
+        throw new TypeError('junctionDiscs requires named roads[].a/b/width fields in range');
+      }
+    }
+  }
   const b = map.bounds;
   const toPx = (x, z, w, h) => [
     Math.round((x - b.minX) / (b.maxX - b.minX) * (w - 1)),
@@ -98,15 +165,19 @@ async function render(map, outDir) {
   const [mw, mh] = map.image;
   const mini = makeCanvas(mw, mh, [14, 15, 20]);
 
-  // Canal water on minimap
-  {
+  // Canal water on minimap (legacy stroke unless opts.waterPolys is set)
+  if (waterPolys !== null) {
+    for (const ring of waterPolys) {
+      fillPolygon(mini, mw, mh, ring, (x, z) => toPx(x, z, mw, mh), [20, 32, 50]);
+    }
+  } else {
     const [c0x, c0y] = toPx(-450, -230, mw, mh);
     const [c1x, c1y] = toPx(950, -230, mw, mh);
     strokeLine(mini, mw, mh, c0x, c0y, c1x, c1y, [20, 32, 50], 3);
   }
 
-  // KLCC Park green zone on minimap
-  if (map.downtown) {
+  // KLCC Park green zone on minimap (skipped when opts.park is null)
+  if (park !== null && map.downtown) {
     const [dtX, dtZ] = map.downtown;
     const [pcx, pcy] = toPx(dtX, dtZ + 60, mw, mh);
     const prw = Math.round(180 / (b.maxX - b.minX) * mw);
@@ -170,15 +241,20 @@ async function render(map, outDir) {
   const land = makeCanvas(lw, lh, [1, 255, 0]);
 
   // Canal water trench along z = -230: R=1, G=0 (water alpha), B=0
-  {
+  // (legacy stroke unless opts.waterPolys is set, then polygon carve instead)
+  if (waterPolys !== null) {
+    for (const ring of waterPolys) {
+      fillPolygon(land, lw, lh, ring, (x, z) => toTex(x, z), [1, 0, 0]);
+    }
+  } else {
     const [c0x, c0y] = toTex(-450, -230);
     const [c1x, c1y] = toTex(950, -230);
     const thCanal = Math.round(18 / (tb.maxX - tb.minX) * lw);
     strokeLine(land, lw, lh, c0x, c0y, c1x, c1y, [1, 0, 0], thCanal);
   }
 
-  // KLCC Park / Greenery zone (R=1, G=255, B=60 => lush green park ground)
-  if (map.downtown) {
+  // KLCC Park / Greenery zone (R=1, G=255, B=60 => lush green park ground; skipped when opts.park is null)
+  if (park !== null && map.downtown) {
     const [dtX, dtZ] = map.downtown;
     const [pcx, pcy] = toTex(dtX, dtZ + 60);
     const prw = Math.round(220 / (tb.maxX - tb.minX) * lw);
@@ -188,10 +264,12 @@ async function render(map, outDir) {
 
   // Landmark plazas: a generous paved apron from the table's clearance radius
   // (R=1, G=255, B=20 => solid, near-black pavement under each landmark).
-  for (const l of require('./landmarks/data.js').LANDMARKS) {
-    const [px, py] = toTex(l.placement.x, l.placement.z);
-    const rad = Math.round((l.clearance || 90) / (tb.maxX - tb.minX) * lw);
-    fillRect(land, lw, lh, px - rad, py - rad, rad * 2, rad * 2, [1, 255, 20]);
+  if (landmarkAprons) {
+    for (const l of require('./landmarks/data.js').LANDMARKS) {
+      const [px, py] = toTex(l.placement.x, l.placement.z);
+      const rad = Math.round((l.clearance || 90) / (tb.maxX - tb.minX) * lw);
+      fillRect(land, lw, lh, px - rad, py - rad, rad * 2, rad * 2, [1, 255, 20]);
+    }
   }
 
   // Building lots infill
@@ -236,6 +314,43 @@ async function render(map, outDir) {
       const [x0, y0] = toTex(road.points[i][0], road.points[i][1]);
       const [x1, y1] = toTex(road.points[i + 1][0], road.points[i + 1][1]);
       strokeLine(land, lw, lh, x0, y0, x1, y1, [158, 255, 128], thAsphalt);
+    }
+  }
+
+  // BRIDGE REPAINT (opts.bridgeRoads): re-strokes the listed roads[] edges after
+  // the asphalt layer so bridge decks paint OVER the water carve (G restored solid).
+  for (const idx of bridgeRoads) {
+    const road = map.roads[idx];
+    const thCurb = Math.max(2, Math.round((road.width / 2 + 5) / (tb.maxX - tb.minX) * lw));
+    const thRoad = Math.max(2, Math.round((road.width / 2) / (tb.maxX - tb.minX) * lw));
+    const thAsphalt = Math.max(1, Math.round(Math.max(1, road.width / 2 - 1.2) / (tb.maxX - tb.minX) * lw));
+    for (let i = 0; i < road.points.length - 1; i++) {
+      const [x0, y0] = toTex(road.points[i][0], road.points[i][1]);
+      const [x1, y1] = toTex(road.points[i + 1][0], road.points[i + 1][1]);
+      strokeLine(land, lw, lh, x0, y0, x1, y1, [70, 255, 220], thCurb);
+      strokeLine(land, lw, lh, x0, y0, x1, y1, [132, 255, 128], thRoad);
+      strokeLine(land, lw, lh, x0, y0, x1, y1, [158, 255, 128], thAsphalt);
+    }
+  }
+
+  // JUNCTION DISCS (opts.junctionDiscs): solid pads at degree>=3 nodes so junction
+  // physics does not depend on stroke overlap. Degree/widths from named fields only.
+  if (junctionDiscs) {
+    const degree = new Array(map.nodes.length).fill(0);
+    const maxIncident = new Array(map.nodes.length).fill(0);
+    for (const road of map.roads) {
+      for (const nodeIdx of [road.a, road.b]) {
+        degree[nodeIdx]++;
+        if (road.width > maxIncident[nodeIdx]) maxIncident[nodeIdx] = road.width;
+      }
+    }
+    for (let n = 0; n < map.nodes.length; n++) {
+      if (degree[n] < 3) continue;
+      const [cx, cy] = toTex(map.nodes[n][0], map.nodes[n][1]);
+      const curbR = Math.max(1, Math.round((maxIncident[n] / 2 + 5) / (tb.maxX - tb.minX) * lw));
+      const asphaltR = Math.max(1, Math.round((maxIncident[n] / 2) / (tb.maxX - tb.minX) * lw));
+      dot(land, lw, lh, cx, cy, curbR, [70, 255, 220]);
+      dot(land, lw, lh, cx, cy, asphaltR, [158, 255, 128]);
     }
   }
 
