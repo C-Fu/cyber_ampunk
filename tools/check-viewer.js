@@ -841,6 +841,13 @@ async function main() {
         'paint-property swap tokens missing');
       expect(appText.includes("'source'") && appText.includes("'ramp'"), 'query-state', 'mode value tokens missing');
       expect(htmlText.includes('aria-pressed="false"'), 'query-state', 'toggle must start aria-pressed=false in index.html');
+      // Legend swap (WR-01): .legend sets display:flex, which would override
+      // the UA [hidden] rule — the explicit [hidden] rule must outrank it,
+      // and mode sync must flip both blocks' hidden properties.
+      expect(htmlText.includes('.legend[hidden] { display: none; }'), 'query-state',
+        'index.html must carry the .legend[hidden] display:none rule (WR-01)');
+      expect(appText.includes('legendRampEl.hidden') && appText.includes('legendSourceEl.hidden'), 'query-state',
+        'mode sync must flip both legend blocks via the hidden property');
       // Labels lane (plan 15-04): ?labels= read once at load, visibility
       // swap through setLayoutProperty, and the panel checkbox (after the
       // honesty caption, checked by default) wired to the same state.
