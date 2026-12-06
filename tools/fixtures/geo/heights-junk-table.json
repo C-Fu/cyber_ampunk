@@ -1,0 +1,17 @@
+{
+  "description": "Junk height/levels/render_height tag table for the GEO-03 resolver (plan 14-01). Each row: input props + expected resolver fields. render_height is clamped into CLAMP [3,300]; levels x 3.66.",
+  "rows": [
+    { "name": "height-18m-string", "input": { "height": "18 m" }, "expected": { "render_height": 18, "height_source": "height", "bucket": "measured", "quarantined": false, "suspectDefault": false, "clamped": false } },
+    { "name": "height-high-junk", "input": { "height": "high" }, "expected": { "render_height": 5, "height_source": "default", "bucket": "default", "quarantined": true, "suspectDefault": false, "clamped": false } },
+    { "name": "levels-yes-junk", "input": { "levels": "yes" }, "expected": { "render_height": 5, "height_source": "default", "bucket": "default", "quarantined": true, "suspectDefault": false, "clamped": false } },
+    { "name": "levels-1.5-junk", "input": { "levels": 1.5 }, "expected": { "render_height": 5, "height_source": "default", "bucket": "default", "quarantined": true, "suspectDefault": false, "clamped": false } },
+    { "name": "height-9999-clamp", "input": { "height": 9999 }, "expected": { "render_height": 300, "height_source": "height", "bucket": "measured", "quarantined": false, "suspectDefault": false, "clamped": true } },
+    { "name": "render-5-suspect", "input": { "render_height": 5 }, "expected": { "render_height": 5, "height_source": "tile", "bucket": "tileSuspectDefault5m", "quarantined": false, "suspectDefault": true, "clamped": false } },
+    { "name": "render-4-certain", "input": { "render_height": 4 }, "expected": { "render_height": 4, "height_source": "tile", "bucket": "tileCertain", "quarantined": false, "suspectDefault": false, "clamped": false } },
+    { "name": "render-25-certain", "input": { "render_height": 25 }, "expected": { "render_height": 25, "height_source": "tile", "bucket": "tileCertain", "quarantined": false, "suspectDefault": false, "clamped": false } },
+    { "name": "render-high-junk", "input": { "render_height": "high" }, "expected": { "render_height": 5, "height_source": "default", "bucket": "default", "quarantined": true, "suspectDefault": false, "clamped": false } },
+    { "name": "height-junk-levels-4", "input": { "height": "high", "levels": 4 }, "expected": { "render_height": 14.64, "height_source": "levels", "bucket": "levels", "quarantined": true, "suspectDefault": false, "clamped": false } },
+    { "name": "empty-props", "input": {}, "expected": { "render_height": 5, "height_source": "default", "bucket": "default", "quarantined": true, "suspectDefault": false, "clamped": false } },
+    { "name": "building-levels-2", "input": { "building:levels": 2 }, "expected": { "render_height": 7.32, "height_source": "levels", "bucket": "levels", "quarantined": false, "suspectDefault": false, "clamped": false } }
+  ]
+}

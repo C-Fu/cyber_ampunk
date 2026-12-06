@@ -1,0 +1,66 @@
+{
+  "description": "Ring validity fixtures for GEO-05 (plan 14-01). Small lon/lat rings near the Putra anchor (101.681, 2.934). Exterior rings are CCW (signedArea > 0), holes CW (signedArea < 0), GeoJSON right-hand rule. Each case: a GeoJSON Polygon/MultiPolygon feature + expected repairBuilding action and reason tags.",
+  "cases": {
+    "bowtie": {
+      "feature": {
+        "type": "Feature",
+        "properties": { "osm_id": 900001 },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [[[101.68, 2.93], [101.682, 2.932], [101.682, 2.93], [101.68, 2.932], [101.68, 2.93]]]
+        }
+      },
+      "expected": { "action": "dropped", "reasonsIncludes": ["selfIntersecting"] }
+    },
+    "wrongWinding": {
+      "feature": {
+        "type": "Feature",
+        "properties": { "osm_id": 900002 },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [[[101.68, 2.93], [101.68, 2.931], [101.681, 2.931], [101.681, 2.93], [101.68, 2.93]]]
+        }
+      },
+      "expected": { "action": "repaired", "reasonsIncludes": ["windingFixed"] }
+    },
+    "holeOutsideShell": {
+      "feature": {
+        "type": "Feature",
+        "properties": { "osm_id": 900003 },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [[101.68, 2.93], [101.684, 2.93], [101.684, 2.934], [101.68, 2.934], [101.68, 2.93]],
+            [[101.7, 2.95], [101.7, 2.951], [101.701, 2.951], [101.701, 2.95], [101.7, 2.95]]
+          ]
+        }
+      },
+      "expected": { "action": "repaired", "reasonsIncludes": ["holesDropped"], "outputRingCount": 1 }
+    },
+    "multipolygonTwoParts": {
+      "feature": {
+        "type": "Feature",
+        "properties": { "osm_id": 900004 },
+        "geometry": {
+          "type": "MultiPolygon",
+          "coordinates": [
+            [[[101.68, 2.93], [101.681, 2.93], [101.681, 2.931], [101.68, 2.931], [101.68, 2.93]]],
+            [[[101.683, 2.93], [101.684, 2.93], [101.684, 2.931], [101.683, 2.931], [101.683, 2.93]]]
+          ]
+        }
+      },
+      "expected": { "action": "ok", "reasonsIncludes": ["multipolygons"], "outputGeometryType": "MultiPolygon" }
+    },
+    "truncatedRing": {
+      "feature": {
+        "type": "Feature",
+        "properties": { "osm_id": 900005 },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [[[101.68, 2.93], [101.681, 2.93], [101.68, 2.93]]]
+        }
+      },
+      "expected": { "action": "dropped", "reasonsIncludes": ["degenerate"] }
+    }
+  }
+}

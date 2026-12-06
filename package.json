@@ -11,10 +11,11 @@
     "check:landmarks": "node tools/check-landmarks.js --mod mods/ampang --all --build builds/ampang --strict-ground",
     "check:landmark-pack": "node tools/check-landmark-pack.js",
     "check:minimap-landmarks": "node tools/check-minimap-landmarks.js",
+    "check:geo": "node tools/check-geo-module.js",
     "check:lrt": "node tools/check-lrt-bands.js && node tools/check-lrt-names.js && node tools/check-glyph-legibility.js",
     "check:requirements-12": "node tools/check-requirements-12.js",
     "landmark:build": "node tools/landmarks/build.js",
- "check:batu-caves": "node tools/check-batu-caves.js",
+    "check:batu-caves": "node tools/check-batu-caves.js",
     "forma:build": "node toolkit/index.js forma-build",
     "check:forma-contract": "node tools/check-forma-build-contract.js",
     "check:merge-contract": "node tools/check-merge-contract.js",
@@ -51,12 +52,14 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@mapbox/vector-tile": "^3.0.0",
     "@gltf-transform/core": "^4.5.1",
     "@gltf-transform/extensions": "^4.5.1",
     "@gltf-transform/functions": "^4.5.1",
     "forma-3d": "0.4.2",
     "ktx2tools": "^1.1.0",
     "meshoptimizer": "^1.3.0",
+    "pbf": "^5.2.1",
     "playwright-core": "^1.65.1"
   }
 }
