@@ -1,0 +1,83 @@
+{
+  "pin": {
+    "activeJsonPath": "mods/putrajaya_test/extract/active.json",
+    "pinDir": "mods/putrajaya_test/extract/2026-12-06T150400Z__pbf",
+    "source": "geofabrik-osmium-pbf",
+    "centre": {
+      "lat": 2.934,
+      "lon": 101.681
+    },
+    "bbox": {
+      "west": 101.67019399067402,
+      "south": 2.9250067963627546,
+      "east": 101.69180600932597,
+      "north": 2.9429932036372457
+    },
+    "bboxM": {
+      "w": 2400,
+      "h": 2000
+    },
+    "origin": {
+      "lat0": 2.934,
+      "lon0": 101.681
+    }
+  },
+  "params": {
+    "center": {
+      "lat": 2.934,
+      "lon": 101.681
+    },
+    "bboxW": 2400,
+    "bboxH": 2000,
+    "out": "mods/putrajaya_test/overlay/maps/putrajaya_test",
+    "name": "putrajaya_test"
+  },
+  "counts": {
+    "roadFeatures": 1442,
+    "drivableFeatures": 1197,
+    "tunnelFeaturesDropped": 6,
+    "tunnelDrivablePartsDropped": 0,
+    "bridgeFeatures": 28,
+    "bridgeEdges": 17,
+    "clippedRoadFeatures": 138,
+    "layerNegKeptFeatures": 11,
+    "closedParts": 25,
+    "sameLayerCrossingsSplit": 0,
+    "gradeSeparatedCrossingsNotSplit": 29
+  },
+  "graph": {
+    "nodes": 1500,
+    "edges": 1920,
+    "components": 29,
+    "largestComponentNodes": 1325,
+    "degree0Nodes": 0,
+    "selfLoops": 1,
+    "onewayEdges": 986
+  },
+  "spawn": {
+    "osm_id": 23844459,
+    "position": [
+      -337.84,
+      169.23
+    ],
+    "yaw": -0.32894,
+    "road": 55,
+    "lengthM": 803.4,
+    "straightness": 0.998766,
+    "distCentreM": 377.86
+  },
+  "outputsSha256": {
+    "map.json": "2cc27ea6ca1456cce467dfb81d5a642a8f5884d11e9e33049a7d3ef2975feaae",
+    "landuse.png": "d2cf2f9f1352d938477fbf0d8542e2cddee993b0506e9ffd737b278ac8f4a693",
+    "minimap.png": "62e54a2731d89765bd1fa3104e44b699e5753113bc664073eac0cee3371750ca"
+  },
+  "splice": {
+    "entry": "mods/ampang/overlay/assets/index-BF0aHqAk.js",
+    "patched": true,
+    "sha256": "34237762a12b9ef0f1969cc1cf39c7a30e405fc06946e9b180c85b6f1e0c47e4"
+  },
+  "still": {
+    "file": "title/putrajaya_test-still.webp",
+    "source": null
+  }
+}
