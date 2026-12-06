@@ -20,6 +20,16 @@ materially, so the top of the file is always current.
 
 ### In flight when this was written
 
+**Checkpoint 2026-12-06 — user resumed: "address gaps manually" incl. train motion (D-12 revisited).**
+Executor dispatched to splice a minimal train animator into `mods/ampang/overlay/assets/
+index-BF0aHqAk.js` (anchor after `a.add(A.root,g.root);`, runtime-discovered `twr_lrt_train`
+instances, `setInstanceTransform`, 3.89 m/s, `?notrains` kill switch, committed patch script
+with `--check/--revert`, hard stop-and-restore if boot/perf breaks). On proof: D-16 amendment,
+VERIFICATION addendum (DENSITY-03/VER-04 met iff motion pair passes), REQUIREMENTS ticks,
+then re-audit → complete → cleanup. **Do not complete/cleanup until the train proof is in.**
+Previous state: audit `gaps_found` 28/30 (`c83ae17`), user twice chose Stop; this resume
+supersedes it. Gate at stop: 11/11 PASS (nvidia|ampere|), capture unmutated, tree clean.
+
 **Checkpoint 2026-12-06 — AUTONOMOUS MODE STOPPED BY USER at milestone lifecycle (audit).**
 All 4 phases executed and verified (P10/P11/P12 passed; P13 gaps_found for the sole D-12 train
 clause). Code review + fixes and UI reviews done for every phase. Milestone audit written:
