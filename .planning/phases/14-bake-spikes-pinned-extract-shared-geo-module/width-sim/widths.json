@@ -1,0 +1,197 @@
+{
+  "recordedAt": "2026-12-06T10:02:43.355Z",
+  "recordedFromPin": "2026-12-06T095124Z__pbf",
+  "method": "boe-2x2-box-blur-separable-1-2-1-4",
+  "lockThresholdPct": 99,
+  "blurLeg": true,
+  "classes": {
+    "minor": {
+      "startWidth": 8,
+      "archCap": 8,
+      "stackFloor": 8,
+      "candidatesTried": [
+        8
+      ],
+      "solidPctByWidth": {
+        "synthetic": {
+          "8": 100
+        },
+        "real": {
+          "8": 100
+        }
+      },
+      "lockedWidth": 8,
+      "lockedType": "street",
+      "lockRule": "smallest candidate >= max(startWidth-4, stackFloor)=8 with synthetic>=99 and real>=99 (both legs, blur on); never above archCap 8",
+      "residualGapPct": 0
+    },
+    "motorway": {
+      "startWidth": 24,
+      "archCap": 24,
+      "stackFloor": 18,
+      "candidatesTried": [
+        20,
+        21,
+        22,
+        23,
+        24
+      ],
+      "solidPctByWidth": {
+        "synthetic": {
+          "20": 100,
+          "21": 100,
+          "22": 100,
+          "23": 100,
+          "24": 100
+        },
+        "real": {
+          "20": 100,
+          "21": 100,
+          "22": 100,
+          "23": 100,
+          "24": 100
+        }
+      },
+      "lockedWidth": 20,
+      "lockedType": "boulevard",
+      "lockRule": "smallest candidate >= max(startWidth-4, stackFloor)=20 with synthetic>=99 and real>=99 (both legs, blur on); never above archCap 24",
+      "residualGapPct": 0
+    },
+    "primary": {
+      "startWidth": 16,
+      "archCap": 16,
+      "stackFloor": 14,
+      "candidatesTried": [
+        14,
+        15,
+        16
+      ],
+      "solidPctByWidth": {
+        "synthetic": {
+          "14": 100,
+          "15": 100,
+          "16": 100
+        },
+        "real": {
+          "14": 100,
+          "15": 100,
+          "16": 100
+        }
+      },
+      "lockedWidth": 14,
+      "lockedType": "avenue",
+      "lockRule": "smallest candidate >= max(startWidth-4, stackFloor)=14 with synthetic>=99 and real>=99 (both legs, blur on); never above archCap 16",
+      "residualGapPct": 0
+    },
+    "secondary": {
+      "startWidth": 13,
+      "archCap": 13,
+      "stackFloor": 11,
+      "candidatesTried": [
+        11,
+        12,
+        13
+      ],
+      "solidPctByWidth": {
+        "synthetic": {
+          "11": 100,
+          "12": 100,
+          "13": 100
+        },
+        "real": {
+          "11": 100,
+          "12": 100,
+          "13": 100
+        }
+      },
+      "lockedWidth": 11,
+      "lockedType": "avenue",
+      "lockRule": "smallest candidate >= max(startWidth-4, stackFloor)=11 with synthetic>=99 and real>=99 (both legs, blur on); never above archCap 13",
+      "residualGapPct": 0
+    },
+    "service": {
+      "startWidth": 6,
+      "archCap": 6,
+      "stackFloor": 4,
+      "candidatesTried": [
+        4,
+        5,
+        6
+      ],
+      "solidPctByWidth": {
+        "synthetic": {
+          "4": 100,
+          "5": 100,
+          "6": 100
+        },
+        "real": {
+          "4": 100,
+          "5": 100,
+          "6": 100
+        }
+      },
+      "lockedWidth": 4,
+      "lockedType": "street",
+      "lockRule": "smallest candidate >= max(startWidth-4, stackFloor)=4 with synthetic>=99 and real>=99 (both legs, blur on); never above archCap 6",
+      "residualGapPct": 0
+    },
+    "tertiary": {
+      "startWidth": 11,
+      "archCap": 11,
+      "stackFloor": 9,
+      "candidatesTried": [
+        9,
+        10,
+        11
+      ],
+      "solidPctByWidth": {
+        "synthetic": {
+          "9": 100,
+          "10": 100,
+          "11": 100
+        },
+        "real": {
+          "9": 100,
+          "10": 100,
+          "11": 100
+        }
+      },
+      "lockedWidth": 9,
+      "lockedType": "street",
+      "lockRule": "smallest candidate >= max(startWidth-4, stackFloor)=9 with synthetic>=99 and real>=99 (both legs, blur on); never above archCap 11",
+      "residualGapPct": 0
+    },
+    "trunk": {
+      "startWidth": 20,
+      "archCap": 20,
+      "stackFloor": 16,
+      "candidatesTried": [
+        16,
+        17,
+        18,
+        19,
+        20
+      ],
+      "solidPctByWidth": {
+        "synthetic": {
+          "16": 100,
+          "17": 100,
+          "18": 100,
+          "19": 100,
+          "20": 100
+        },
+        "real": {
+          "16": 100,
+          "17": 100,
+          "18": 100,
+          "19": 100,
+          "20": 100
+        }
+      },
+      "lockedWidth": 16,
+      "lockedType": "boulevard",
+      "lockRule": "smallest candidate >= max(startWidth-4, stackFloor)=16 with synthetic>=99 and real>=99 (both legs, blur on); never above archCap 20; real leg empty for trunk in pin 2026-12-06T095124Z__pbf (0 centrelines sampled): real solidPct recorded vacuous 100 at every candidate, synthetic leg governs",
+      "residualGapPct": 0
+    }
+  }
+}
