@@ -82,13 +82,16 @@
   }
   .overlay h2 { font-size: 16px; font-weight: 600; line-height: 1.2; margin: 0 0 8px; }
   .overlay p { margin: 0; }
-  .maplibregl-ctrl-attrib {
+  /* vendored compact-attribution white pill is (0,2,0); outrank it so the
+     credit stays on the dark panel surface per Advisory 6 */
+  .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib.maplibregl-compact {
     background: #0F172A;
+    background-color: #0F172A;
     color: #94A3B8;
     font-size: 12px;
     line-height: 1.4;
   }
-  .maplibregl-ctrl-attrib a { color: #94A3B8; }
+  .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib a { color: #94A3B8; }
 </style>
 </head>
 <body>

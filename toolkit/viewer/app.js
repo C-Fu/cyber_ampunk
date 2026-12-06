@@ -74,11 +74,16 @@ const ROAD_COLOUR = ['case',
     ['==', ['get', 'class'], 'unclassified'], ['==', ['get', 'class'], 'unclassified_link']], '#38BDF8',
   '#7D94A8'];
 
-function roadWidthExpr() {
+// Zoom may only feed a top-level interpolate, so the casing +2px lives
+// inside each stop value rather than wrapping the whole expression.
+function roadWidthExpr(extra) {
+  const at = (floor, factor) => extra
+    ? ['+', ['max', floor, ['*', factor, WIDTH_EXPR]], extra]
+    : ['max', floor, ['*', factor, WIDTH_EXPR]];
   return ['interpolate', ['linear'], ['zoom'],
-    12, ['max', 1, ['*', 0.10, WIDTH_EXPR]],
-    14, ['max', 1.5, ['*', 0.20, WIDTH_EXPR]],
-    17, ['max', 2, ['*', 0.80, WIDTH_EXPR]]];
+    12, at(1, 0.10),
+    14, at(1.5, 0.20),
+    17, at(2, 0.80)];
 }
 
 // Percentage of buildings on the default height: guarded so an empty pin
@@ -250,11 +255,11 @@ async function main() {
       { id: 'water', type: 'fill', source: 'water', paint: { 'fill-color': '#0B3D66' } },
       {
         id: 'road-casing', type: 'line', source: 'roads', filter: roadFilter,
-        paint: { 'line-color': '#070510', 'line-width': ['+', roadWidthExpr(), 2] },
+        paint: { 'line-color': '#070510', 'line-width': roadWidthExpr(2) },
       },
       {
         id: 'road-surface', type: 'line', source: 'roads', filter: roadFilter,
-        paint: { 'line-color': ROAD_COLOUR, 'line-width': roadWidthExpr() },
+        paint: { 'line-color': ROAD_COLOUR, 'line-width': roadWidthExpr(0) },
       },
       {
         id: 'bld-3d', type: 'fill-extrusion', source: 'buildings',
@@ -268,6 +273,12 @@ async function main() {
       },
     ],
   };
+
+  // Capture hash presence before construction: with hash:true the library
+  // writes the constructor camera into the URL before the load event fires,
+  // so checking location.hash inside the load handler would always skip
+  // the fitted opening pose (measured in the headless smoke).
+  const hadHash = location.hash !== '';
 
   map = new Map({
     container: 'map',
@@ -291,7 +302,7 @@ async function main() {
 
   map.on('load', () => {
     mapReady = true;
-    if (!location.hash) {
+    if (!hadHash) {
       map.fitBounds([[BBOX_WEST, BBOX_SOUTH], [BBOX_EAST, BBOX_NORTH]], { padding: 48, duration: 0 });
       map.jumpTo({ pitch: 50, bearing: -20 });
     }
