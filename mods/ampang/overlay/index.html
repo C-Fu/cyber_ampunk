@@ -289,7 +289,7 @@
       .intro-card {
         margin: 0;
         box-sizing: border-box;
-        flex: 1 1 calc(50% - 12px);
+        flex: 1 1 calc(33.333% - 16px);
         min-width: 0;
         padding: 16px;
         background: #0d131a;
@@ -322,6 +322,10 @@
         display: flex;
         flex-direction: column;
         gap: 16px;
+        flex: 1;
+      }
+      .intro-card .intro-button {
+        margin-top: auto;
       }
       .intro-card__name {
         margin: 0;
@@ -331,6 +335,7 @@
         letter-spacing: 0.08em;
         color: #ffffff;
         text-transform: uppercase;
+        overflow-wrap: anywhere;
       }
       .intro-card__tagline {
         margin: 0;
@@ -589,7 +594,7 @@
           <span class="intro-brand-line">CYBER_</span><span class="intro-brand-line--accent">AMPUNK</span>
         </h1>
         <hr class="intro-rule" aria-hidden="true" />
-        <p class="intro-tagline">Two cities under the same rain. Pick your world.</p>
+        <p class="intro-tagline">Three cities under the same rain. Pick your world.</p>
 
         <div class="intro-cards">
           <article class="intro-card" data-world="metro" aria-labelledby="card-name-metro">
@@ -627,6 +632,24 @@
               <button type="button" class="intro-button intro-button--ampang" data-world="ampang">ENTER AMPUNK</button>
             </div>
           </article>
+
+          <article class="intro-card" data-world="putrajaya_test" aria-labelledby="card-name-putrajaya_test">
+            <img
+              class="intro-card__still"
+              src="/title/putrajaya_test-still.webp"
+              alt=""
+              width="1280"
+              height="720"
+              loading="eager"
+              decoding="async"
+            />
+            <div class="intro-card__body">
+              <h2 class="intro-card__name" id="card-name-putrajaya_test">PUTRAJAYA_<wbr>TEST&#8203;</h2>
+              <p class="intro-card__tagline">Putrajaya — lake city under the same rain&#8203;</p>
+              <p class="intro-card__meta">PUTRA MOSQUE · LAKE · NEON</p>
+              <button type="button" class="intro-button intro-button--putrajaya_test" data-world="putrajaya_test">ENTER PUTRAJAYA_TEST</button>
+            </div>
+          </article>
         </div>
 
         <p class="intro-credit">://BY C-Fu</p>
@@ -659,8 +682,8 @@
         var EMPTY = '\u200B';
         var script = document.currentScript;
         var ENTRY = script && script.getAttribute('data-entry');
-        var WORLDS = { metro: 1, ampang: 1 };
-        var WORLDS_TEXT = { metro: 'metro', ampang: 'ampang' };
+        var WORLDS = { metro: 1, ampang: 1, putrajaya_test: 1 };
+        var WORLDS_TEXT = { metro: 'metro', ampang: 'ampang', putrajaya_test: 'putrajaya_test' };
         var state = 'ready';
         var lastWorld = null;
         var handoffDone = false;
