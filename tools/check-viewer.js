@@ -1,5 +1,7 @@
-// VIEW-04 fresh-pin parity gate (Phase 15, plan 15-01): proves the active
-// dated pin is the Phase 14 historical pin plus populated road names only.
+// VIEW-04 fresh-pin parity gate (Phase 15, plan 15-01) plus vendor pins
+// (plan 15-02): proves the active dated pin is the Phase 14 historical pin
+// plus populated road names only, and that the vendored MapLibre dist files
+// are byte-identical to the pinned npm tarball bytes.
 // Checks: fresh-pin-parity — resolves mods/putrajaya_test/extract/active.json,
 // loads the active pin and the historical pin
 // 2026-12-06T101444Z__pbf, and asserts equal per-kind lengths (building 485,
@@ -7,8 +9,12 @@
 // properties with road name masked (the only permitted difference), identical
 // manifest census (counts, roadsByClass, height buckets, validity dropped,
 // hide3d), a named-drivable-road count > 0 in the fresh pin, and the
-// historical pin features SHA-256 unchanged. Later plans extend this harness
-// with additional named check blocks; none are claimed here.
+// historical pin features SHA-256 unchanged. vendor-pins — SHA-256 and
+// byte size of each vendored MapLibre dist file (maplibre-gl.mjs,
+// maplibre-gl-worker.mjs, maplibre-gl.css) equal the constants measured at
+// vendor time from the maplibre-gl@6.21.0 tarball, and the licence file
+// exists and contains BSD. Later plans extend this harness with additional
+// named check blocks; none are claimed here.
 // Usage: node tools/check-viewer.js [--self-check]
 //   --self-check runs the parity comparator over an in-memory fixture with
 //   one mutated geometry coordinate and requires the mismatch to be detected
@@ -28,6 +34,13 @@ const DRIVABLE_CLASSES = new Set([
   'motorway', 'trunk', 'primary', 'secondary', 'tertiary',
   'minor', 'residential', 'unclassified', 'service',
 ]);
+// Vendored MapLibre GL JS 6.21.0 dist pins, measured from the npm pack
+// tarball at vendor time (plan 15-02). Byte drift fails closed.
+const VENDOR_PINS = {
+  'maplibre-gl.mjs': { sha256: '4e2ae64b895d3e7830fafb50b17a3ef4a11ccd648e5ddcc7c35d6263a4e4b8f1', bytes: 1124871 },
+  'maplibre-gl-worker.mjs': { sha256: 'ca8f8620e73ccfbb761624c9a54773630c7e2cff6ce1d2db52839a801aaddba8', bytes: 524310 },
+  'maplibre-gl.css': { sha256: 'a90798a1953017790e590f7e1bd35ff103a8a4263972cb47290b78adf86f8c20', bytes: 71596 },
+};
 
 function deepEqual(a, b) {
   if (a === b) return true;
@@ -224,6 +237,29 @@ async function main() {
           'fresh pin must carry at least one named drivable road');
       }
       mark('fresh-pin-parity', before);
+
+      // vendor-pins: vendored MapLibre dist bytes equal the tarball-measured
+      // SHA-256 + byte-size constants; licence retained and contains BSD.
+      before = failures.length;
+      const vendorDir = path.join(REPO, 'toolkit', 'viewer', 'vendor');
+      for (const [name, pin] of Object.entries(VENDOR_PINS)) {
+        const vendorPath = path.join(vendorDir, name);
+        let data = null;
+        try { data = fs.readFileSync(vendorPath); } catch { data = null; }
+        expect(data !== null, 'vendor-pins',
+          `vendored file must exist: toolkit/viewer/vendor/${name}`);
+        if (data !== null) {
+          expect(data.length === pin.bytes, 'vendor-pins',
+            `vendored ${name} must be ${pin.bytes} bytes (got ${data.length})`);
+          expect(sha256Hex(data) === pin.sha256, 'vendor-pins',
+            `vendored ${name} SHA-256 must equal the pinned tarball value`);
+        }
+      }
+      let licence = null;
+      try { licence = fs.readFileSync(path.join(vendorDir, 'maplibre-gl-LICENSE.txt'), 'utf8'); } catch { licence = null; }
+      expect(licence !== null && licence.includes('BSD'), 'vendor-pins',
+        'vendored licence file must exist and contain BSD');
+      mark('vendor-pins', before);
     }
   } finally {
     if (scratchRoot) fs.rmSync(scratchRoot, { recursive: true, force: true });
