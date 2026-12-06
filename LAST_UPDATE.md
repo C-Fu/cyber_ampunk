@@ -20,6 +20,19 @@ materially, so the top of the file is always current.
 
 ### In flight when this was written
 
+**Checkpoint 2026-12-06 — AUTONOMOUS MODE STOPPED BY USER at milestone lifecycle (audit).**
+All 4 phases executed and verified (P10/P11/P12 passed; P13 gaps_found for the sole D-12 train
+clause). Code review + fixes and UI reviews done for every phase. Milestone audit written:
+`.planning/v2.0-MILESTONE-AUDIT.md` (`c83ae17`) — **28/30 requirements**, status `gaps_found`
+forced by DENSITY-03/VER-04 train partials (accepted D-12). Integration BLOCKER
+(`deploy --ampang` dead alias) fixed during audit (`240ecc7`). User chose **Stop — fix gaps
+manually** over accepting gaps: **do NOT auto-resume complete/cleanup on plain continue**;
+ask first. Resume manually with `/gsd-audit-milestone` to review, then
+`/gsd-complete-milestone v2.0` when ready (or `/gsd-autonomous --from 13`).
+Full detail: `13-REVIEW.md`, `13-REVIEW-FIX.md`, `13-UI-REVIEW.md`, `13-GAP-CLOSURE.md`,
+`12-BATU-CLOSURE.md`, audit tech-debt list. Gate state at stop: 11/11 PASS (nvidia|ampere|),
+capture unmutated 333/333, tree clean.
+
 **Checkpoint 2026-12-05 (evening) — previous three agents all completed; two new ones in flight.**
 - *Phase 12 review fixer:* done — all 3 blockers / 5 warnings / 4 info fixed, `12-REVIEW-FIX.md`
   committed (`10c14c0`), gate 10/10, capture unmutated. **No landmark exceeds the 8,000 drawn-tri
