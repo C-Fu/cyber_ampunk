@@ -13,6 +13,7 @@
     "check:minimap-landmarks": "node tools/check-minimap-landmarks.js",
     "check:geo": "node tools/check-geo-module.js",
     "check:bake": "node tools/check-bake-extract.js --final-pin",
+    "check:viewer": "node tools/check-viewer.js",
     "check:lrt": "node tools/check-lrt-bands.js && node tools/check-lrt-names.js && node tools/check-glyph-legibility.js",
     "check:requirements-12": "node tools/check-requirements-12.js",
     "landmark:build": "node tools/landmarks/build.js",
