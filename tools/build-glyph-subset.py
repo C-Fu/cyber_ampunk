@@ -11,6 +11,7 @@
 import hashlib
 import json
 import os
+import re
 import sys
 
 import numpy as np
@@ -51,24 +52,52 @@ def parent_class(cls):
 def enumerate_codepoints(features):
     codepoints = {0x20}
     for feature in features:
-        props = feature.get('properties') or {}
+        if not isinstance(feature, dict):
+            fail(f'feature entry is not an object: {type(feature).__name__}')
+        props = feature.get('properties')
+        if props is None:
+            props = {}
+        if not isinstance(props, dict):
+            fail(f'feature properties is not an object: {type(props).__name__}')
         if props.get('kind') != 'road':
             continue
         if parent_class(props.get('class')) not in DRIVABLE_CLASSES:
             continue
         name = props.get('name')
-        if not isinstance(name, str) or name.strip() == '':
+        # Literal exact-subset rule (IN-03): every codepoint of every
+        # non-empty name counts — whitespace-only names are not skipped.
+        if not isinstance(name, str) or name == '':
             continue
         for ch in name:
             codepoints.add(ord(ch))
     return sorted(codepoints)
 
 
-def resolve_font():
+def resolve_font(codepoints):
+    tried = []
     for candidate in FONT_CANDIDATES:
-        if os.path.isfile(candidate):
+        if not os.path.isfile(candidate):
+            tried.append(f'{candidate}: not present')
+            continue
+        try:
+            tt_font = TTFont(candidate)
+            try:
+                cmap = tt_font.getBestCmap()
+            finally:
+                tt_font.close()
+        except Exception as exc:
+            tried.append(f'{candidate}: unreadable cmap ({exc})')
+            continue
+        try:
+            ImageFont.truetype(candidate, SIZE)
+        except Exception as exc:
+            tried.append(f'{candidate}: truetype load failed ({exc})')
+            continue
+        missing = [cp for cp in codepoints if cp not in cmap]
+        if not missing:
             return candidate
-    fail('no usable system font found (tried: ' + ', '.join(FONT_CANDIDATES) + ')')
+        tried.append(f'{candidate}: missing {len(missing)} codepoints')
+    fail('no candidate font covers the required codepoints (' + '; '.join(tried) + ')')
     return None
 
 
@@ -184,7 +213,20 @@ def main():
     pin = active.get('pin') if isinstance(active, dict) else None
     if not isinstance(pin, str) or pin == '':
         fail(f'pin pointer {active_path} carries no pin name')
+    # Same validation rule as the viewer client (IN-06): word chars, dots
+    # and dashes only, no dot-dot, no separators; the resolved features
+    # path must additionally stay under the extract root.
+    if not re.fullmatch(r'[\w.-]+', pin) or '..' in pin or '/' in pin or '\\' in pin:
+        fail(f'pin pointer {active_path} carries an invalid pin name: {pin!r}')
     features_path = os.path.join(EXTRACT_ROOT, pin, 'features.geojson')
+    extract_real = os.path.realpath(EXTRACT_ROOT)
+    features_real = os.path.realpath(features_path)
+    try:
+        contained = os.path.commonpath([extract_real, features_real]) == extract_real
+    except ValueError:
+        contained = False
+    if not contained:
+        fail(f'pin features path escapes the extract root: {features_path}')
     try:
         with open(features_path, 'r', encoding='utf-8') as fh:
             feature_collection = json.load(fh)
@@ -196,17 +238,9 @@ def main():
 
     codepoints = enumerate_codepoints(features)
 
-    font_path = resolve_font()
-    try:
-        cmap = TTFont(font_path).getBestCmap()
-    except Exception as exc:
-        fail(f'could not read font cmap for {font_path}: {exc}')
-    missing = [cp for cp in codepoints if cp not in cmap]
-    if missing:
-        fail(
-            'font ' + font_path + ' is missing required codepoints: '
-            + ', '.join(f'U+{cp:04X}' for cp in missing)
-        )
+    # First candidate covering the full required set wins; coverage is
+    # tested per candidate inside resolve_font (WR-09).
+    font_path = resolve_font(codepoints)
 
     buckets = {}
     for cp in codepoints:
@@ -228,25 +262,46 @@ def main():
     with open(font_path, 'rb') as fh:
         font_sha256 = hashlib.sha256(fh.read()).hexdigest()
 
-    os.makedirs(GLYPH_DIR, exist_ok=True)
-    # Drop stale buckets from a previous enumeration so the shipped set is
-    # always exactly the active-pin set.
-    for stale in os.listdir(GLYPH_DIR):
-        if stale.endswith('.pbf') and stale not in outputs:
-            os.remove(os.path.join(GLYPH_DIR, stale))
-    for filename, payload in outputs.items():
-        with open(os.path.join(GLYPH_DIR, filename), 'wb') as fh:
-            fh.write(payload)
-
     coverage = {
         'font': {'path': font_path, 'sha256': font_sha256},
         'pin': pin,
         'codepoints': codepoints,
         'ranges': ranges,
     }
-    with open(os.path.join(GLYPH_DIR, 'coverage.json'), 'w', encoding='utf-8') as fh:
-        json.dump(coverage, fh, indent=2, sort_keys=True)
-        fh.write('\n')
+
+    # Atomic write phase (WR-08): stage each payload as a temp file in the
+    # same directory, fsync, then os.replace it into place. Stale buckets
+    # are deleted only after every replacement succeeds, and coverage.json
+    # (staged the same way) lands last, so a crash mid-write can never
+    # leave a truncated bucket or a coverage file describing a pin that
+    # was never fully written.
+    os.makedirs(GLYPH_DIR, exist_ok=True)
+    try:
+        for filename, payload in outputs.items():
+            tmp_path = os.path.join(GLYPH_DIR, filename + '.tmp')
+            with open(tmp_path, 'wb') as fh:
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, os.path.join(GLYPH_DIR, filename))
+        for stale in os.listdir(GLYPH_DIR):
+            if stale.endswith('.pbf') and stale not in outputs:
+                os.remove(os.path.join(GLYPH_DIR, stale))
+        coverage_tmp = os.path.join(GLYPH_DIR, 'coverage.json.tmp')
+        with open(coverage_tmp, 'w', encoding='utf-8') as fh:
+            json.dump(coverage, fh, indent=2, sort_keys=True)
+            fh.write('\n')
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(coverage_tmp, os.path.join(GLYPH_DIR, 'coverage.json'))
+    except OSError as exc:
+        for stale in os.listdir(GLYPH_DIR):
+            if stale.endswith('.tmp'):
+                try:
+                    os.remove(os.path.join(GLYPH_DIR, stale))
+                except OSError:
+                    pass
+        fail(f'could not write glyph outputs under {GLYPH_DIR}: {exc}')
 
     print(f'pin: {pin}')
     print(f'font: {font_path}')
