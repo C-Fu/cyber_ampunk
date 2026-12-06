@@ -1,0 +1,71 @@
+{
+  "recordedAt": "2026-12-06T09:59:34.375Z",
+  "recordedFromPin": "2026-12-06T095124Z__pbf",
+  "pathTaken": "pbf",
+  "buildings": 485,
+  "tileCertain": 0,
+  "tileSuspectDefault5m": 0,
+  "measured": 7,
+  "levels": 14,
+  "default": 464,
+  "quarantined": 464,
+  "clamped": 0,
+  "suspectShare": 0.9567,
+  "fallbackDominant": true,
+  "histogramTop": [
+    [
+      5,
+      464
+    ],
+    [
+      29,
+      4
+    ],
+    [
+      76.86,
+      4
+    ],
+    [
+      7.32,
+      3
+    ],
+    [
+      10.98,
+      3
+    ],
+    [
+      43.92,
+      2
+    ],
+    [
+      18.3,
+      1
+    ],
+    [
+      20,
+      1
+    ],
+    [
+      36.6,
+      1
+    ],
+    [
+      84,
+      1
+    ]
+  ],
+  "maxRenderHeight": 100,
+  "overpass": {
+    "status": "unavailable",
+    "joinedBuildings": 0,
+    "medianMPerLevel": null
+  },
+  "levelsFactorM": 3.66,
+  "lockedDefaultM": 5,
+  "lockedClamp": [
+    3,
+    300
+  ],
+  "lockRuleApplied": "Pitfall 5 pre-registered rule: LEVELS_FACTOR_M stays 3.66 unless medianMPerLevel exists and differs by >10%; lockedDefaultM is 5 unless suspectShare>0.7 and tileCertain>=30 (then tileCertain median clamped [5,12]); lockedClamp is [3,300] unless maxRenderHeight>300 (then high rounds up to nearest 50)",
+  "lockRationale": "pathTaken pbf: buckets tileCertain=0 tileSuspectDefault5m=0 measured=7 levels=14 default=464 of 485 buildings; suspectShare=0.9567 (>0.7: true) but tileCertain=0 (<30), so lockedDefaultM stays 5 per Pitfall 5 rule; maxRenderHeight=100 (<=300), so lockedClamp stays [3,300]; medianMPerLevel=null (no tileCertain joined rows on the raw path), so LEVELS_FACTOR_M stays 3.66. Overpass unavailable (HTTP 502). Honest headline: the default bucket dominates this pin (464/485 buildings carry no raw height/levels tag), so the fallback-dominant skyline applies."
+}

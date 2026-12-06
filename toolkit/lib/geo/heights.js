@@ -2,8 +2,10 @@
 // building height flows through. Total function — junk tags are quarantined
 // and counted, never thrown and never silently coerced. Pure CJS, zero
 // imports. DEFAULT_HEIGHT_M / CLAMP / LEVELS_FACTOR_M below are the ONLY
-// default/clamp literals anywhere in the new geo code; plan 14-04 revises
-// the values from census evidence inside this file only.
+// default/clamp literals anywhere in the new geo code. Census-locked by
+// plan 14-04: .planning/phases/14-bake-spikes-pinned-extract-shared-geo-module/14-height-census.json
+// recorded from pin 2026-12-06T095124Z__pbf on 2026-12-06 — the constants
+// below equal that census's lockedDefaultM / lockedClamp / levelsFactorM.
 //
 // One bucket mapping is used verbatim by the bake counts, the 14-04 census,
 // and the 14-05 sum assertion:

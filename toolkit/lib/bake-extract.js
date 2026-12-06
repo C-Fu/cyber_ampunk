@@ -1289,7 +1289,7 @@ function writePin(processed, ctx) {
         defaultM: DEFAULT_HEIGHT_M,
         clamp: CLAMP,
         levelsFactorM: LEVELS_FACTOR_M,
-        lockedFrom: 'census-pending',
+        lockedFrom: '14-height-census.json from pin 2026-12-06T095124Z__pbf',
         quarantined: processed.counts.heights.quarantined,
       },
       widthTable: {},
