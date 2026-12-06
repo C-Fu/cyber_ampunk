@@ -170,8 +170,15 @@ async function main() {
   emitResult({ verb, ...result }, pretty);
 }
 
+// main() is async: a synchronous try/catch cannot catch a later promise
+// rejection from a verb handler, so attach .catch as well — a crashing
+// verb still prints exactly one JSON object and exits 2 (CR-01).
 try {
-  main();
+  main().catch((e) => {
+    console.error('HARNESS ERROR:', e);
+    process.stdout.write(JSON.stringify({ ok: false, verb: process.argv[2] || null, error: String(e && e.message ? e.message : e) }) + '\n');
+    process.exit(2);
+  });
 } catch (e) {
   console.error('HARNESS ERROR:', e);
   process.stdout.write(JSON.stringify({ ok: false, verb: process.argv[2] || null, error: String(e && e.message ? e.message : e) }) + '\n');

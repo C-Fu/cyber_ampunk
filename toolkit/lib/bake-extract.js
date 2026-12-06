@@ -100,8 +100,15 @@ function relPosix(absPath) {
 }
 
 function insideRepo(absPath) {
-  const rel = path.relative(REPO, absPath);
-  return !(rel.startsWith('..') || path.isAbsolute(rel));
+  // Canonicalize with realpath where the target exists so a symlink or
+  // junction planted inside the repo cannot smuggle paths outside it;
+  // fall back to lexical resolution for not-yet-created outputs.
+  let base = REPO;
+  try { base = fs.realpathSync(REPO); } catch { /* keep lexical base */ }
+  let target = path.resolve(absPath);
+  try { target = fs.realpathSync(absPath); } catch { /* not yet created: lexical */ }
+  const rel = path.relative(base, target);
+  return !(rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel));
 }
 
 function pad2(n) {
@@ -1179,6 +1186,15 @@ function manifestScanOf(scanFull) {
 // leg, the fixture/PBF leg (bakeFromFeatures), and --redecode, so all three
 // produce byte-identical features.geojson for identical inputs.
 function processIntermediates(intermediates, ctx) {
+  // Guard ctx shape before any origin/bbox math (CR-02): corrupt
+  // redecode manifests must fail stage-named, never throw.
+  if (!ctx || !ctx.origin || !Number.isFinite(ctx.origin.lat0) || !Number.isFinite(ctx.origin.lon0)) {
+    return fail('decode', 'missing or invalid origin (origin.lat0/lon0 must be finite numbers)');
+  }
+  if (!ctx.bbox || !Number.isFinite(ctx.bbox.west) || !Number.isFinite(ctx.bbox.south) ||
+      !Number.isFinite(ctx.bbox.east) || !Number.isFinite(ctx.bbox.north)) {
+    return fail('decode', 'missing or invalid bbox (bbox west/south/east/north must be finite numbers)');
+  }
   let dissolved;
   try {
     dissolved = dissolveFragments(intermediates, { fetchTiles: ctx.fetchTiles || [], bbox: ctx.bbox, origin: ctx.origin });
@@ -1388,13 +1404,20 @@ function writePin(processed, ctx) {
   const outDir = ctx.outDir;
   fs.mkdirSync(outDir, { recursive: true });
   let pin;
+  let basePin = null;
   if (ctx.pin) {
     pin = ctx.pin;
+    // Explicit pin names are API-supplied: refuse anything that could
+    // escape outDir (separators, dot segments) before joining paths.
+    if (typeof pin !== 'string' || !/^[\w.-]+$/.test(pin) || pin === '.' || pin === '..' || pin.includes('..')) {
+      return fail('write', `pin "${pin}" is not a safe pin name (expected a plain [A-Za-z0-9_.-] name without separators or "..")`);
+    }
     if (fs.existsSync(path.join(outDir, pin))) {
       return fail('write', `pin "${pin}" already exists in ${relPosix(outDir)} — refusing to overwrite (new bakes create a new dated pin)`);
     }
   } else {
     const base = pinNameFor(ctx.fetchedAt, ctx.tileVersionSegment, ctx.pathTaken);
+    basePin = base;
     pin = base;
     let n = 2;
     while (fs.existsSync(path.join(outDir, pin))) {
@@ -1402,8 +1425,11 @@ function writePin(processed, ctx) {
       n++;
     }
   }
-  const pinDir = path.join(outDir, pin);
+  let pinDir = path.join(outDir, pin);
   const tmpDir = fs.mkdtempSync(path.join(outDir, `${pin}.tmp-`));
+  let manifestText = null;
+  let renamedPinDir = null;
+  let activeTmp = null;
   try {
     const fetchedAtIso = ctx.fetchedAt instanceof Date ? ctx.fetchedAt.toISOString() : String(ctx.fetchedAt);
     const m = metresPerDegree(ctx.origin.lat0);
@@ -1415,8 +1441,11 @@ function writePin(processed, ctx) {
         sha256: sha256Hex(ctx.windowBytes),
       };
     }
+    // Builds (or rebuilds, after a rename-collision retry) the manifest
+    // family for a pin name inside tmpDir.
+    const writeManifestFamily = (pinName) => {
     const manifest = {
-      pin,
+      pin: pinName,
       source: ctx.source,
       pathTaken: ctx.pathTaken,
       tilejsonUrl: ctx.tilejsonUrl,
@@ -1442,7 +1471,7 @@ function writePin(processed, ctx) {
         defaultM: DEFAULT_HEIGHT_M,
         clamp: CLAMP,
         levelsFactorM: LEVELS_FACTOR_M,
-        lockedFrom: '14-height-census.json from pin 2026-12-06T095124Z__pbf',
+        lockedFrom: 'toolkit/lib/geo/heights.js census-locked constants',
         quarantined: processed.counts.heights.quarantined,
       },
       widthTable: WIDTH_TABLE,
@@ -1453,11 +1482,14 @@ function writePin(processed, ctx) {
       featuresSha256: processed.featuresSha256,
       software: { node: process.version, verb: 'bake-extract' },
     };
-    const manifestText = JSON.stringify(manifest, null, 2) + '\n';
+    manifestText = JSON.stringify(manifest, null, 2) + '\n';
     fs.writeFileSync(path.join(tmpDir, 'manifest.json'), manifestText, 'utf8');
     fs.writeFileSync(path.join(tmpDir, 'features.geojson'), processed.featuresText, 'utf8');
     fs.writeFileSync(path.join(tmpDir, 'COVERAGE.md'), renderCoverage(manifest), 'utf8');
     fs.writeFileSync(path.join(tmpDir, 'ATTRIBUTION.md'), renderAttribution(manifest), 'utf8');
+    return manifest;
+    };
+    const manifest = writeManifestFamily(pin);
     const tilesText = ctx.tilesJsonText || (JSON.stringify({ tiles: [], tileUrlTemplate: manifest.tileUrlTemplate }, null, 2) + '\n');
     fs.writeFileSync(path.join(tmpDir, 'tiles.json'), tilesText, 'utf8');
     if (ctx.pathTaken === 'mvt' && ctx.rawTileBytes) {
@@ -1471,14 +1503,41 @@ function writePin(processed, ctx) {
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, 'window.geojson'), ctx.windowBytes);
     }
-    if (fs.existsSync(pinDir)) {
+    if (ctx.pin && fs.existsSync(pinDir)) {
       return fail('write', `pin "${pin}" already exists — refusing to overwrite`);
     }
-    fs.renameSync(tmpDir, pinDir);
+    // Rename into place with collision retry (auto pins): if a concurrent
+    // bake claimed the name between the existsSync pick and the rename,
+    // re-pick the next _n suffix and rebuild the manifest family under
+    // the new name instead of failing or overwriting.
+    let renameAttempts = 0;
+    for (;;) {
+      try {
+        fs.renameSync(tmpDir, pinDir);
+        renamedPinDir = pinDir;
+        break;
+      } catch (renameErr) {
+        const collision = renameErr && (renameErr.code === 'EEXIST' || renameErr.code === 'ENOTEMPTY' || renameErr.code === 'EPERM');
+        if (ctx.pin || !collision || !fs.existsSync(pinDir) || renameAttempts >= 100) throw renameErr;
+        renameAttempts++;
+        let n = 2;
+        let candidate = `${basePin}_${n}`;
+        while (fs.existsSync(path.join(outDir, candidate))) {
+          n++;
+          candidate = `${basePin}_${n}`;
+        }
+        pin = candidate;
+        pinDir = path.join(outDir, pin);
+        writeManifestFamily(pin);
+      }
+    }
     const manifestSha256 = sha256Hex(Buffer.from(manifestText, 'utf8'));
-    const activeTmp = path.join(outDir, `.active.json.tmp-${process.pid}`);
-    fs.writeFileSync(activeTmp, JSON.stringify({ pin, manifestSha256 }, null, 2) + '\n', 'utf8');
+    // Unpredictable exclusive tmp name: a pre-planted symlink at a guessed
+    // path cannot redirect the active.json write.
+    activeTmp = path.join(outDir, `.active.json.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
+    fs.writeFileSync(activeTmp, JSON.stringify({ pin, manifestSha256 }, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });
     fs.renameSync(activeTmp, path.join(outDir, 'active.json'));
+    activeTmp = null;
     return {
       ok: true,
       verb: 'bake-extract',
@@ -1491,6 +1550,14 @@ function writePin(processed, ctx) {
       warnings: processed.warnings,
     };
   } catch (e) {
+    // A failure after the rename (e.g. the active.json flip) must not
+    // leave an orphan pin behind: remove the pin dir this call created.
+    if (renamedPinDir && fs.existsSync(renamedPinDir)) {
+      try { fs.rmSync(renamedPinDir, { recursive: true, force: true }); } catch { /* best effort */ }
+    }
+    if (activeTmp && fs.existsSync(activeTmp)) {
+      try { fs.rmSync(activeTmp, { force: true }); } catch { /* best effort */ }
+    }
     return fail('write', String(e && e.message ? e.message : e));
   } finally {
     if (fs.existsSync(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -1501,15 +1568,78 @@ function writePin(processed, ctx) {
 // Fetch stage (network confined here) and decode stage.
 // ---------------------------------------------------------------------------
 
+const FETCH_TIMEOUT_MS = 60000;
+const TILEJSON_BODY_CAP = 5 * 1024 * 1024;
+const TILE_BODY_CAP = 10485760;
+
+function fetchOpts() {
+  return { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) };
+}
+
+// A redirect may take the request off-host or downgrade to plaintext;
+// the final URL must still be https on the one allowed host.
+function validateFetchUrl(res, what) {
+  if (!res || !res.url) return null;
+  let u;
+  try {
+    u = new URL(res.url);
+  } catch (e) {
+    return fail('fetch', `${what} redirected to an invalid URL: ${res.url}`);
+  }
+  if (u.protocol !== 'https:' || u.hostname !== 'tiles.openfreemap.org') {
+    return fail('fetch', `${what} redirected to disallowed URL ${res.url} (must be https://tiles.openfreemap.org)`);
+  }
+  return null;
+}
+
+// Stream the body with a byte counter so an oversized response aborts
+// mid-read instead of being buffered whole; body-read failures (the
+// common mid-body network abort) become stage-fetch failures, never
+// unhandled rejections (CR-01).
+async function readBodyCapped(res, capBytes, what) {
+  const lenHeader = res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-length') : null;
+  const declared = lenHeader === null ? NaN : Number(lenHeader);
+  if (Number.isFinite(declared) && declared > capBytes) {
+    return fail('fetch', `${what} Content-Length ${declared} exceeds the ${capBytes}-byte cap`);
+  }
+  try {
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      const chunks = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.length;
+        if (total > capBytes) {
+          try { await reader.cancel(); } catch { /* already aborted */ }
+          return fail('fetch', `${what} body exceeds the ${capBytes}-byte cap (aborted mid-read)`);
+        }
+        chunks.push(Buffer.from(value));
+      }
+      return Buffer.concat(chunks);
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > capBytes) return fail('fetch', `${what} body length ${buf.length} exceeds the ${capBytes}-byte cap`);
+    return buf;
+  } catch (e) {
+    return fail('fetch', `${what} body read failed: ${e.message}`);
+  }
+}
+
 async function fetchTileJson() {
   let res;
   try {
-    res = await fetch(TILEJSON_URL, { headers: { 'User-Agent': UA } });
+    res = await fetch(TILEJSON_URL, fetchOpts());
   } catch (e) {
     return fail('fetch', `TileJSON request failed: ${e.message}`);
   }
   if (!res.ok) return fail('fetch', `TileJSON HTTP ${res.status} from ${TILEJSON_URL}`);
-  const tjText = await res.text();
+  const urlFail = validateFetchUrl(res, 'TileJSON');
+  if (urlFail) return urlFail;
+  const tjBuf = await readBodyCapped(res, TILEJSON_BODY_CAP, 'TileJSON');
+  if (!Buffer.isBuffer(tjBuf)) return tjBuf;
+  const tjText = tjBuf.toString('utf8');
   let tj;
   try {
     tj = JSON.parse(tjText);
@@ -1526,14 +1656,21 @@ async function fetchTileJson() {
   } catch (e) {
     return fail('fetch', `TileJSON template is not a valid URL: ${template}`);
   }
-  if (tplUrl.hostname !== 'tiles.openfreemap.org') {
-    return fail('fetch', `TileJSON template hostname "${tplUrl.hostname}" is not tiles.openfreemap.org`);
+  if (tplUrl.protocol !== 'https:' || tplUrl.hostname !== 'tiles.openfreemap.org') {
+    return fail('fetch', `TileJSON template must be https on tiles.openfreemap.org (got ${template})`);
   }
   const parts = tplUrl.pathname.split('/');
   const planetIdx = parts.indexOf('planet');
   const segment = planetIdx >= 0 ? parts[planetIdx + 1] : null;
-  if (!segment) return fail('fetch', `TileJSON template has no version segment after /planet/: ${template}`);
-  return { ok: true, tj, tjText, template, segment, tilejsonVersion: tj.version !== undefined ? tj.version : null };
+  if (!segment || !/^[\w.-]+$/.test(segment)) return fail('fetch', `TileJSON template has no valid version segment after /planet/: ${template}`);
+  // Remote strings flow into manifest/sidecars: coerce the version to a
+  // short single-line string so it cannot inject Markdown structure.
+  let tilejsonVersion = null;
+  if (tj.version !== undefined && tj.version !== null) {
+    tilejsonVersion = String(tj.version).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 64);
+    if (!tilejsonVersion) tilejsonVersion = null;
+  }
+  return { ok: true, tj, tjText, template, segment, tilejsonVersion };
 }
 
 async function fetchTileBytes(template, coordsList) {
@@ -1545,12 +1682,16 @@ async function fetchTileBytes(template, coordsList) {
     const url = template.replaceAll('{z}', String(ZOOM)).replaceAll('{x}', String(t.x)).replaceAll('{y}', String(t.y));
     let res;
     try {
-      res = await fetch(url, { headers: { 'User-Agent': UA } });
+      res = await fetch(url, fetchOpts());
     } catch (e) {
       return fail('fetch', `tile ${ZOOM}/${t.x}/${t.y} request failed: ${e.message}`);
     }
     if (!res.ok) return fail('fetch', `tile ${ZOOM}/${t.x}/${t.y} HTTP ${res.status} (${url})`);
-    let buf = Buffer.from(await res.arrayBuffer());
+    const tileUrlFail = validateFetchUrl(res, `tile ${ZOOM}/${t.x}/${t.y}`);
+    if (tileUrlFail) return tileUrlFail;
+    const readBuf = await readBodyCapped(res, TILE_BODY_CAP, `tile ${ZOOM}/${t.x}/${t.y}`);
+    if (!Buffer.isBuffer(readBuf)) return readBuf;
+    let buf = readBuf;
     if (buf.length < 1024 || buf.length > 10485760) {
       return fail('fetch', `tile ${ZOOM}/${t.x}/${t.y} byte length ${buf.length} outside [1024, 10485760] (${url})`);
     }
@@ -1764,9 +1905,30 @@ function scanFailPrefix(scan) {
     : '';
 }
 
+const OSMIUM_TIMEOUT_MS = 600000;
+const OSMIUM_MAX_BUFFER = 64 * 1024 * 1024;
+
+function osmiumOpts() {
+  return { encoding: 'utf8', timeout: OSMIUM_TIMEOUT_MS, maxBuffer: OSMIUM_MAX_BUFFER };
+}
+
+function osmiumResultFail(res, subcommand, scan) {
+  const extra = scan ? { scan } : null;
+  if (res.error) {
+    const detail = res.error.code === 'ETIMEDOUT'
+      ? `timed out after ${OSMIUM_TIMEOUT_MS} ms`
+      : (res.error.code === 'ENOBUFS' ? `output exceeded the ${OSMIUM_MAX_BUFFER}-byte buffer cap` : res.error.message);
+    return fail('fetch', `${scanFailPrefix(scan)}osmium ${subcommand} failed: ${detail} (install hint: ${OSMIUM_INSTALL_HINT})`, extra);
+  }
+  if (res.status !== 0) {
+    return fail('fetch', `${scanFailPrefix(scan)}osmium ${subcommand} exited ${res.status}: ${String(res.stderr || '').trim().slice(0, 500)}`, extra);
+  }
+  return null;
+}
+
 function osmiumProbe() {
   try {
-    const r = spawnSync('osmium', ['--version'], { encoding: 'utf8' });
+    const r = spawnSync('osmium', ['--version'], { encoding: 'utf8', timeout: 30000, maxBuffer: 1024 * 1024 });
     if (r.error) return { ok: false, error: String(r.error.message || r.error) };
     if (r.status !== 0) {
       return { ok: false, error: `osmium --version exited ${r.status}: ${String(r.stderr || '').trim()}` };
@@ -1797,15 +1959,15 @@ function runOsmiumLeg(opts) {
     const filteredPath = path.join(scratch, 'window-filtered.osm.pbf');
     const exportedPath = path.join(scratch, 'window.geojson');
     const bboxStr = `${opts.bbox.west},${opts.bbox.south},${opts.bbox.east},${opts.bbox.north}`;
-    const extractRes = spawnSync('osmium', ['extract', '-b', bboxStr, pbfFile, '-o', extractedPath], { encoding: 'utf8' });
-    if (extractRes.error) return fail('fetch', `${scanFailPrefix(scan)}osmium extract failed: ${extractRes.error.message} (install hint: ${OSMIUM_INSTALL_HINT})`, extra);
-    if (extractRes.status !== 0) return fail('fetch', `${scanFailPrefix(scan)}osmium extract exited ${extractRes.status}: ${String(extractRes.stderr || '').trim().slice(0, 500)}`, extra);
-    const filterRes = spawnSync('osmium', ['tags-filter', extractedPath, 'w/highway', 'w/building', 'w/natural=water', '-o', filteredPath], { encoding: 'utf8' });
-    if (filterRes.error) return fail('fetch', `${scanFailPrefix(scan)}osmium tags-filter failed: ${filterRes.error.message} (install hint: ${OSMIUM_INSTALL_HINT})`, extra);
-    if (filterRes.status !== 0) return fail('fetch', `${scanFailPrefix(scan)}osmium tags-filter exited ${filterRes.status}: ${String(filterRes.stderr || '').trim().slice(0, 500)}`, extra);
-    const exportRes = spawnSync('osmium', ['export', filteredPath, '--output-format=geojson', '-a', 'id,type', '-o', exportedPath], { encoding: 'utf8' });
-    if (exportRes.error) return fail('fetch', `${scanFailPrefix(scan)}osmium export failed: ${exportRes.error.message} (install hint: ${OSMIUM_INSTALL_HINT})`, extra);
-    if (exportRes.status !== 0) return fail('fetch', `${scanFailPrefix(scan)}osmium export exited ${exportRes.status}: ${String(exportRes.stderr || '').trim().slice(0, 500)}`, extra);
+    const extractRes = spawnSync('osmium', ['extract', '-b', bboxStr, pbfFile, '-o', extractedPath], osmiumOpts());
+    const extractFail = osmiumResultFail(extractRes, 'extract', scan);
+    if (extractFail) return extractFail;
+    const filterRes = spawnSync('osmium', ['tags-filter', extractedPath, 'w/highway', 'w/building', 'w/natural=water', '-o', filteredPath], osmiumOpts());
+    const filterFail = osmiumResultFail(filterRes, 'tags-filter', scan);
+    if (filterFail) return filterFail;
+    const exportRes = spawnSync('osmium', ['export', filteredPath, '--output-format=geojson', '-a', 'id,type', '-o', exportedPath], osmiumOpts());
+    const exportFail = osmiumResultFail(exportRes, 'export', scan);
+    if (exportFail) return exportFail;
     const bytes = fs.readFileSync(exportedPath);
     let parsed;
     try {
@@ -1838,10 +2000,21 @@ function obtainPbfFeatures(opts) {
   const flags = (opts && opts.flags) || {};
   if (flags['pbf-geojson'] !== undefined && flags['pbf-geojson'] !== true) {
     const geojsonPath = path.resolve(REPO, String(flags['pbf-geojson']));
+    if (!insideRepo(geojsonPath)) {
+      return fail('fetch', `${scanFailPrefix(scan)}--pbf-geojson must be inside the repo: "${flags['pbf-geojson']}" resolves outside it`, extra);
+    }
     if (!fs.existsSync(geojsonPath)) {
       return fail('fetch', `${scanFailPrefix(scan)}--pbf-geojson file not found: ${relPosix(geojsonPath)}`, extra);
     }
-    const bytes = fs.readFileSync(geojsonPath);
+    let bytes;
+    try {
+      if (!fs.statSync(geojsonPath).isFile()) {
+        return fail('fetch', `${scanFailPrefix(scan)}--pbf-geojson is not a regular file: ${relPosix(geojsonPath)}`, extra);
+      }
+      bytes = fs.readFileSync(geojsonPath);
+    } catch (e) {
+      return fail('fetch', `${scanFailPrefix(scan)}--pbf-geojson cannot be read: ${relPosix(geojsonPath)} (${e.message})`, extra);
+    }
     let parsed;
     try {
       parsed = JSON.parse(bytes.toString('utf8'));
@@ -1859,6 +2032,9 @@ function obtainPbfFeatures(opts) {
   const pbfFile = flags['pbf-file'] !== undefined && flags['pbf-file'] !== true
     ? path.resolve(REPO, String(flags['pbf-file']))
     : path.join(opts.outDir, 'malaysia-singapore-brunei-latest.osm.pbf');
+  if (flags['pbf-file'] !== undefined && flags['pbf-file'] !== true && !insideRepo(pbfFile)) {
+    return fail('fetch', `${scanFailPrefix(scan)}--pbf-file must be inside the repo: "${flags['pbf-file']}" resolves outside it`, extra);
+  }
   return runOsmiumLeg({ bbox: opts.bbox, pbfFile, outDir: opts.outDir, scan });
 }
 
@@ -1883,6 +2059,7 @@ async function runPbfBake(leg, ctx) {
     pbfArtifact: leg.pbfArtifact || null,
     windowBytes: leg.windowBytes || null,
     scanOverride: ctx.scanOverride || null,
+    forcedPbf: ctx.forcedPbf === true,
     fetchTiles: [],
   });
 }
@@ -1974,7 +2151,7 @@ async function redecodePin(flags) {
     if (!active || typeof active.pin !== 'string' || !active.pin) return fail('args', 'redecode target active.json has no pin field');
     pinDirAbs = path.resolve(targetAbs, active.pin);
     const relPin = path.relative(targetAbs, pinDirAbs);
-    if (relPin.startsWith('..') || path.isAbsolute(relPin)) {
+    if (relPin === '..' || relPin.startsWith('..' + path.sep) || path.isAbsolute(relPin)) {
       return fail('args', `redecode active.json pin "${active.pin}" escapes the extract root`);
     }
   } else {
@@ -1986,14 +2163,53 @@ async function redecodePin(flags) {
   } catch (e) {
     return fail('decode', `cannot read pin manifest.json: ${e.message}`);
   }
+  // Validate manifest shape before any downstream math reads origin/bbox
+  // (a trimmed/hand-edited manifest must fail stage decode, not throw).
+  if (!manifest || typeof manifest !== 'object') return fail('decode', 'pin manifest.json is not an object');
+  const mOrigin = manifest.origin;
+  if (!mOrigin || !Number.isFinite(mOrigin.lat0) || !Number.isFinite(mOrigin.lon0) ||
+      mOrigin.lat0 < -90 || mOrigin.lat0 > 90 || mOrigin.lon0 < -180 || mOrigin.lon0 > 180) {
+    return fail('decode', 'manifest.origin missing or invalid (lat0/lon0 must be finite and in range)');
+  }
+  const mBbox = manifest.bbox;
+  if (!mBbox || !Number.isFinite(mBbox.west) || !Number.isFinite(mBbox.south) ||
+      !Number.isFinite(mBbox.east) || !Number.isFinite(mBbox.north) ||
+      !(mBbox.west < mBbox.east) || !(mBbox.south < mBbox.north) ||
+      mBbox.west < -180 || mBbox.east > 180 || mBbox.south < -90 || mBbox.north > 90) {
+    return fail('decode', 'manifest.bbox missing or invalid (finite, ordered, within lon/lat extents)');
+  }
   let intermediates;
   if (manifest.pathTaken === 'mvt') {
     if (!Array.isArray(manifest.tiles)) return fail('decode', 'manifest.tiles missing on mvt pin');
     const list = [];
     for (const t of manifest.tiles) {
+      // Tile coordinates come from on-disk manifest data: they must be
+      // plain integers in range before they ever touch a path (WR-01).
+      const tz = t && t.z !== undefined ? t.z : ZOOM;
+      if (!t || !Number.isInteger(tz) || tz < 0 || tz > 22 ||
+          !Number.isInteger(t.x) || !Number.isInteger(t.y) ||
+          t.x < 0 || t.y < 0 || t.x >= Math.pow(2, tz) || t.y >= Math.pow(2, tz)) {
+        return fail('decode', `manifest tile coordinates invalid: ${JSON.stringify(t)} (expected integer z/x/y in range)`);
+      }
       const p = path.join(pinDirAbs, 'raw', '14', String(t.x), `${t.y}.pbf`);
-      if (!fs.existsSync(p)) return fail('decode', `stored raw tile missing for ${t.z}/${t.x}/${t.y}: ${relPosix(p)}`);
-      list.push({ z: t.z, x: t.x, y: t.y, buf: fs.readFileSync(p) });
+      if (!fs.existsSync(p)) return fail('decode', `stored raw tile missing for ${tz}/${t.x}/${t.y}: ${relPosix(p)}`);
+      let buf;
+      try {
+        if (!fs.statSync(p).isFile()) return fail('decode', `stored raw tile is not a regular file for ${tz}/${t.x}/${t.y}: ${relPosix(p)}`);
+        buf = fs.readFileSync(p);
+      } catch (e) {
+        if (e && e.ok === false) return e;
+        return fail('decode', `stored raw tile unreadable for ${tz}/${t.x}/${t.y}: ${e.message}`);
+      }
+      // Re-verify stored bytes against the manifest (CR-03): a byte-level
+      // substitution that still decodes identically must not pass parity.
+      if (typeof t.sha256 !== 'string' || !Number.isFinite(t.bytes)) {
+        return fail('decode', `manifest tile ${tz}/${t.x}/${t.y} lacks sha256/bytes for stored-byte verification`);
+      }
+      if (buf.length !== t.bytes || sha256Hex(buf) !== t.sha256) {
+        return fail('decode', `stored tile ${tz}/${t.x}/${t.y} sha256/bytes mismatch vs manifest`);
+      }
+      list.push({ z: tz, x: t.x, y: t.y, buf });
     }
     const decoded = await decodeTileBuffers(list);
     if (!Array.isArray(decoded)) return decoded;
@@ -2001,9 +2217,26 @@ async function redecodePin(flags) {
   } else if (manifest.pathTaken === 'pbf') {
     const p = path.join(pinDirAbs, 'raw', 'window.geojson');
     if (!fs.existsSync(p)) return fail('decode', `stored raw/window.geojson missing: ${relPosix(p)}`);
+    let windowBuf;
+    try {
+      if (!fs.statSync(p).isFile()) return fail('decode', `stored raw/window.geojson is not a regular file: ${relPosix(p)}`);
+      windowBuf = fs.readFileSync(p);
+    } catch (e) {
+      if (e && e.ok === false) return e;
+      return fail('decode', `stored raw/window.geojson unreadable: ${e.message}`);
+    }
+    // Re-verify the stored window bytes against pbfArtifact (CR-03)
+    // before parsing them.
+    const pa = manifest.pbfArtifact;
+    if (!pa || typeof pa.sha256 !== 'string' || !Number.isFinite(pa.bytes)) {
+      return fail('decode', 'manifest.pbfArtifact missing sha256/bytes on pbf pin — cannot verify stored window bytes');
+    }
+    if (windowBuf.length !== pa.bytes || sha256Hex(windowBuf) !== pa.sha256) {
+      return fail('decode', 'stored raw/window.geojson sha256/bytes mismatch vs manifest pbfArtifact');
+    }
     let parsed;
     try {
-      parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+      parsed = JSON.parse(windowBuf.toString('utf8'));
     } catch (e) {
       return fail('decode', `raw/window.geojson is not valid JSON: ${e.message}`);
     }
@@ -2075,6 +2308,10 @@ async function bakeExtract(flags, pos) {
   }
   const centerParts = String(f.center).split(',');
   if (centerParts.length !== 2) return fail('args', `invalid --center "${f.center}" (expected <lat,lon>)`);
+  // Number('') === 0 would silently accept "--center 2.934," as lon 0.
+  if (!centerParts[0].trim() || !centerParts[1].trim()) {
+    return fail('args', `invalid --center "${f.center}" (lat and lon components must be non-empty)`);
+  }
   const lat = Number(centerParts[0].trim());
   const lon = Number(centerParts[1].trim());
   if (!Number.isFinite(lat) || lat < -90 || lat > 90) return fail('args', `invalid --center latitude "${centerParts[0]}" (must be in [-90,90])`);
@@ -2082,26 +2319,39 @@ async function bakeExtract(flags, pos) {
   const bboxMatch = /^(\d+)x(\d+)$/.exec(String(f.bbox).trim());
   if (!bboxMatch) return fail('args', `invalid --bbox "${f.bbox}" (expected positive metre integers <WxH>)`);
   const bboxM = { w: Number(bboxMatch[1]), h: Number(bboxMatch[2]) };
-  if (!(bboxM.w > 0) || !(bboxM.h > 0)) return fail('args', `invalid --bbox "${f.bbox}" (width and height must be positive)`);
+  if (!(bboxM.w > 0) || !(bboxM.h > 0) || !Number.isFinite(bboxM.w) || !Number.isFinite(bboxM.h)) {
+    return fail('args', `invalid --bbox "${f.bbox}" (width and height must be positive finite numbers)`);
+  }
   const outDir = path.resolve(REPO, f.out);
-  const outRel = path.relative(REPO, outDir);
-  if (outRel.startsWith('..') || path.isAbsolute(outRel)) {
+  if (!insideRepo(outDir)) {
     return fail('args', `--out must be inside the repo: "${f.out}" resolves to ${outDir}`);
   }
   const center = { lat, lon };
   const origin = { lat0: lat, lon0: lon };
   const bbox = deriveBbox(center, bboxM);
+  // The derived bbox must stay inside lon/lat extents (a near-pole centre
+  // with a large window diverges to absurd coordinates), and the tile
+  // count is capped before any allocation or network call (CR-04).
+  if (!Number.isFinite(bbox.west) || !Number.isFinite(bbox.south) || !Number.isFinite(bbox.east) || !Number.isFinite(bbox.north) ||
+      bbox.west < -180 || bbox.east > 180 || bbox.south < -90 || bbox.north > 90) {
+    return fail('args', `invalid --bbox "${f.bbox}" at --center "${f.center}": derived bbox (${bbox.west},${bbox.south},${bbox.east},${bbox.north}) is outside lon [-180,180] / lat [-90,90]`);
+  }
+  let coordsList;
+  try {
+    coordsList = tileRangeForBbox(bbox, ZOOM, 1);
+  } catch (e) {
+    return fail('args', `invalid --bbox "${f.bbox}" at --center "${f.center}": ${e.message}`);
+  }
   const fetchedAt = new Date();
 
   if (f['force-pbf'] === true) {
     const leg = obtainPbfFeatures({ flags: f, bbox, outDir, scan: null });
     if (leg.ok === false) return leg;
-    return runPbfBake(leg, { outDir, center, bbox, bboxM, origin, fetchedAt, scanOverride: null });
+    return runPbfBake(leg, { outDir, center, bbox, bboxM, origin, fetchedAt, scanOverride: null, forcedPbf: true });
   }
 
   const tjRes = await fetchTileJson();
   if (tjRes.ok === false) return tjRes;
-  const coordsList = tileRangeForBbox(bbox, ZOOM, 1);
   const tileRes = await fetchTileBytes(tjRes.template, coordsList);
   if (tileRes.ok === false) return tileRes;
   log(`bake-extract: fetched ${tileRes.tilesMeta.length} tiles (segment ${tjRes.segment})`);
