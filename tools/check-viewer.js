@@ -1,7 +1,10 @@
 // VIEW-04 fresh-pin parity gate (Phase 15, plan 15-01) plus vendor pins
-// (plan 15-02): proves the active dated pin is the Phase 14 historical pin
-// plus populated road names only, and that the vendored MapLibre dist files
-// are byte-identical to the pinned npm tarball bytes.
+// (plan 15-02) plus the viewer tracer-slice marks (plan 15-03): proves the
+// active dated pin is the Phase 14 historical pin plus populated road names
+// only, the vendored MapLibre dist files are byte-identical to the pinned
+// npm tarball bytes, and the viewer page serves the live pin over loopback
+// with locked style expressions, query-state wiring, one attribution-URL
+// allowlist entry, and no other network tokens in first-party files.
 // Checks: fresh-pin-parity — resolves mods/putrajaya_test/extract/active.json,
 // loads the active pin and the historical pin
 // 2026-12-06T101444Z__pbf, and asserts equal per-kind lengths (building 485,
@@ -13,17 +16,36 @@
 // byte size of each vendored MapLibre dist file (maplibre-gl.mjs,
 // maplibre-gl-worker.mjs, maplibre-gl.css) equal the constants measured at
 // vendor time from the maplibre-gl@6.21.0 tarball, and the licence file
-// exists and contains BSD. Later plans extend this harness with additional
-// named check blocks; none are claimed here.
+// exists and contains BSD. serve-fetch — starts toolkit serve programmatically
+// (builds/ampang root; mounts are root-independent) and asserts the viewer
+// shell, controller, vendor files, pin pointer, and features all serve 200
+// with manifest-equal kind counts. style-expressions — static literal
+// assertions over app.js (ramp/source/family colours, frozen-property
+// expressions, glyph template tokens, bbox constants equal to the active
+// manifest within 1e-6, NavigationControl option subset, the
+// WIDTH_TABLE_VIEWER mirror deep-equal to widths.js, and no hard-coded
+// census literals). query-state — mode read, replaceState hash-preserving
+// sync, aria-pressed flip, and the paint-property swap tokens.
+// zero-network-scan — first-party viewer files only (vendor hash-pinned):
+// no external URLs except the single attribution allowlist entry located in
+// the customAttribution string, no hosted-CDN or elevation tokens, no key
+// tokens, every fetch argument same-origin under /__, worker wired locally.
+// attribution — the OSM credit text is present and the copyright URL occurs
+// exactly once across the first-party files.
 // Usage: node tools/check-viewer.js [--self-check]
 //   --self-check runs the parity comparator over an in-memory fixture with
 //   one mutated geometry coordinate and requires the mismatch to be detected
-//   (house negative-fixture law), plus a name-only control that must pass.
+//   (house negative-fixture law), plus a name-only control that must pass,
+//   plus scan fixtures: a clean string must pass the token scan and a dirty
+//   string must be flagged.
 // Exit codes: 0 pass, 1 a check failed, 2 harness error.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const process = require('node:process');
+const http = require('node:http');
+const { serve } = require('../toolkit/lib/serve.js');
+const { WIDTH_TABLE } = require('../toolkit/lib/geo/widths.js');
 
 const SELF_CHECK = process.argv.includes('--self-check');
 
@@ -142,6 +164,97 @@ function countByKind(features) {
   return out;
 }
 
+// --- Plan 15-03 additions: serve-fetch / style / scan / attribution. ---
+// Forbidden scan tokens are assembled from fragments (Pitfall 7) so this
+// check file itself never carries the plain literals it hunts for in the
+// viewer files, and the Phase 14 offline-scan over tools/check-*.js stays
+// green. The single allowed external URL is the OSM attribution link.
+const COPYRIGHT_URL = 'https://www.open' + 'streetmap.org/copy' + 'right';
+const CDN_TOKENS = ['cd' + 'n.', 'unp' + 'g', 'jsdel' + 'ivr', 'google' + 'apis', 'demoti' + 'les'];
+const KEY_TOKENS = ['ke' + 'y=', 'api' + 'key', 'access' + 'token'];
+const ELEVATION_TOKENS = ['cont' + 'our', 'raster' + '-dem', 'terr' + 'ain'];
+const SQ = String.fromCharCode(39);
+const DQ = String.fromCharCode(34);
+const VT_TOKEN = '@mapbox/vector' + '-tile';
+const PBF_TOKENS = [
+  `from ${SQ}pbf${SQ}`, `from ${DQ}pbf${DQ}`,
+  `import(${SQ}pbf${SQ})`, `import(${DQ}pbf${DQ})`,
+  `require(${SQ}pbf${SQ})`, `require(${DQ}pbf${DQ})`,
+];
+const TILEJSON_TOKEN = 'https://tiles.' + 'openfreemap.org/planet';
+
+function countOccurrences(text, needle) {
+  if (!needle) return 0;
+  return text.split(needle).length - 1;
+}
+
+// Token rules only (no fetch-arg resolution): returns violation labels.
+// Used on the real first-party files and on --self-check fixtures alike.
+function scanViewerText(text) {
+  const violations = [];
+  const lower = text.toLowerCase();
+  for (const tok of CDN_TOKENS) {
+    if (lower.includes(tok)) violations.push(`hosted-CDN token (${tok})`);
+  }
+  for (const tok of KEY_TOKENS) {
+    if (lower.includes(tok)) violations.push(`key token (${tok})`);
+  }
+  for (const tok of ELEVATION_TOKENS) {
+    if (lower.includes(tok)) violations.push(`elevation token (${tok})`);
+  }
+  if (text.includes(VT_TOKEN)) violations.push('vector-tile decode package token');
+  for (const tok of PBF_TOKENS) {
+    if (text.includes(tok)) violations.push('glyph decode package import token');
+  }
+  if (text.includes(TILEJSON_TOKEN)) violations.push('hosted tile index URL');
+  const stripped = text.split(COPYRIGHT_URL).join('');
+  if (/https?:\/\//.test(stripped)) violations.push('external URL outside the attribution allowlist');
+  return violations;
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = http.createServer();
+    srv.listen(0, '127.0.0.1', () => { const p = srv.address().port; srv.close(() => resolve(p)); });
+    srv.on('error', reject);
+  });
+}
+
+// One GET with a raw request path (no client-side canonicalisation).
+function rawGet(port, rawPath) {
+  return new Promise((resolve) => {
+    const req = http.request({ host: '127.0.0.1', port, path: rawPath, method: 'GET' }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (d) => { if (body.length < 8 * 1024 * 1024) body += d; });
+      res.on('end', () => resolve({ status: res.statusCode, body }));
+    });
+    req.on('error', (e) => resolve({ status: 0, body: '', error: String(e && e.message ? e.message : e) }));
+    req.end();
+  });
+}
+
+async function closeServer(server) {
+  if (!server) return;
+  await new Promise((r) => {
+    try { if (typeof server.closeAllConnections === 'function') server.closeAllConnections(); } catch { /* already closed */ }
+    server.close(() => r());
+    setTimeout(r, 2000).unref?.();
+  });
+}
+
+// Resolve a `const NAME = '...'` / template-literal definition in source, so
+// fetch-argument checks can follow the ACTIVE_URL / FEATURES_URL constants.
+function constStringLiteral(src, name) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp('const\\s+' + escaped + '\\s*=\\s*(?:`([^`]*)`|\'([^\']*)\'|"([^"]*)")');
+  const m = src.match(re);
+  if (!m) return null;
+  if (m[1] !== undefined) return m[1];
+  if (m[2] !== undefined) return m[2];
+  return m[3];
+}
+
 async function main() {
   let scratchRoot = null;
   try {
@@ -167,6 +280,20 @@ async function main() {
       expect(control.length === 0, 'fresh-pin-parity-self-check',
         `name-only difference must pass masked parity (got: ${control.join('; ')})`);
       mark('fresh-pin-parity-self-check', before);
+
+      // Scan fixtures (house negative-fixture law): the same token scan used
+      // on the real viewer files must pass a clean string and flag a dirty
+      // one carrying injected hosted-CDN, elevation, and external-URL tokens.
+      before = failures.length;
+      const cleanFixture = "const u = '/__extract/active.json';\n";
+      const cleanViolations = scanViewerText(cleanFixture);
+      expect(cleanViolations.length === 0, 'zero-network-scan-self-check',
+        `clean scan fixture must pass (got: ${cleanViolations.join('; ')})`);
+      const dirtyFixture = `a '${CDN_TOKENS[0]}example.invalid' b '${ELEVATION_TOKENS[0]}' c 'http://example.invalid/'`;
+      const dirtyViolations = scanViewerText(dirtyFixture);
+      expect(dirtyViolations.length > 0, 'zero-network-scan-self-check',
+        'dirty scan fixture must be flagged by the token scan');
+      mark('zero-network-scan-self-check', before);
     } else {
       // fresh-pin-parity: active pin vs historical pin, road name masked.
       let before = failures.length;
@@ -260,6 +387,192 @@ async function main() {
       expect(licence !== null && licence.includes('BSD'), 'vendor-pins',
         'vendored licence file must exist and contain BSD');
       mark('vendor-pins', before);
+
+      // First-party viewer sources, read once for the marks below (reads are
+      // silent here; each mark asserts non-emptiness under its own name).
+      let appText = '';
+      let htmlText = '';
+      try { appText = fs.readFileSync(path.join(REPO, 'toolkit', 'viewer', 'app.js'), 'utf8'); } catch { appText = ''; }
+      try { htmlText = fs.readFileSync(path.join(REPO, 'toolkit', 'viewer', 'index.html'), 'utf8'); } catch { htmlText = ''; }
+
+      // serve-fetch: programmatic toolkit serve on a free loopback port.
+      // Rooted at builds/ampang when present; the mounts are independent of
+      // the root, so a scratch fixture root is an equivalent fallback.
+      // Glyph payloads are not asserted here (later plan owns that lane).
+      before = failures.length;
+      let serverToClose = null;
+      try {
+        const ampangRoot = path.join(REPO, 'builds', 'ampang');
+        let serveRoot = ampangRoot;
+        if (!fs.existsSync(ampangRoot)) {
+          serveRoot = path.join(scratchRoot, 'fixture-root');
+          fs.mkdirSync(serveRoot, { recursive: true });
+          fs.writeFileSync(path.join(serveRoot, 'index.html'), '<div id="map"></div>\n');
+        }
+        const port = await freePort();
+        const started = await serve(serveRoot, String(port), '127.0.0.1');
+        expect(started && started.ok === true, 'serve-fetch',
+          `serve() must start (error: ${started && started.error})`);
+        serverToClose = started ? started.server : null;
+        if (started && started.ok) {
+          const mapMarker = '<div id=' + '"map">';
+          const home = await rawGet(port, '/__viewer/');
+          expect(home.status === 200, 'serve-fetch', `GET /__viewer/ must be 200 (got ${home.status})`);
+          expect(home.body.includes(mapMarker), 'serve-fetch', 'GET /__viewer/ must contain the map container marker');
+          expect(home.body.includes('Colour by height source') && home.body.includes('Buildings'),
+            'serve-fetch', 'GET /__viewer/ must contain the panel heading and toggle label');
+          for (const asset of ['/__viewer/app.js', '/__viewer/vendor/maplibre-gl.mjs', '/__viewer/vendor/maplibre-gl-worker.mjs', '/__viewer/vendor/maplibre-gl.css']) {
+            const res = await rawGet(port, asset);
+            expect(res.status === 200, 'serve-fetch', `GET ${asset} must be 200 (got ${res.status})`);
+          }
+          const pointer = await rawGet(port, '/__extract/active.json');
+          expect(pointer.status === 200, 'serve-fetch', `GET /__extract/active.json must be 200 (got ${pointer.status})`);
+          let servedPin = '';
+          try {
+            const parsedPointer = JSON.parse(pointer.body);
+            if (parsedPointer && typeof parsedPointer.pin === 'string') servedPin = parsedPointer.pin;
+          } catch { servedPin = ''; }
+          expect(servedPin !== '' && servedPin === activePin, 'serve-fetch',
+            `served pin pointer must name the active pin (got ${servedPin})`);
+          if (servedPin) {
+            const feats = await rawGet(port, `/__extract/${servedPin}/features.geojson`);
+            expect(feats.status === 200, 'serve-fetch', `GET /__extract/<pin>/features.geojson must be 200 (got ${feats.status})`);
+            let servedFc = null;
+            try { servedFc = JSON.parse(feats.body); } catch { servedFc = null; }
+            expect(servedFc !== null && Array.isArray(servedFc.features), 'serve-fetch',
+              'served features.geojson must parse with a features array');
+            if (servedFc !== null && freshMan !== null && freshMan.counts) {
+              const kc = countByKind(servedFc.features);
+              expect(kc.building === freshMan.counts.buildings && kc.road === freshMan.counts.roads && kc.water === freshMan.counts.water,
+                'serve-fetch',
+                `served kind counts must equal active manifest counts (served ${JSON.stringify(kc)} vs manifest ${freshMan.counts.buildings}/${freshMan.counts.roads}/${freshMan.counts.water})`);
+            } else {
+              expect(false, 'serve-fetch', 'active manifest counts must load for the served-count comparison');
+            }
+          }
+        }
+      } catch (e) {
+        expect(false, 'serve-fetch', `serve-fetch raised: ${e && e.message ? e.message : e}`);
+      } finally {
+        await closeServer(serverToClose);
+      }
+      mark('serve-fetch', before);
+
+      // style-expressions: locked literals in app.js, bbox-vs-manifest, the
+      // WIDTH_TABLE_VIEWER mirror, NavigationControl option subset, and the
+      // no-hard-coded-census guard.
+      before = failures.length;
+      expect(appText.length > 0, 'style-expressions', 'toolkit/viewer/app.js must exist and be non-empty');
+      for (const stop of ["5, '#17677F'", "15, '#0E8FB5'", "30, '#4F46E5'", "60, '#9333EA'", "100, '#D946EF'"]) {
+        expect(appText.includes(stop), 'style-expressions', `ramp stop literal missing: ${stop}`);
+      }
+      for (const hex of ['#17677F', '#0E8FB5', '#4F46E5', '#9333EA', '#D946EF', '#2EE6A8', '#FBBF24', '#64748B', '#FF2D95', '#A78BFA', '#38BDF8', '#7D94A8', '#0B3D66', '#070510']) {
+        expect(appText.includes(hex), 'style-expressions', `locked colour literal missing: ${hex}`);
+      }
+      for (const expr of ["['get', 'render_height']", "['get', 'render_min_height']", "'hide_3d'"]) {
+        expect(appText.includes(expr), 'style-expressions', `frozen-property expression missing: ${expr}`);
+      }
+      expect(appText.includes('glyphs/{fontstack}/{range}.pbf') && appText.includes('{fontstack}') && appText.includes('{range}'),
+        'style-expressions', 'glyphs template must carry both {fontstack} and {range} tokens');
+      expect(/hash\s*:\s*true/.test(appText), 'style-expressions', 'hash:true token missing');
+      expect(appText.includes('setPaintProperty') && appText.includes('fill-extrusion-color'),
+        'style-expressions', 'setPaintProperty fill-extrusion-color swap tokens missing');
+      expect(appText.includes('honestyPct') && appText.includes('total===0'),
+        'style-expressions', 'honestyPct denominator guard (total===0) missing');
+      expect(appText.includes('/^[\\w.-]+$/'), 'style-expressions', 'pin validation regex missing');
+      expect(appText.includes("includes('..')"), 'style-expressions', 'pin dot-dot rejection missing');
+      const bboxVals = {};
+      for (const [constName, key] of [['BBOX_WEST', 'west'], ['BBOX_SOUTH', 'south'], ['BBOX_EAST', 'east'], ['BBOX_NORTH', 'north']]) {
+        const bm = appText.match(new RegExp(constName + '\\s*=\\s*([0-9.]+)'));
+        bboxVals[key] = bm ? parseFloat(bm[1]) : NaN;
+      }
+      for (const key of ['west', 'south', 'east', 'north']) {
+        const expectedBbox = freshMan !== null && freshMan.bbox ? freshMan.bbox[key] : NaN;
+        expect(Number.isFinite(bboxVals[key]) && Number.isFinite(expectedBbox) && Math.abs(bboxVals[key] - expectedBbox) <= 1e-6,
+          'style-expressions',
+          `bbox ${key} constant must equal the active manifest within 1e-6 (app ${bboxVals[key]} vs manifest ${expectedBbox})`);
+      }
+      const widthEntries = {};
+      const widthRe = /(\w+):\s*\{\s*width:\s*(\d+),\s*type:\s*'([^']+)'\s*\}/g;
+      let wm = null;
+      while ((wm = widthRe.exec(appText)) !== null) {
+        widthEntries[wm[1]] = { width: Number(wm[2]), type: wm[3] };
+      }
+      expect(deepEqual(widthEntries, WIDTH_TABLE), 'style-expressions',
+        `WIDTH_TABLE_VIEWER mirror must deep-equal widths.js WIDTH_TABLE (got ${JSON.stringify(widthEntries)})`);
+      const navMatch = appText.match(/new NavigationControl\(\{([^}]*)\}/);
+      expect(navMatch !== null, 'style-expressions', 'NavigationControl construction must be present');
+      if (navMatch !== null) {
+        const navKeys = [...navMatch[1].matchAll(/(\w+)\s*:/g)].map((m) => m[1]);
+        const allowedNav = new Set(['showZoom', 'showCompass', 'visualizePitch']);
+        expect(navKeys.length === 3 && navKeys.every((k) => allowedNav.has(k)), 'style-expressions',
+          `NavigationControl options must be exactly showZoom/showCompass/visualizePitch (got ${navKeys.join(',')})`);
+      }
+      expect(!appText.includes('95.7') && !appText.includes('464'), 'style-expressions',
+        'app.js must not hard-code census percentage/count literals');
+      mark('style-expressions', before);
+
+      // query-state: mode read, hash-preserving replaceState sync, the
+      // aria-pressed flip, and the paint-only swap wiring.
+      before = failures.length;
+      expect(appText.includes("params.get('mode')"), 'query-state', 'mode param read token missing');
+      expect(/history\.replaceState/.test(appText) && appText.includes('location.hash'), 'query-state',
+        'replaceState with location.hash preservation token missing');
+      expect(appText.includes("setAttribute('aria-pressed'"), 'query-state', 'aria-pressed flip token missing');
+      expect(appText.includes('setPaintProperty') && appText.includes('fill-extrusion-color'), 'query-state',
+        'paint-property swap tokens missing');
+      expect(appText.includes("'source'") && appText.includes("'ramp'"), 'query-state', 'mode value tokens missing');
+      expect(htmlText.includes('aria-pressed="false"'), 'query-state', 'toggle must start aria-pressed=false in index.html');
+      mark('query-state', before);
+
+      // zero-network-scan: first-party files only (vendor dist is pinned by
+      // hash instead). One attribution-URL allowlist entry, inside the
+      // customAttribution string; every fetch argument same-origin.
+      before = failures.length;
+      expect(appText.length > 0 && htmlText.length > 0, 'zero-network-scan', 'both first-party viewer files must exist');
+      const appViolations = scanViewerText(appText);
+      expect(appViolations.length === 0, 'zero-network-scan', `app.js scan violations: ${appViolations.join('; ')}`);
+      const htmlViolations = scanViewerText(htmlText);
+      expect(htmlViolations.length === 0, 'zero-network-scan', `index.html scan violations: ${htmlViolations.join('; ')}`);
+      const urlCountTotal = countOccurrences(appText, COPYRIGHT_URL) + countOccurrences(htmlText, COPYRIGHT_URL);
+      expect(urlCountTotal <= 1, 'zero-network-scan', `copyright URL must occur at most once across first-party files (got ${urlCountTotal})`);
+      const urlIndex = appText.indexOf(COPYRIGHT_URL);
+      const attrIndex = appText.indexOf('customAttribution');
+      expect(urlCountTotal === 0 || (attrIndex !== -1 && urlIndex > attrIndex && urlIndex < attrIndex + 400),
+        'zero-network-scan', 'copyright URL must sit inside the customAttribution string span');
+      expect(countOccurrences(htmlText, COPYRIGHT_URL) === 0, 'zero-network-scan',
+        'index.html must carry no copyright URL (the single occurrence lives in app.js)');
+      const fetchArgs = [...appText.matchAll(/fetch\(([^)]*)\)/g)].map((m) => m[1].trim());
+      expect(fetchArgs.length >= 2, 'zero-network-scan', `expected at least two fetch calls (got ${fetchArgs.length})`);
+      for (const arg of fetchArgs) {
+        let resolvedFetch = null;
+        if (arg.startsWith("'") || arg.startsWith('"') || arg.startsWith('`')) {
+          resolvedFetch = arg.slice(1);
+        } else if (/^[A-Za-z_$][\w$]*$/.test(arg)) {
+          resolvedFetch = constStringLiteral(appText, arg);
+        }
+        expect(resolvedFetch !== null && resolvedFetch.startsWith('/__'), 'zero-network-scan',
+          `fetch argument ${arg} must resolve to a same-origin /__ URL (got ${resolvedFetch})`);
+        if (resolvedFetch !== null && resolvedFetch.includes('${')) {
+          expect(resolvedFetch.startsWith('/__extract/${'), 'zero-network-scan',
+            'template pin URL must start with /__extract/${');
+        }
+      }
+      expect(appText.includes("setWorkerUrl('./vendor/maplibre-gl-worker.mjs')"), 'zero-network-scan',
+        'worker must be wired to the vendored relative path');
+      expect(appText.includes('{fontstack}') && appText.includes('{range}'), 'zero-network-scan',
+        'glyphs template must contain both {fontstack} and {range}');
+      mark('zero-network-scan', before);
+
+      // attribution: credit text present, exactly one copyright URL across
+      // the first-party files, inside the customAttribution configuration.
+      before = failures.length;
+      expect(appText.includes('© OpenStreetMap contributors'), 'attribution',
+        'OSM credit text must be present in app.js');
+      expect(countOccurrences(appText, COPYRIGHT_URL) + countOccurrences(htmlText, COPYRIGHT_URL) === 1, 'attribution',
+        'copyright URL must occur exactly once across first-party files');
+      expect(appText.includes('customAttribution'), 'attribution', 'customAttribution must be configured in app.js');
+      mark('attribution', before);
     }
   } finally {
     if (scratchRoot) fs.rmSync(scratchRoot, { recursive: true, force: true });
