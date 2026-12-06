@@ -22,7 +22,12 @@
 // with manifest-equal kind counts, plus raw-path traversal probes
 // (%2e%2e, ..%2f, backslash %5c, and dot-segment spellings against both
 // mounts) that must return 403/404 without leaking pin or app signatures
-// (plan 15-05 hardening, T-15-15). style-expressions — static literal
+// (plan 15-05 hardening, T-15-15), plus mount-containment probes that
+// survive normalisation into the mount join (drive-letter escapes must
+// be the mount 403, a junction inside the mount pointing at the repo
+// root must be refused by realpath containment, double-encoded and
+// outside-mount spellings must 403/404 without leaking content) (WR-06).
+// style-expressions — static literal
 // assertions over app.js (ramp/source/family colours, frozen-property
 // expressions, glyph template tokens, bbox constants equal to the active
 // manifest within 1e-6, NavigationControl option subset, the
@@ -743,6 +748,72 @@ async function main() {
             const leakedSig = probeRes.body.includes('"pin"') || probeRes.body.includes('setWorkerUrl');
             expect(!leakedPin && !leakedSig, 'serve-fetch',
               `traversal probe ${probePath} must not leak pin/app content signatures`);
+          }
+          // Mount-containment probes (WR-06): the spellings above collapse
+          // away from the mounts during URL normalisation, so they never
+          // reach the per-mount containment branch. The probes below are
+          // crafted to survive normalisation INTO the mount join and to
+          // escape it without containment: an absolute drive-letter rel
+          // discards the mount root in path.resolve (must be the mount
+          // 403), and a double-encoded spelling stays a literal in-mount
+          // segment (must be the mount 404). Deleting the containment
+          // check in serve.js would turn the drive probes into 200s
+          // leaking C:\Windows\win.ini content.
+          const containmentProbes = [
+            { path: '/__viewer/C:/Windows/win.ini', status: 403 },
+            { path: '/__viewer/%43%3a%5cWindows%5cwin.ini', status: 403 },
+            { path: '/__extract/C:/Windows/win.ini', status: 403 },
+            { path: '/__viewer/%252e%252e%252fpackage.json', status: 404 },
+          ];
+          for (const cp of containmentProbes) {
+            const cpRes = await rawGet(port, cp.path);
+            expect(cpRes.status === cp.status, 'serve-fetch',
+              `containment probe ${cp.path} must return ${cp.status} (got ${cpRes.status})`);
+            const cpLeaked = cpRes.body.includes('[fonts]')
+              || cpRes.body.includes('"cyber-ampunk"')
+              || cpRes.body.includes('"pin"')
+              || cpRes.body.includes('setWorkerUrl');
+            expect(!cpLeaked, 'serve-fetch',
+              `containment probe ${cp.path} must not leak file content`);
+          }
+          // Outside-both-mounts probes (WR-06): dot-dot spellings that
+          // normalise out of the mounts entirely must still 403/404 at
+          // the build root without leaking repo file content.
+          for (const outsidePath of ['/__viewer/../../package.json', '/__extract/../../../package.json']) {
+            const outRes = await rawGet(port, outsidePath);
+            expect(outRes.status === 403 || outRes.status === 404, 'serve-fetch',
+              `outside-mount probe ${outsidePath} must return 403/404 (got ${outRes.status})`);
+            expect(!outRes.body.includes('"cyber-ampunk"') && !outRes.body.includes('"scripts"'), 'serve-fetch',
+              `outside-mount probe ${outsidePath} must not leak package.json content`);
+          }
+          // Symlink/junction probe (WR-06): a directory link inside the
+          // viewer mount pointing at the repo root is lexically inside
+          // the mount but its realpath escapes it, exercising the
+          // realpath containment clause. The fixture link is created
+          // and removed by this check (junction on Windows, dir symlink
+          // elsewhere); it must never survive the run.
+          const probeLink = path.join(REPO, 'toolkit', 'viewer', '.traversal-probe-link');
+          let probeLinkCreated = false;
+          try { fs.unlinkSync(probeLink); } catch { /* no stale link */ }
+          try { fs.rmdirSync(probeLink); } catch { /* no stale junction */ }
+          try {
+            if (process.platform === 'win32') fs.symlinkSync(REPO, probeLink, 'junction');
+            else fs.symlinkSync(REPO, probeLink, 'dir');
+            probeLinkCreated = true;
+          } catch (e) {
+            expect(false, 'serve-fetch',
+              `junction/symlink probe fixture could not be created (${e && e.message ? e.message : e})`);
+          }
+          if (probeLinkCreated) {
+            try {
+              const linkRes = await rawGet(port, '/__viewer/.traversal-probe-link/package.json');
+              expect(linkRes.status === 403, 'serve-fetch',
+                `junction probe /__viewer/.traversal-probe-link/package.json must return 403 (got ${linkRes.status})`);
+              expect(!linkRes.body.includes('"cyber-ampunk"'), 'serve-fetch',
+                'junction probe must not leak package.json content');
+            } finally {
+              try { fs.rmdirSync(probeLink); } catch { try { fs.unlinkSync(probeLink); } catch { /* already gone */ } }
+            }
           }
         }
       } catch (e) {
