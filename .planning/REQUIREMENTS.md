@@ -34,7 +34,7 @@
 
 - [x] **DENSITY-01**: Ampang signage layers are denser - more neon signs/billboards along the corridor, instanced (not per-mesh).
 - [x] **DENSITY-02**: Building density and variation increase via palette/material and placements rather than unique geometry.
-- [ ] **DENSITY-03**: LRT stations have platform/canopy/stairs detail and trains move along the elevated corridor.
+- [x] **DENSITY-03**: LRT stations have platform/canopy/stairs detail and trains move along the elevated corridor.
 - [x] **DENSITY-04**: Street props (trees, furniture, cable clutter, puddles) enrich the Ampang district; rain shader deferred.
 - [x] **DENSITY-05**: Draw-call and frame-pacing budget is measured after all density additions and must stay within the captured build's conventions.
 
@@ -43,7 +43,7 @@
 - [x] **VER-01**: Automated title-first test asserts no map/kit/GPU activity before the world pick.
 - [x] **VER-02**: Automated selection test asserts exactly one `/maps/ampang/map.json` fetch, zero metro fetches, observed name AND path match, title not re-mounted, and audio `running`.
 - [x] **VER-03**: Screenshots prove each of the five landmarks exists in-world.
-- [ ] **VER-04**: Two-frame screenshots prove trains and the Saloma LED cycle animate.
+- [x] **VER-04**: Two-frame screenshots prove trains and the Saloma LED cycle animate.
 - [x] **VER-05**: Existing boot/walk/drive scenarios still pass on both metro and Ampang after the boot refactor.
 - [x] **VER-06**: Minimap and landuse are regenerated from the same generator seed/road graph and verified consistent with new geometry.
 
@@ -104,13 +104,13 @@ Which phases cover which requirements. Updated during roadmap creation.
 | LANDMARK-06 | Phase 12 | Complete |
 | DENSITY-01 | Phase 13 | Complete - gate: `node tools/check-sign-rows.js` PASS (493 signs after WR-04 facade fix; was 473) + live probe PASS |
 | DENSITY-02 | Phase 13 | Complete — gate: `node tools/check-density.js --buildings` PASS (886 buildings) |
-| DENSITY-03 | Phase 13 | Partial — statics PASS (`check-lrt-statics`); motion clause unmet, blocked by 13-04 decision: accept-static (D-12) |
+| DENSITY-03 | Phase 13 | Complete — statics PASS (`check-lrt-statics`); motion clause met 2026-12-06 via D-16 bundle animator (`probe-train-motion` PASS, `?notrains` static; see 13-TRAIN-ANIMATOR) |
 | DENSITY-04 | Phase 13 | Complete — gate: `node tools/check-density.js` PASS (props/cables/trees; rain deferred per requirement) |
 | DENSITY-05 | Phase 13 | Complete - gate: 11-row gate `ampang/perf` PASS vs committed ceiling. Per-adapter schema 2 (2026-12-06 follow-up): intel\|gen-9\| + nvidia\|ampere\| entries recorded; gate 11/11 PASS on NVIDIA (see 13-VERIFICATION per-adapter addendum) |
 | VER-01 | Phase 11 | Complete — gate: `npm run verify:gate` |
 | VER-02 | Phase 11 | Complete — gate: `npm run verify:gate` |
 | VER-03 | Phase 13 | Complete - gap closure 2026-12-06: `check-landmark-features` PASS (all 5 landmarks + 3 stations define-feature assertions), see 13-VERIFICATION addendum / 13-GAP-CLOSURE |
-| VER-04 | Phase 13 | Partial - LED half PASS (--motion ledMotion 8.33%, probe PASS); train half unmet `train_static` (D-12 accepted), see 13-VERIFICATION addendum |
+| VER-04 | Phase 13 | Complete — `--motion` PASS both halves (LED 20.13% vs 5% floor; train centroidDx 42px ≥ 40, 2026-12-06 D-16), see 13-VERIFICATION D-16 addendum |
 | VER-05 | Phase 11 | Complete — gate: `npm run verify:gate` |
 | VER-06 | Phase 12 | Complete |
 | TOOL-01 | Phase 12 | Complete |

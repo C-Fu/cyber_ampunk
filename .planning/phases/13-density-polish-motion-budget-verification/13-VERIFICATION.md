@@ -1,7 +1,7 @@
 ---
 phase: 13
 name: Density Polish, Motion & Budget Verification
-status: gaps_found
+status: passed
 verified: 2026-12-05
 gap_closure: 13-GAP-CLOSURE.md (2026-12-06) — VER-03 features and the VER-04 LED
   half now PASS; train half remains accepted-unmet (D-12) and the perf row
@@ -10,6 +10,11 @@ gap_closure: 13-GAP-CLOSURE.md (2026-12-06) — VER-03 features and the VER-04 L
 per_adapter_perf: schema-2 per-adapter ceiling (2026-12-06 follow-up) — both
   intel|gen-9| and nvidia|ampere| entries recorded; gate 11/11 on NVIDIA.
   Sole remaining unmet row is the D-12 train clause (accepted).
+train_animator: 13-TRAIN-ANIMATOR.md (2026-12-06, D-16) — user-authorized
+  bundle splice animates the 6 consists; motion gate PASS (train centroid
+  42px ≥ 40), gate 11/11, capture unmutated. Status now passed; static
+  colliders for moving consists recorded as tech debt. See the D-16
+  addendum below (first verdict preserved).
 verifier: gsd executor (13-05)
 gate: node tools/run-verify-gate.js (two-world, 11/11 PASS)
 capture: npm run check:capture (333/333 unmutated)
@@ -257,3 +262,33 @@ Final sequence on this adapter (nvidia|ampere|): gate **11/11 PASS** ·
 LED PASS / train_static · perf self-check 13/13 · sign-rows PASS (493) ·
 density PASS · batu-caves PASS · check:lrt PASS · requirements-13 PASS.
 Status stays **gaps_found** solely for the accepted D-12 train clause.
+
+## D-16 train-animator addendum (2026-12-06, same day — supersedes the D-12 rows above)
+
+The user explicitly authorized revisiting D-12 ("train motion means revisiting
+the D-12 no-bundle-patch constraint"; recorded as D-16 in `13-CONTEXT.md`).
+Detail, splice anchor, and tooling: `13-TRAIN-ANIMATOR.md`. A guarded splice
+in the deployed overlay bundle (`mods/ampang/overlay/assets/index-BF0aHqAk.js`
+only, after the unique `a.add(A.root,g.root);` anchor; applied/reverted by
+`tools/patch-train-animator.js`) animates the 6 `twr_lrt_train` instances
+through the towers layer's `setInstanceTransform` at 3.89 m/s (14 km/h),
+south lane +X / north lane −X, headlight leading, `?notrains` kill switch.
+
+| Target | Before (first verdict) | After (D-16) | Verdict |
+|---|---|---|---|
+| Train motion | `train_static`, centroid 5.9px, at [190,-5.4,-130.5] | probe: dx ±12.42 m over settled 3.229 s (expected ±12.56), constant z, live matrices agree; `?notrains` dx 0. Gate pair: centroidDx **42px** (≥40), changedPx 31,845, at [323.33,-5.4,-130.5] | **PASS** |
+| DENSITY-03 motion clause | unmet (D-12 accepted) | statics PASS + moving consists (above) | **PASS** |
+| VER-04 | PARTIAL (LED met, train unmet) | `--motion` overall PASS (LED 20.13% vs 5% floor, control 2.48%, camera diff 0; train PASS) | **PASS** |
+| Perf (animator cost) | nvidia\|ampere\| 29/34 calls, 16.8 ms interval | patched, full rate: **29/34, 16.8 ms**, stutters 0.05/s — no throttle, ceiling untouched | **PASS** |
+
+Final sequence on this adapter: fresh deploy → probe PASS (+`?notrains` PASS)
+· `capture-landmarks --motion` **PASS** · title/select/drive PASS ·
+`run-verify-gate` **11/11 PASS** · `check:capture` 333/333 unmutated ·
+`check-lrt-statics` PASS · `check-batu-caves` PASS · `check-landmarks --all
+--strict-ground` PASS (9/9). `tools/capture-landmarks.js` train read is now
+mover-aware (thresholds unchanged; legacy box kept for static pages).
+
+**Status: passed.** Every requirement row is met. Recorded tech debt:
+moving consists have no dynamic colliders (player collision uses the static
+placement boxes at the stations) — see `13-TRAIN-ANIMATOR.md` limitations.
+The first verdict above is preserved unedited.

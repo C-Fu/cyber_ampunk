@@ -155,6 +155,32 @@ looks north at the sign's face. Judge the PNGs in `builds/verify-artifacts/landm
 - Placement strides are decoded positionally by the instancer; wrong lengths crash the city builder.
 - See `docs/engine/map-city-kit.md` (cited to deobfuscated bundle lines) for the full system.
 
+## Moving LRT trains (bundle animator splice, D-16)
+
+The six `twr_lrt_train` consists move along the z=-150 corridor because of a
+**guarded splice in the deployed overlay bundle**
+(`mods/ampang/overlay/assets/index-BF0aHqAk.js` — the only bundle file ever
+patched; `captures/live/` stays byte-pristine). This supersedes the Phase 13
+D-12 "no bundle patch" decision by explicit user authorization (2026-12-06);
+the full record is `.planning/phases/13-density-polish-motion-budget-verification/13-TRAIN-ANIMATOR.md`.
+
+- **Apply / check / revert:** `node tools/patch-train-animator.js`
+  (applies; asserts the anchor `a.add(A.root,g.root);` occurs exactly once and
+  parse-checks with `node --check` before writing; idempotent),
+  `--check` reports PATCHED/UNPATCHED, `--revert` removes the splice
+  byte-for-byte. Never hand-edit the minified bundle.
+- **Behaviour:** south lane (z=-169.5) +X, north lane (z=-130.5) −X at
+  3.89 m/s (14 km/h), phase offset instance×300 m over an 1800 m wrap,
+  headlight leading. Exposes `globalThis.__lmTrainMover` for probing.
+- **Kill switch:** append `?notrains` to the map URL — consists stay at their
+  placement positions (the negative-test path). `LM_TRAIN_EVERY` in the
+  splice throttles the animator (frames per update) if perf ever needs it;
+  never raise the perf ceiling to accommodate it.
+- **Proof:** `node tools/probe-train-motion.js` (add `--notrains` for the
+  static control) and `node tools/capture-landmarks.js --build builds/ampang --motion`.
+- **Limitation:** colliders remain at the static placement boxes — moving
+  consists have no dynamic collision.
+
 ## Map selection (SEL-01 verdict, updated for v2.0)
 
 The bundle's map root is a **single constant read once at module-eval**: the document URL

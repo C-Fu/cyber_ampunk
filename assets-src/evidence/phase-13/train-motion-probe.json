@@ -1,0 +1,41 @@
+{
+  "tool": "tools/probe-train-motion.js --build builds/ampang",
+  "date": "2026-12-06",
+  "beat": "D-16 train animator proof (patched overlay bundle, LM_TRAIN_EVERY=1)",
+  "ok": true,
+  "verdict": "PASS",
+  "markers": {
+    "booted": true,
+    "moverPresent": true,
+    "sixItems": true,
+    "notrainsDisabled": true,
+    "itemsMovedAsExpected": true,
+    "meshAgrees": true
+  },
+  "elapsedS": 3.229,
+  "expectedDx": 12.56,
+  "perItem": [
+    { "u": 0, "dir": 1, "z": -169.5, "x0": 222.06, "x1": 234.49, "dx": 12.42, "rotY0": 0, "rotY1": 0 },
+    { "u": 1, "dir": -1, "z": -130.5, "x0": 457.94, "x1": 445.51, "dx": -12.42, "rotY0": 3.142, "rotY1": 3.142 },
+    { "u": 3, "dir": 1, "z": -169.5, "x0": -437.94, "x1": -425.51, "dx": 12.42, "rotY0": 0, "rotY1": 0 },
+    { "u": 4, "dir": -1, "z": -130.5, "x0": -202.06, "x1": -214.49, "dx": -12.42, "rotY0": 3.142, "rotY1": 3.142 },
+    { "u": 5, "dir": 1, "z": -169.5, "x0": 402.06, "x1": 414.49, "dx": 12.42, "rotY0": 0, "rotY1": 0 },
+    { "u": 7, "dir": -1, "z": -130.5, "x0": -862.06, "x1": -874.49, "dx": -12.42, "rotY0": 3.142, "rotY1": 3.142 }
+  ],
+  "r1Meshes": [
+    { "draw": "city:towers:34:lod0", "x": 234.486, "y": -5.4, "z": -169.5 }
+  ],
+  "moverMeta": { "enabled": true, "every": 1, "speed": 3.89, "groundY": -5.4, "hasLayer": true },
+  "baselinePrePatch": {
+    "tool": "capture-landmarks --motion (unpatched builds/ampang)",
+    "trainPair": { "failMode": "train_static", "centroidDx": 5.9, "changedPx": 24874, "at": [190, -5.4, -130.5] }
+  },
+  "motionGatePostPatch": {
+    "tool": "capture-landmarks --motion (patched)",
+    "verdict": "PASS",
+    "trainPair": { "centroidDx": 42, "changedPx": 31845, "changedPct": 3.455, "deltaS": 2.001, "at": [323.329, -5.4, -130.5], "draw": "city:towers:34:lod0" },
+    "ledPair": { "changedPct": 20.131, "controlChangedPct": 2.476, "cameraMatrixDiff": 0 }
+  },
+  "perfPostPatchNvidiaAmpere": { "callsP95": 29, "callsCeiling": 34, "intervalP95Ms": 16.8, "intervalCeilingMs": 18.48, "stuttersPerSecond": 0.05, "every": 1 },
+  "gate": "run-verify-gate 11/11 PASS; check:capture unmutated 333/333"
+}

@@ -1,0 +1,25 @@
+{
+  "tool": "tools/probe-train-motion.js --build builds/ampang --notrains",
+  "date": "2026-12-06",
+  "beat": "D-16 kill-switch negative proof (?map=ampang&nointro&notrains)",
+  "ok": true,
+  "verdict": "PASS",
+  "markers": {
+    "booted": true,
+    "moverPresent": true,
+    "sixItems": true,
+    "notrainsDisabled": true,
+    "itemsMovedAsExpected": true,
+    "meshAgrees": true
+  },
+  "elapsedS": 3.231,
+  "perItem": [
+    { "u": 0, "dir": 1, "z": -169.5, "x0": 190, "x1": 190, "dx": 0 },
+    { "u": 1, "dir": -1, "z": -130.5, "x0": 190, "x1": 190, "dx": 0 },
+    { "u": 3, "dir": 1, "z": -169.5, "x0": 430, "x1": 430, "dx": 0 },
+    { "u": 4, "dir": -1, "z": -130.5, "x0": 430, "x1": 430, "dx": 0 },
+    { "u": 5, "dir": 1, "z": -169.5, "x0": 670, "x1": 670, "dx": 0 },
+    { "u": 7, "dir": -1, "z": -130.5, "x0": 670, "x1": 670, "dx": 0 }
+  ],
+  "moverMeta": { "enabled": false, "every": 1, "speed": 3.89, "groundY": -5.4, "hasLayer": true }
+}
