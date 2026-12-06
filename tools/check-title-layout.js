@@ -47,23 +47,28 @@ const VIEWPORTS = [
   { w: 1366, h: 768, kind: 'desktop' },
   { w: 1536, h: 864, kind: 'desktop' },
   { w: 1920, h: 1080, kind: 'desktop' },
+  { w: 768, h: 1024, kind: 'desktop' },
   { w: 375, h: 812, kind: 'phone' },
   { w: 320, h: 568, kind: 'phone' },
   { w: 640, h: 360, kind: 'phone', note: '1280x720 at 200% zoom' },
 ];
 
-// The UI-SPEC copywriting contract (13 strings), byte-exact. The Ampang label
+// The UI-SPEC copywriting contract (17 strings), byte-exact. The Ampang label
 // ends in the BRAND's letters (AMPUNK — U+55 U+4E U+4B), not the world id's.
 // Lookalike strings are verified by code point, never by eye.
 const COPY = {
   enterMetro: 'ENTER METRO',
   enterAmpang: 'ENTER AMPUNK',
+  enterPutrajayaTest: 'ENTER PUTRAJAYA_TEST',
   brandLabel: 'CYBER_AMPUNK',
   kicker: 'through the looking glass',
   metroTagline: 'Metro — rain-soaked neon megacity',
   ampangTagline: 'Ampang — KLCC skyline under the same rain',
+  putrajayaTagline: 'Putrajaya — lake city under the same rain',
   metroMeta: 'KLCC · NEON · LRT',
   ampangMeta: 'JALAN AMPANG · RAIN · NEON',
+  putrajayaMeta: 'PUTRA MOSQUE · LAKE · NEON',
+  shellTagline: 'Three cities under the same rain. Pick your world.',
   credit: '://BY C-Fu',
   loading: 'LOADING WORLD',
   errorHeading: 'LINK FAILED',
@@ -182,19 +187,23 @@ function READY_STATE() {
   };
 }
 
-// The 13 contract strings as the DOM carries them (ZWSP proof-markers included).
+// The 17 contract strings as the DOM carries them (ZWSP proof-markers included).
 function DOM_COPY() {
   const t = (sel) => { const el = document.querySelector(sel); return el ? el.textContent : null; };
   const brand = document.querySelector('.intro-brand');
   return {
     enterMetro: t('button.intro-button--metro'),
     enterAmpang: t('button.intro-button--ampang'),
+    enterPutrajayaTest: t('button.intro-button--putrajaya_test'),
     brandLabel: brand ? brand.getAttribute('aria-label') : null,
     kicker: t('.intro-kicker'),
     metroTagline: t('.intro-card[data-world="metro"] .intro-card__tagline'),
     ampangTagline: t('.intro-card[data-world="ampang"] .intro-card__tagline'),
+    putrajayaTagline: t('.intro-card[data-world="putrajaya_test"] .intro-card__tagline'),
     metroMeta: t('.intro-card[data-world="metro"] .intro-card__meta'),
     ampangMeta: t('.intro-card[data-world="ampang"] .intro-card__meta'),
+    putrajayaMeta: t('.intro-card[data-world="putrajaya_test"] .intro-card__meta'),
+    shellTagline: t('.intro-tagline'),
     credit: t('.intro-credit'),
     loading: t('.intro-hint'),
     errorHeading: t('.intro-error__heading'),
@@ -226,6 +235,26 @@ function REACHABILITY() {
   }
   shell.scrollTop = s0;
   return out;
+}
+
+// Per-card geometry for the third-card backstops: the long name must fit inside
+// the card's inner width, the ENTER button must stay inside the card border box,
+// and (on the 3-across rows) every ENTER button must share one top y.
+function CARD_METRICS() {
+  const r2 = (n) => Math.round(n * 100) / 100;
+  const rect = (el) => { const b = el.getBoundingClientRect(); return { x: r2(b.left), y: r2(b.top), w: r2(b.width), h: r2(b.height), right: r2(b.right), bottom: r2(b.bottom) }; };
+  return [].slice.call(document.querySelectorAll('.intro-card[data-world]')).map((card) => {
+    const cs = getComputedStyle(card);
+    const name = card.querySelector('.intro-card__name');
+    const btn = card.querySelector('button.intro-button');
+    return {
+      world: card.getAttribute('data-world'),
+      card: rect(card),
+      innerW: r2(card.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)),
+      nameScrollW: name ? name.scrollWidth : null,
+      button: btn ? rect(btn) : null,
+    };
+  });
 }
 
 function FOCUS() {
@@ -479,18 +508,23 @@ function staticContract(html, build, entry) {
     entry: !!entry && /^\/assets\/index-[A-Za-z0-9_-]{8}\.js$/.test(entry) && fs.existsSync(path.join(build, entry)),
     metroButton: /<button type="button" class="intro-button intro-button--metro" data-world="metro">ENTER METRO<\/button>/.test(html),
     ampangButton: html.includes(`<button type="button" class="intro-button intro-button--ampang" data-world="ampang">${COPY.enterAmpang}</button>`),
-    zwspNames: /<h2 class="intro-card__name" id="card-name-metro">METRO&#8203;<\/h2>/.test(html) && /<h2 class="intro-card__name" id="card-name-ampang">AMPUNK&#8203;<\/h2>/.test(html),
-    zwspTaglines: html.includes(`${COPY.metroTagline}&#8203;</p>`) && html.includes(`${COPY.ampangTagline}&#8203;</p>`),
+    putrajayaButton: html.includes(`<button type="button" class="intro-button intro-button--putrajaya_test" data-world="putrajaya_test">${COPY.enterPutrajayaTest}</button>`),
+    zwspNames: /<h2 class="intro-card__name" id="card-name-metro">METRO&#8203;<\/h2>/.test(html) && /<h2 class="intro-card__name" id="card-name-ampang">AMPUNK&#8203;<\/h2>/.test(html) && /<h2 class="intro-card__name" id="card-name-putrajaya_test">PUTRAJAYA_<wbr>TEST&#8203;<\/h2>/.test(html),
+    zwspTaglines: html.includes(`${COPY.metroTagline}&#8203;</p>`) && html.includes(`${COPY.ampangTagline}&#8203;</p>`) && html.includes(`${COPY.putrajayaTagline}&#8203;</p>`),
   };
   const copy = {
     enterMetro: hooks.metroButton,
     enterAmpang: hooks.ampangButton,
+    enterPutrajayaTest: hooks.putrajayaButton,
     brand: html.includes('<span class="intro-brand-line">CYBER_</span><span class="intro-brand-line--accent">AMPUNK</span>') && html.includes(`aria-label="${COPY.brandLabel}"`),
     kicker: html.includes(`>${COPY.kicker}</p>`),
     metroTagline: html.includes(`${COPY.metroTagline}&#8203;`),
     ampangTagline: html.includes(`${COPY.ampangTagline}&#8203;`),
+    putrajayaTagline: html.includes(`${COPY.putrajayaTagline}&#8203;`),
     metroMeta: html.includes(`>${COPY.metroMeta}</p>`),
     ampangMeta: html.includes(`>${COPY.ampangMeta}</p>`),
+    putrajayaMeta: html.includes(`>${COPY.putrajayaMeta}</p>`),
+    shellTagline: html.includes(`>${COPY.shellTagline}</p>`),
     credit: html.includes(`>${COPY.credit}</p>`),
     loading: html.includes(`>${COPY.loading}</p>`),
     errorHeading: html.includes(`>${COPY.errorHeading}</p>`),
@@ -501,7 +535,7 @@ function staticContract(html, build, entry) {
     noModuleScript: !/<script[^>]*type="module"/i.test(html),
     twoScripts: count(/<script\b/g) === 2,
     twoFontPreloads: preloads.length === 2 && preloads.every((p) => /as="font"/.test(p)),
-    twoStills: count(/<img\b/g) === 2,
+    threeStills: count(/<img\b/g) === 3,
     noStylesheetLink: !/<link[^>]+rel="stylesheet"/.test(html),
     twoFontFaces: count(/@font-face\s*\{/g) === 2,
   };
@@ -576,7 +610,7 @@ function staticContract(html, build, entry) {
   const hookBad = Object.entries(sc.hooks).filter(([, v]) => !v).map(([k]) => k);
   mark('static.hooksByteCompatible', hookBad.length === 0, `missing: ${hookBad.join(', ')}`);
   const copyBad = Object.entries(sc.copy).filter(([, v]) => !v).map(([k]) => k);
-  mark('static.copy13ByteExact', copyBad.length === 0, `not byte-exact in index.html: ${copyBad.join(', ')}`);
+  mark('static.copy17ByteExact', copyBad.length === 0, `not byte-exact in index.html: ${copyBad.join(', ')}`);
   const budgetBad = Object.entries(sc.budget).filter(([, v]) => !v).map(([k]) => k);
   mark('static.nothingNewBeforePick', budgetBad.length === 0, `violated: ${budgetBad.join(', ')}`);
 
@@ -586,6 +620,7 @@ function staticContract(html, build, entry) {
   //   block — answer 404 (the import rejects → Error)
   const root = path.resolve(build);
   const bundle = { mode: 'pass', hits: [], mapHits: {}, held: [] };
+  const fontBlock = { on: false };
   const isEntry = (p) => p === entry || /^\/assets\/index-[A-Za-z0-9_-]{8}\.js$/.test(p);
   const serveFile = (res, file) => {
     fs.readFile(file, (err, data) => {
@@ -601,6 +636,7 @@ function staticContract(html, build, entry) {
     if (!p.startsWith('/')) p = '/' + p;
     const file = path.resolve(root, '.' + (p.endsWith('/') ? p + 'index.html' : p));
     if (file !== root && !file.toLowerCase().startsWith(root.toLowerCase() + path.sep)) { res.writeHead(403); res.end(); return; }
+    if (fontBlock.on && p.endsWith('.woff2')) { res.writeHead(404, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }); res.end('404 (check: font blocked)'); return; }
     if (isEntry(p)) {
       bundle.hits.push({ at: Date.now(), mode: bundle.mode });
       if (bundle.mode === 'block') { res.writeHead(404, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }); res.end('404 (check: bundle request blocked)'); return; }
@@ -655,6 +691,37 @@ function staticContract(html, build, entry) {
       out.screenshots.push(file.split(path.sep).join('/'));
     };
 
+    // 3b. Partial-font backstop (UI-SPEC §UI Considerations "partial"): with
+    // both woff2 preloads blocked the fallback stacks must still lay out a
+    // readable shell -- all three cards present, the long name still inside its
+    // card, no horizontal overflow. Runs before any viewport so the browser
+    // cache cannot mask the 404.
+    {
+      fontBlock.on = true;
+      const page = await ctx.newPage();
+      try {
+        await page.setViewportSize({ width: 1280, height: 720 });
+        await page.goto(baseUrl, { waitUntil: 'load' });
+        const gate = await page.waitForFunction((n) => {
+          const s = document.querySelector('#title-shell[data-shell="static"][data-ready="true"]');
+          const b = document.querySelectorAll('button.intro-button[data-world]');
+          return !!s && b.length === n && [].every.call(b, (x) => !x.disabled);
+        }, expectedButtonCount, { timeout: 15000 }).then(() => true).catch(() => false);
+        const st = await page.evaluate(READY_STATE);
+        const cm = await page.evaluate(CARD_METRICS);
+        const readable = gate && st.fontsLoaded === false
+          && st.buttons.length === expectedButtonCount && st.buttons.every((b) => b.rect.w > 0 && b.rect.h > 0)
+          && st.brandSpans.length === 2 && st.brandSpans.every((s) => s.rect.w > 0)
+          && cm.length === expectedButtonCount && cm.every((c) => c.nameScrollW !== null && c.nameScrollW <= c.innerW + 0.5)
+          && st.shell.scrollWidth <= st.shell.clientWidth + 1;
+        mark('partialFont.readableShell', readable, JSON.stringify({ gate, fontsLoaded: st.fontsLoaded, buttons: st.buttons.map((b) => b.world), shell: st.shell, cards: cm.map((c) => ({ world: c.world, innerW: c.innerW, nameScrollW: c.nameScrollW })) }));
+        await shot(page, 'partial-font-ready.png');
+      } finally {
+        fontBlock.on = false;
+        await page.close().catch(() => {});
+      }
+    }
+
     // 4. One fresh document per viewport.
     for (let i = 0; i < viewports.length; i++) {
       const vp = viewports[i];
@@ -696,11 +763,11 @@ function staticContract(html, build, entry) {
         mark(`${key}.ready.webFontsLoaded`, st.fontsLoaded === true, `document.fonts.check → ${st.fontsLoaded}`);
         const dom = await page.evaluate(DOM_COPY);
         const copyBadDom = Object.keys(COPY).filter((k) => {
-          const want = (k === 'metroTagline' || k === 'ampangTagline') ? COPY[k] + ZWSP : COPY[k];
+          const want = (k === 'metroTagline' || k === 'ampangTagline' || k === 'putrajayaTagline') ? COPY[k] + ZWSP : COPY[k];
           return dom[k] !== want;
         });
         rec.ready.copy = copyBadDom;
-        mark(`${key}.ready.copy13ByteExact`, copyBadDom.length === 0, `DOM text differs for: ${copyBadDom.map((k) => `${k}=${JSON.stringify(dom[k])}`).join('; ')}`);
+        mark(`${key}.ready.copy17ByteExact`, copyBadDom.length === 0, `DOM text differs for: ${copyBadDom.map((k) => `${k}=${JSON.stringify(dom[k])}`).join('; ')}`);
         rec.ready.buttonsInViewAtLoad = st.buttons.map((b) => ({ world: b.world, inView: b.inView }));
         if (vp.kind === 'desktop') {
           const bad = st.buttons.filter((b) => !(b.inView && b.hit));
@@ -715,6 +782,25 @@ function staticContract(html, build, entry) {
         const reach = await page.evaluate(REACHABILITY);
         rec.ready.reachable = reach.map((r) => ({ world: r.world, inView: r.inView, hit: r.hit, neededScroll: r.neededScroll }));
         mark(`${key}.ready.buttonsReachable`, reach.length === expectedButtonCount && reach.every((r) => r.inView && r.hit), JSON.stringify(rec.ready.reachable));
+        // Third-card backstops (UI-SPEC §UI Considerations): the 14-character
+        // name never paints outside the card, the button never leaves the card
+        // border box, and on the 3-across rows all ENTER buttons share one top y.
+        const cm = await page.evaluate(CARD_METRICS);
+        rec.ready.cards = cm;
+        mark(`${key}.ready.cardNamesFit`, cm.length === expectedButtonCount && cm.every((c) => c.nameScrollW !== null && c.nameScrollW <= c.innerW + 0.5),
+          `name scrollWidth vs card inner width: ${cm.map((c) => `${c.world} ${c.nameScrollW}/${c.innerW}`).join('; ')}`);
+        mark(`${key}.ready.buttonsInsideCards`, cm.length === expectedButtonCount && cm.every((c) => !!c.button
+          && c.button.x >= c.card.x - 0.5 && c.button.y >= c.card.y - 0.5 && c.button.right <= c.card.right + 0.5 && c.button.bottom <= c.card.bottom + 0.5),
+          `button vs card border box: ${cm.map((c) => `${c.world} ${JSON.stringify(c.button)} in ${JSON.stringify(c.card)}`).join('; ')}`);
+        if (vp.w >= 768) {
+          // The UI-SPEC pin is `margin-top: auto` on the button inside `flex: 1`
+          // bodies: it aligns the button ROW on its shared bottom edge. The
+          // sanctioned 2-line wrap of ENTER PUTRAJAYA_TEST (UI-SPEC Typography)
+          // makes the third button taller, so identical TOP y is impossible by
+          // construction; the shared edge is the bottom. Tops are recorded.
+          mark(`${key}.ready.buttonRowPinned`, cm.length === expectedButtonCount && cm.every((c) => !!c.button && Math.abs(c.button.bottom - cm[0].button.bottom) <= 0.5),
+            `ENTER button bottoms: ${cm.map((c) => `${c.world} ${c.button && c.button.bottom}`).join('; ')} (tops: ${cm.map((c) => `${c.world} ${c.button && c.button.y}`).join('; ')})`);
+        }
 
         // Keyboard: Tab lands on the first ENTER, arrows rove without activating.
         await page.evaluate(() => { const a = document.activeElement; if (a && a.blur) a.blur(); });
@@ -874,8 +960,8 @@ function staticContract(html, build, entry) {
             await page.keyboard.press('Tab');
             const fwd = await page.evaluate(FOCUS);
             rec.error.tabOrder = { start: f0 && f0.cls, back: back && back.world, forward: fwd && fwd.cls };
-            mark(`${key}.error1.tabOrderFromRetry`, !!f0 && f0.cls === 'intro-retry' && !!back && back.world === 'ampang' && !!fwd && fwd.cls === 'intro-retry',
-              `before the keys activeElement=${JSON.stringify(f0)}; Shift+Tab→${JSON.stringify(back)} Tab→${JSON.stringify(fwd)}`);
+            mark(`${key}.error1.tabOrderFromRetry`, !!f0 && f0.cls === 'intro-retry' && !!back && back.world === buttonWorlds[buttonWorlds.length - 1] && !!fwd && fwd.cls === 'intro-retry',
+              `before the keys activeElement=${JSON.stringify(f0)}; Shift+Tab→${JSON.stringify(back)} Tab→${JSON.stringify(fwd)} (last ENTER button is ${buttonWorlds[buttonWorlds.length - 1]})`);
             // The re-enabled ENTER buttons stay reachable: no control is trapped
             // under the docked alert.
             const ereach = await page.evaluate(REACHABILITY);
