@@ -266,12 +266,16 @@ async function closeServer(server) {
 // fetch-argument checks can follow the ACTIVE_URL / FEATURES_URL constants.
 function constStringLiteral(src, name) {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const re = new RegExp('const\\s+' + escaped + '\\s*=\\s*(?:`([^`]*)`|\'([^\']*)\'|"([^"]*)")');
-  const m = src.match(re);
-  if (!m) return null;
-  if (m[1] !== undefined) return m[1];
-  if (m[2] !== undefined) return m[2];
-  return m[3];
+  // Follow declarations and later plain assignments (FEATURES_URL is
+  // declared empty at module scope, then assigned the pin URL in main);
+  // the last assignment in source order is the resolved value.
+  const re = new RegExp('(?:(?:const|let|var)\\s+)?\\b' + escaped + '\\s*=\\s*(?:`([^`]*)`|\'([^\']*)\'|"([^"]*)")', 'g');
+  let found = null;
+  let m = null;
+  while ((m = re.exec(src)) !== null) {
+    found = m[1] !== undefined ? m[1] : (m[2] !== undefined ? m[2] : m[3]);
+  }
+  return found;
 }
 
 // Fetch-argument resolution, shared by the default run and --self-check
@@ -852,6 +856,17 @@ async function main() {
         'index.html must carry the .legend[hidden] display:none rule (WR-01)');
       expect(appText.includes('legendRampEl.hidden') && appText.includes('legendSourceEl.hidden'), 'query-state',
         'mode sync must flip both legend blocks via the hidden property');
+      // Post-fetch failure surfacing (WR-04): catch-all shows the overlay,
+      // a pre-load map error shows it once, count writes are guarded, and
+      // the inline watchdog covers a module that never runs.
+      expect(appText.includes("map.on('error'"), 'query-state',
+        'pre-load map error handler token missing (WR-04)');
+      expect(appText.includes('main().catch'), 'query-state',
+        'main catch-all token missing (WR-04)');
+      expect(appText.includes('clearWatchdog') && appText.includes('__viewerWatchdog'), 'query-state',
+        'watchdog clearing wiring missing (WR-04)');
+      expect(htmlText.includes('__viewerWatchdog') && htmlText.includes('setTimeout'), 'query-state',
+        'index.html inline watchdog missing (WR-04)');
       // Labels lane (plan 15-04): ?labels= read once at load, visibility
       // swap through setLayoutProperty, and the panel checkbox (after the
       // honesty caption, checked by default) wired to the same state.

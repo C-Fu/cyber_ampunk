@@ -15,6 +15,9 @@ import { Map, setWorkerUrl, NavigationControl, AttributionControl } from './vend
 setWorkerUrl('./vendor/maplibre-gl-worker.mjs');
 
 const ACTIVE_URL = '/__extract/active.json';
+// Resolved once the pin pointer validates; module-scope so the catch-all
+// handler at the bottom can name the attempted URL (WR-04).
+let FEATURES_URL = '';
 
 // Locked opening bbox (UI-SPEC; asserted equal to the active manifest bbox
 // by tools/check-viewer.js, display constant only).
@@ -124,12 +127,24 @@ const overlayEl = document.getElementById('overlay');
 const overlayHeadingEl = document.getElementById('overlay-heading');
 const overlayBodyEl = document.getElementById('overlay-body');
 
+// The inline watchdog in index.html covers the case where this module
+// never runs (a failed static import leaves only the loading card); any
+// deliberate overlay state from here clears it (WR-04).
+function clearWatchdog() {
+  if (window.__viewerWatchdog) {
+    clearTimeout(window.__viewerWatchdog);
+    window.__viewerWatchdog = null;
+  }
+}
+
 function showOverlay(heading, body) {
+  clearWatchdog();
+  if (!overlayEl || !overlayHeadingEl) return;
   overlayHeadingEl.textContent = heading;
-  if (body) {
+  if (body && overlayBodyEl) {
     overlayBodyEl.textContent = body;
     overlayBodyEl.hidden = false;
-  } else {
+  } else if (overlayBodyEl) {
     overlayBodyEl.textContent = '';
     overlayBodyEl.hidden = true;
   }
@@ -137,7 +152,8 @@ function showOverlay(heading, body) {
 }
 
 function hideOverlay() {
-  overlayEl.hidden = true;
+  clearWatchdog();
+  if (overlayEl) overlayEl.hidden = true;
 }
 
 function syncQuery(patch) {
@@ -219,7 +235,7 @@ async function main() {
     showOverlay('No pinned extract found', `The viewer could not load the pin pointer at ${ACTIVE_URL}. Run the bake verb to create a pin, then reload.`);
     return;
   }
-  const FEATURES_URL = `/__extract/${pin}/features.geojson`;
+  FEATURES_URL = `/__extract/${pin}/features.geojson`;
 
   let data;
   try {
@@ -259,14 +275,20 @@ async function main() {
     const family = roadFamily(f.properties.class);
     if (family) roadCounts[family] += 1;
   }
-  document.getElementById('count-measured').textContent = `(${sourceCounts.measured})`;
-  document.getElementById('count-levels').textContent = `(${sourceCounts.levels})`;
-  document.getElementById('count-default').textContent = `(${sourceCounts.default})`;
-  document.getElementById('count-road-expressway').textContent = `(${roadCounts.expressway})`;
-  document.getElementById('count-road-arterial').textContent = `(${roadCounts.arterial})`;
-  document.getElementById('count-road-collector').textContent = `(${roadCounts.collector})`;
-  document.getElementById('count-road-service').textContent = `(${roadCounts.service})`;
-  honestyEl.textContent = `${honestyPct(sourceCounts.default, byKind.building.length).toFixed(1)}% of buildings in this pin use the 5 m default — the skyline is mostly assumed, not measured.`;
+  const setCount = (id, value) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = value;
+  };
+  setCount('count-measured', `(${sourceCounts.measured})`);
+  setCount('count-levels', `(${sourceCounts.levels})`);
+  setCount('count-default', `(${sourceCounts.default})`);
+  setCount('count-road-expressway', `(${roadCounts.expressway})`);
+  setCount('count-road-arterial', `(${roadCounts.arterial})`);
+  setCount('count-road-collector', `(${roadCounts.collector})`);
+  setCount('count-road-service', `(${roadCounts.service})`);
+  if (honestyEl) {
+    honestyEl.textContent = `${honestyPct(sourceCounts.default, byKind.building.length).toFixed(1)}% of buildings in this pin use the 5 m default — the skyline is mostly assumed, not measured.`;
+  }
 
   const roadFilter = ['in', ['get', 'class'], ['literal', DRIVABLE]];
   const style = {
@@ -354,6 +376,18 @@ async function main() {
 
   syncModeDom(currentMode);
 
+  // A style/source failure before the load event would otherwise leave the
+  // loading card spinning forever. Post-load errors stay console-only so
+  // label/glyph degradation remains non-fatal per UI-SPEC (WR-04).
+  let fatalShown = false;
+  map.on('error', (e) => {
+    console.error(e);
+    if (!mapReady && !fatalShown) {
+      fatalShown = true;
+      showOverlay('Extract data could not be read', `The active pin's features.geojson is missing or malformed at ${FEATURES_URL}. Re-bake the pin, then reload.`);
+    }
+  });
+
   map.on('load', () => {
     mapReady = true;
     if (!hadHash) {
@@ -370,4 +404,7 @@ async function main() {
   });
 }
 
-main().catch((e) => { console.error(e); });
+main().catch((e) => {
+  console.error(e);
+  showOverlay('Extract data could not be read', `The active pin's features.geojson is missing or malformed at ${FEATURES_URL || ACTIVE_URL}. Re-bake the pin, then reload.`);
+});

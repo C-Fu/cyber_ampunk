@@ -136,6 +136,23 @@
   <p id="overlay-body" hidden></p>
 </div>
 
+<script>
+  // Watchdog (WR-04): if the module below never runs (for example its
+  // vendored import fails) or never reaches an overlay state, replace the
+  // loading card with an error instead of hanging on it forever. app.js
+  // clears this timer on any deliberate overlay state.
+  window.__viewerWatchdog = setTimeout(function () {
+    var heading = document.getElementById('overlay-heading');
+    var body = document.getElementById('overlay-body');
+    var overlay = document.getElementById('overlay');
+    if (heading) heading.textContent = 'Extract data could not be read';
+    if (body) {
+      body.textContent = 'The viewer module could not be loaded from /__viewer/. Re-serve the viewer with toolkit serve, then reload.';
+      body.hidden = false;
+    }
+    if (overlay) overlay.hidden = false;
+  }, 15000);
+</script>
 <script type="module" src="./app.js"></script>
 </body>
 </html>
