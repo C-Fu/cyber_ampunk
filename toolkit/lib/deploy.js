@@ -104,14 +104,10 @@ function deploy(modDir, buildDir, opts = {}) {
   if (opts.map !== undefined && !WORLDS.includes(opts.map)) {
     return { ok: false, error: `unknown --map: ${opts.map} (only ${WORLDS.join('|')})` };
   }
-  // Interim guard (16-01, replaced by deployThreeWorld in 16-04): the new
-  // world id is a valid allowlist entry (so serve/verify accept its URL), but
-  // no three-world deploy exists yet. Refuse here — BEFORE the ampang branch
-  // below — so it can never fall through to deployAmpangBase and ship the
-  // overlay metro-clone under the putrajaya_test name.
-  if (opts.map === 'putrajaya_test') {
-    return { ok: false, error: 'deploy --map putrajaya_test is not available until deployThreeWorld lands in plan 16-04 (interim guard — refusing rather than falling through to the Ampang base deploy)' };
-  }
+  // Three-world assembly (16-04, replaces the 16-01 interim guard): the
+  // putrajaya_test build carries ALL THREE trees, with metro sourced from the
+  // pristine capture — never from the overlay (see deployThreeWorld).
+  if (opts.map === 'putrajaya_test') return deployThreeWorld(modDir, buildDir);
   if (!fs.existsSync(modDir)) return { ok: false, error: `mod dir not found: ${modDir}` };
   if (!fs.existsSync(CAPTURE)) return { ok: false, error: `capture not found: ${CAPTURE}` };
   if (!fs.existsSync(path.join(modDir, 'mod.json'))) {
@@ -323,6 +319,120 @@ function finishAmpangBuild(modDir, buildDir, applied, copiedFiles, entry, maps) 
   return { ok: true, build: buildDir, kind: 'ampang-base', worlds: maps, entry, copiedFiles, appliedFiles: applied, manifest: 'mod-manifest.json' };
 }
 
+// The three-world build (Phase 16, Shape B): `builds/putrajaya_test` carries ALL
+// THREE trees, and each tree's `map.json.name` must equal its directory:
+//   metro           — the PRISTINE capture tree, kept exactly as captured. The
+//                     overlay's `maps/metro` is a byte-identical AMPANG clone
+//                     (name "ampang"); copying it would ship wrong content
+//                     under the metro URL. It is never copied here: the overlay
+//                     is applied with skipTop ['maps'] and the metro tree stays
+//                     as the capture wrote it.
+//   ampang          — copied from the overlay (overlay/maps/ampang), name-asserted.
+//   putrajaya_test  — copied from the generated tree
+//                     (mods/putrajaya_test/overlay/maps/putrajaya_test, no
+//                     mod.json/shell of its own — a tree source, not a modDir),
+//                     name-asserted.
+// Accepted consequence (Shape B, recorded): a redeployed builds/ampang routes
+// the PUTRAJAYA_TEST pick to LINK FAILED (no putrajaya tree there by design);
+// world-3 gate rows target builds/putrajaya_test only. builds/metro (pristine)
+// is explicitly not promised the new world.
+function deployThreeWorld(modDir, buildDir) {
+  // Prerequisites fail closed BEFORE any write (house style of the Ampang-base
+  // refusals): a wrong input must never leave a half-assembled build.
+  if (!fs.existsSync(modDir)) return { ok: false, error: `mod dir not found: ${modDir}` };
+  if (!fs.existsSync(CAPTURE)) return { ok: false, error: `capture not found: ${CAPTURE}` };
+  if (!fs.existsSync(path.join(modDir, 'mod.json'))) return { ok: false, error: `mod.json not found in ${modDir}` };
+  const overlayDir = path.join(modDir, 'overlay');
+  const overlayMaps = path.join(overlayDir, 'maps');
+  const genTree = path.join('mods', 'putrajaya_test', 'overlay', 'maps', 'putrajaya_test');
+  const ampangTree = path.join(overlayMaps, 'ampang');
+  const captureMetroTree = path.join(CAPTURE, 'maps', 'metro');
+  if (!fs.existsSync(path.join(genTree, 'map.json'))) {
+    return { ok: false, error: `${genTree}/map.json not found — a three-world build needs the generated putrajaya_test world` };
+  }
+  if (!fs.existsSync(path.join(ampangTree, 'map.json'))) {
+    return { ok: false, error: `${ampangTree}/map.json not found — a three-world build needs the overlay Ampang world` };
+  }
+  if (!fs.existsSync(path.join(captureMetroTree, 'map.json'))) {
+    return { ok: false, error: `${captureMetroTree}/map.json not found — a three-world build needs the pristine capture metro world` };
+  }
+  // Per-tree name==directory integrity (the deployAmpangBase probe, run per
+  // tree). The metro check is the clone-trap tripwire: if the capture tree
+  // itself ever reads "ampang", the sourcing is wrong — stop, never write.
+  const readName = (tree) => {
+    try { return JSON.parse(fs.readFileSync(path.join(tree, 'map.json'), 'utf8')).name; } catch { return null; }
+  };
+  const metroName = readName(captureMetroTree);
+  if (metroName !== 'metro') {
+    return { ok: false, error: `${captureMetroTree} declares name "${metroName}", not "metro" — the three-world build must serve the PRISTINE capture metro tree (clone trap)` };
+  }
+  const ampangName = readName(ampangTree);
+  if (ampangName !== 'ampang') {
+    return { ok: false, error: `${ampangTree} declares name "${ampangName}", not "ampang" — the three-world build must serve the Ampang world` };
+  }
+  const putName = readName(genTree);
+  if (putName !== 'putrajaya_test') {
+    return { ok: false, error: `${genTree} declares name "${putName}", not "putrajaya_test" — the three-world build must serve the generated world` };
+  }
+
+  // 1. Capture copy: builds/putrajaya_test starts as the pristine capture, so
+  //    its maps/metro IS the pristine capture metro tree (name "metro") —
+  //    kept, never overwritten by the overlay clone (skipTop below).
+  const copy = deployDirectory(CAPTURE, null, buildDir);
+  if (!copy.ok) return { ok: false, build: buildDir, error: copy.error };
+
+  // 2. Overlay everything else (3-card shell, spliced bundle, kit, title art)
+  //    on top; the overlay's own maps/ (ampang + the metro Ampang-clone) is
+  //    NOT copied — metro must remain the capture tree.
+  const rest = deployDirectory(overlayDir, overlayDir, buildDir, { skipTop: ['maps'], noClean: true });
+  if (!rest.ok) return { ok: false, build: buildDir, error: rest.error };
+
+  // 3. ampang tree from the overlay.
+  fs.cpSync(ampangTree, path.join(buildDir, 'maps', 'ampang'), { recursive: true });
+  // 4. generated putrajaya_test tree from the generator verb's output.
+  fs.cpSync(genTree, path.join(buildDir, 'maps', 'putrajaya_test'), { recursive: true });
+
+  // 5. Post-assembly tripwire re-check on the BUILT trees: every tree's
+  //    map.json.name must equal its directory (metro must still read "metro"
+  //    — if it reads "ampang" the sourcing went wrong; stop).
+  const maps = fs.readdirSync(path.join(buildDir, 'maps'), { withFileTypes: true })
+    .filter((e) => e.isDirectory()).map((e) => e.name).sort();
+  for (const w of maps) {
+    const built = readName(path.join(buildDir, 'maps', w));
+    if (built !== w) {
+      return { ok: false, build: buildDir, error: `builds tree maps/${w} declares name "${built}", not "${w}" — tree/URL integrity failed` };
+    }
+  }
+
+  const entryCheck = checkEntry(buildDir);
+  if (!entryCheck.ok) return { ok: false, build: buildDir, error: entryCheck.error };
+  const entry = entryCheck.entry;
+
+  let modName = path.basename(modDir);
+  try { modName = JSON.parse(fs.readFileSync(path.join(modDir, 'mod.json'), 'utf8')).name || modName; } catch {}
+  const manifest = {
+    mod: modName,
+    kind: 'three-world',
+    buildDefaultMap: 'metro',
+    worlds: maps,
+    entry,
+    deployedAt: new Date().toISOString(),
+  };
+  fs.writeFileSync(path.join(buildDir, 'mod-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
+  log(`[deploy] three-world build: worlds ${maps.join(', ')}; entry ${entry}`);
+
+  return {
+    ok: true,
+    build: buildDir,
+    kind: 'three-world',
+    worlds: maps,
+    entry,
+    copiedFiles: walkFiles(buildDir, buildDir, []).length,
+    appliedFiles: rest.appliedFiles,
+    manifest: 'mod-manifest.json',
+  };
+}
+
 // Repair the one statement-boundary break the captured bundle ships with (see
 // deployPristine). Idempotent: a bundle already carrying the repaired shape no
 // longer matches the signature, so a second deploy is a no-op. Any other module
@@ -454,4 +564,4 @@ function deployPristine(captureDir, buildDir) {
   };
 }
 
-module.exports = { deploy, deployPristine, deployShell, deployAmpangBase, deployDirectory, walkFiles };
+module.exports = { deploy, deployPristine, deployShell, deployAmpangBase, deployThreeWorld, deployDirectory, walkFiles };
