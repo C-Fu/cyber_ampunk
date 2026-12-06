@@ -101,12 +101,45 @@ Which phases cover which requirements. Filled during roadmap creation — each v
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
+| BAKE-01 | Phase 14 | Pending |
+| BAKE-02 | Phase 14 | Pending |
+| BAKE-03 | Phase 14 | Pending |
+| BAKE-04 | Phase 14 | Pending |
+| BAKE-05 | Phase 14 | Pending |
+| GEO-01 | Phase 14 | Pending |
+| GEO-02 | Phase 14 | Pending |
+| GEO-03 | Phase 14 | Pending |
+| GEO-04 | Phase 14 | Pending |
+| GEO-05 | Phase 14 | Pending |
+| VIEW-01 | Phase 15 | Pending |
+| VIEW-02 | Phase 15 | Pending |
+| VIEW-03 | Phase 15 | Pending |
+| VIEW-04 | Phase 15 | Pending |
+| VIEW-05 | Phase 15 | Pending |
+| GEN-01 | Phase 16 | Pending |
+| GEN-02 | Phase 16 | Pending |
+| GEN-03 | Phase 16 | Pending |
+| GEN-04 | Phase 16 | Pending |
+| GEN-08 | Phase 16 | Pending |
+| ROUTE-01 | Phase 16 | Pending |
+| ROUTE-02 | Phase 16 | Pending |
+| ROUTE-03 | Phase 16 | Pending |
+| GEN-05 | Phase 17 | Pending |
+| GEN-06 | Phase 17 | Pending |
+| GEN-07 | Phase 17 | Pending |
+| GATE-01 | Phase 18 | Pending |
+| GATE-02 | Phase 18 | Pending |
+| GATE-03 | Phase 18 | Pending |
+| GATE-04 | Phase 18 | Pending |
+| GATE-05 | Phase 18 | Pending |
+| GATE-06 | Phase 18 | Pending |
+| GATE-07 | Phase 18 | Pending |
 
 **Coverage:**
 - v2.1 requirements: 33 total
-- Mapped to phases: 0
-- Unmapped: 33 ⚠️ (roadmap pending)
+- Mapped to phases: 33
+- Unmapped: 0 ✓
 
 ---
 *Requirements defined: 2026-12-06*
-*Last updated: 2026-12-06 after v2.1 requirements scoping (research SUMMARY.md + full-scope selection incl. all differentiators, Routing Shape B)*
+*Last updated: 2026-12-06 after v2.1 roadmap creation (Phases 14–18; research generator phase split into roads/routing + buildings, reconciliations locked — see ROADMAP.md)*

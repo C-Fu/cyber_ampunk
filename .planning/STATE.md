@@ -3,10 +3,10 @@ gsd_state_version: 1.0
 milestone: v2.1
 milestone_name: Putrajaya Test World
 status: planning
-last_updated: "2026-12-06T04:31:55.118Z"
+last_updated: "2026-12-06T04:54:46.292Z"
 last_activity: 2026-12-06
 progress:
-  total_phases: 0
+  total_phases: 5
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -19,22 +19,22 @@ progress:
 
 See: .planning/PROJECT.md (updated 2026-12-03)
 
-**Core value:** Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the unmodified captured game build — the map must load and be playable without patching the bundle logic.
-**Current focus:** v2.0 "Title-First Boot & Ampang Map v2" — Phase 13 executed (`13-VERIFICATION.md`: gaps_found — density done, motion partial by recorded decisions).
+**Core value:** Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the captured game build — the map must load and be playable in the existing game without rebuilding it; map/content changes stay data-driven (exceptions are guarded, revertible overlay-entry splices only: the D-16 train animator and the v2.1 world-routing splice; the capture stays byte-pristine).
+**Current focus:** v2.1 "Putrajaya Test World" — roadmap created (Phases 14–18, 33/33 requirements mapped); Phase 14 (bake spikes, pinned extract & shared geo module) is next to plan.
 
 ## Current Position
 
-Phase: Not started (defining requirements)
+Phase: 14 — Bake Spikes, Pinned Extract & Shared Geo Module (not started)
 Plan: —
-Status: Defining requirements
-Last activity: 2026-12-06 — Milestone v2.1 started
+Status: Ready for planning (`/gsd-plan-phase 14`)
+Last activity: 2026-12-06 — v2.1 roadmap created (Phases 14–18; numbering continues from v2.0's Phase 13)
 
 ## Performance Metrics
 
 **Velocity:**
 
 - Total plans completed: 30
-- Total phases completed: 8 / 13
+- Total phases completed: 13 / 13 shipped (Phases 1–13); v2.1 adds Phases 14–18
 
 **By Milestone:**
 
@@ -42,7 +42,8 @@ Last activity: 2026-12-06 — Milestone v2.1 started
 |---|---|---|---|
 | v1.0 | 1–6 | 21 | Complete |
 | v1.1 | 7–9 | — | Complete |
-| v2.0 | 10–13 | 14 (4 + 4 + 5 + TBD) | Phases 10, 11 and 12 verified |
+| v2.0 | 10–13 | 18 (4 + 4 + 5 + 5) | Complete (shipped 2026-12-06; audit passed 30/30 on re-audit) |
+| v2.1 | 14–18 | 0 (TBD) | Roadmap created 2026-12-06 — 33/33 requirements mapped |
 
 **v2.0 Phase Tracker:**
 
@@ -52,6 +53,16 @@ Last activity: 2026-12-06 — Milestone v2.1 started
 | 11 — Boot Verification Contract | BOOT-04/05, VER-01/02/05 | Complete (verified 10/10) — gate `npm run verify:gate` |
 | 12 — forma Adoption & Landmark Kit | TOOL-01..04, LANDMARK-01..06, VER-06 | Complete (verified 10/10) — `12-VERIFICATION.md` |
 | 13 — Density Polish, Motion & Budget Verification | DENSITY-01..05, VER-03/04 | Executed (gaps_found) — `13-VERIFICATION.md`; gate 11/11 PASS |
+
+**v2.1 Phase Tracker:**
+
+| Phase | Requirements | Status |
+|---|---|---|
+| 14 — Bake Spikes, Pinned Extract & Shared Geo Module | BAKE-01..05, GEO-01..05 | Not started (roadmap created) |
+| 15 — Offline MapLibre Viewer | VIEW-01..05 | Not started |
+| 16 — Generator Roads, Spawn & Three-World Routing | GEN-01..04, GEN-08, ROUTE-01..03 | Not started |
+| 17 — Building Fillers & Parameterization Proof | GEN-05, GEN-06, GEN-07 | Not started |
+| 18 — Three-World Gate & Perf Proof | GATE-01..07 | Not started |
 
 ## Accumulated Context
 
@@ -75,6 +86,16 @@ Last activity: 2026-12-06 — Milestone v2.1 started
 - **Landmark identity (D-10, D-12):** every landmark is `twr_`-prefixed and resolves identically in the GLB node, `kit.json towers[].lods[].node`, `map.json landmarks.assets` and `kit.json towers[].name`, with ground contact. Map stride is 6 `[assetIdx, x, yOff, z, rotY, scale]` (D-11; rotation at +4, scale at +5 — corrected 2026-12-05, ORCH-01) — the schema comment was corrected to match `Dd`.
 - **License boundary (D-13/D-14):** `forma-3d` is GPL-3.0-or-later, dev-only, always spawned, never imported; `gltf-validator` is optional and reports `skipped (not installed)`.
 
+### Locked Decisions (v2.1 — do not re-open; from research `SUMMARY.md` reconciliations)
+
+- **Bake source:** OpenFreeMap z14 MVT primary with mandatory stitch safeguards (dissolve per `osm_id`, clip only after stitching, boundary-artifact scan vs pre-recorded tolerance); Geofabrik PBF/osmium fallback emits the identical normalized schema on trigger — bake verb's fetch leg only changes. Re-bake = new dated pin, never silent overwrite.
+- **One geo module:** single lng/lat→game transform (`x = +east`, `z = −north`, 1 unit = 1 m) with anchor fixtures + round-trip <1 m; one height resolver shared by viewer and generator (default/clamp locked from the Phase-14 census, `height_source` per building); highway-class width table locked by landuse-solidity simulation, never PPJ reserve widths.
+- **Roads have no ribbon geometry:** `map.roads` graph + same centrelines painted into landuse with junction discs; bridge paint wins over the water carve; tunnels dropped-and-counted; `texture.bounds` square (one span drives both axes).
+- **Buildings:** stride-7 fillers default (rectangle decomposition + clearance checker); merged prisms only via the recorded Phase-17 budget spike passing loader/triangle/draw-call/collider probes; bucketed instancing and per-building kit assets are not planned paths; no wholesale kit change (shared-kit singleton renumbers Ampang placements).
+- **Routing (Shape B, user-selected):** one title shell, three worlds via guarded overlay `Rm` splice (`tools/patch-worlds.js`, anchor counted, `node --check`, `--check`/`--revert`); Shape A per-world builds rejected; pristine `builds/metro` not promised `putrajaya_test`; world allowlist single-sourced across serve/serve-contract/deploy/verify/shell. The Phase-16 opening spike measures the actual `Rm` string (research files disagreed) before any splice commitment.
+- **Offline discipline:** viewer and generator consume only the pinned extract (no live tiles, hosted styles, keys, or CDN); viewer source is GeoJSON in v2.1; `captures/live/` byte-pristine (333/333) throughout.
+- **Roadmap structure:** research's 4-phase spine adopted with the generator phase split into Phase 16 (roads/spawn/routing) and Phase 17 (buildings) — roads-first proves the boot chain before building fidelity; gate fixtures designed alongside markers in 16/17, proven in Phase 18.
+
 ### Open Risks / Flags
 
 - **Phase 12 research flag — RESOLVED:** forma→kit rename/`_MATID`/LOD emission proved out in `12-01`/`12-03`. The sharp edge was the one-primitive-per-node rule (five primitives → `TypeError: … reading 'boundingBox'` → "LINK FAILED"), now locked as the kit node contract above.
@@ -83,8 +104,16 @@ Last activity: 2026-12-06 — Milestone v2.1 started
 - **Metro content identity — CLOSED (Phase 11, D-17 resolution):** `builds/metro` is a **pristine capture build** (`deploy --pristine --from captures/live`), and metro is verified against it with `--map-name metro` (path `/maps/metro/map.json`, body `name:"metro"`, walk + drive PASS). `builds/ampang/maps/metro` keeps Ampang data and is never the metro target — `verify builds/ampang --map-name metro` correctly FAILs and names the divergence. The pristine capture bundle carries one broken hand-splice of the Ampang patch (`})();` injected inside the sigil list); `deploy --pristine` repairs exactly that splice at build time (recorded in `mod-manifest.json.bundleRepairs`) and leaves `captures/live` byte-pristine.
 - **Import-once edge cases — CLOSED:** `history.replaceState('?map=<w>&nointro')` runs synchronously in the click task before the injected module import; `pickUrl` is `?map=<w>&nointro` and exactly one bundle request + one `map.json` fetch were observed in every run. The `select` gate proves it can fail (a second, cache-busted bundle import turns `singleBundleRequest` false).
 - **Density budget ceiling:** Phase 13 must set an explicit draw-call/frame-time ceiling that fails the phase if exceeded.
+- **v2.1 bake fidelity (Phase 14 spike IS the research):** exact-bbox feature counts/heights do not exist yet (live counts were blocked during research); MVT boundary-artifact rate is unknown until the real fetch — the scan sets the tolerance and the PBF fallback trigger before bulk generation. If >~70% of heights hit the resolver fallback, the fallback-dominant skyline must be declared honestly, not buried.
+- **v2.1 routing discrepancy (Phase 16 opening spike):** research files disagreed on the shipped overlay `Rm` string (frozen `const Rm="/maps/metro/"` vs existing ampang/metro ternary from `patch-dual-buttons.js`); measure on disk + confirm serve-400 behaviour for `?map=putrajaya_test` before locking generator design. Anchor drift on any future bundle rebuild is guarded by `--check`.
+- **v2.1 building-shape uncertainty (Phase 17 opening spike):** rectangle-decomposition coverage, rect-on-road clearance violations, and chase-cam visual gate decide fillers-vs-prism; thresholds recorded from measured numbers, not pre-set. Filler counts must also fit both schema-2 perf ceilings (Phase 18 re-proves, never weakens).
+- **v2.1 MapLibre vendoring:** pinned dist files + licence notice; `setWorkerUrl()` wiring verified in Phase 15 (v5.24.1 documented fallback if a v6 API surprise appears).
 
 ## Session Continuity
+
+### Milestone v2.1 start (2026-12-06)
+
+Roadmap created for v2.1 "Putrajaya Test World": Phases 14–18 (numbering continues from v2.0's Phase 13, no reset), 33/33 requirements mapped exactly once (14: BAKE+GEO ×10, 15: VIEW ×5, 16: GEN roads/spawn/rasteriser + ROUTE ×8, 17: GEN buildings ×3, 18: GATE ×7). Research's 4-phase spine adopted with the generator phase split into roads/routing (16) and buildings (17); locked reconciliations recorded in `.planning/ROADMAP.md` and above. Next: `/gsd-plan-phase 14`.
 
 ### Last Session Summary
 
@@ -94,4 +123,4 @@ Executed and verified Phase 12 (5 plans): `forma-3d@0.4.2` as an exact devDepend
 
 ### Next Steps
 
-1. `/gsd-plan-phase 13` — Density Polish, Motion & Budget Verification.
+1. `/gsd-plan-phase 14` — Bake Spikes, Pinned Extract & Shared Geo Module (v2.1 first phase). Plan the MVT boundary-artifact spike and census explicitly; exact-bbox numbers do not exist yet.
