@@ -1,0 +1,337 @@
+// BAKE-01/04/05 integration gate (Phase 14, plan 14-02): proves the pinned
+// extract contract end to end, offline, on a synthetic fixture pin plus the
+// live active pin under mods/putrajaya_test/extract/.
+// Checks: bake-extract no-args contract; synthetic dissolve grouping
+// (split building / two-part road collapse to one feature each); manifest
+// required fields + locked thresholds; per-tile SHA-256 recompute from raw
+// bytes; active.json pointer integrity; no-silent-overwrite refusal;
+// --redecode hash parity on synthetic and live pins; ODbL attribution
+// sidecar + manifest match; COVERAGE.md rendered from manifest counts; and
+// the offline string scan (network and ESM decode packages confined to the
+// bake verb; the TileJSON URL appears only in the bake verb).
+// Usage: node tools/check-bake-extract.js
+// Exit codes: 0 pass, 1 a check failed, 2 harness error.
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const process = require('node:process');
+const { spawnSync } = require('node:child_process');
+const { bakeFromFeatures } = require('../toolkit/lib/bake-extract.js');
+
+const REPO = path.resolve(__dirname, '..');
+const failures = [];
+const checks = {};
+
+function expect(cond, check, message) {
+  if (!cond) failures.push({ check, message });
+}
+
+function mark(name, before) {
+  checks[name] = failures.length === before;
+}
+
+function sha256Hex(data) {
+  return crypto.createHash('sha256').update(data).digest('hex');
+}
+
+function readJsonSafe(p) {
+  try {
+    return JSON.parse(fs.readFileSync(p, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function readTextSafe(p) {
+  try {
+    return fs.readFileSync(p, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+function runVerb(args) {
+  const r = spawnSync(process.execPath, ['toolkit/index.js', ...args], { cwd: REPO, encoding: 'utf8' });
+  let parsed = null;
+  try {
+    parsed = JSON.parse(r.stdout.replace(/\s+$/, ''));
+  } catch {
+    parsed = null;
+  }
+  return { exit: r.status, stdout: r.stdout, parsed };
+}
+
+function listJsFiles(dir) {
+  const out = [];
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...listJsFiles(p));
+    else if (entry.isFile() && entry.name.endsWith('.js')) out.push(p);
+  }
+  return out;
+}
+
+const REQUIRED_MANIFEST_FIELDS = [
+  'pin', 'source', 'pathTaken', 'tilejsonUrl', 'tilejsonVersion', 'tileVersionSegment',
+  'tileUrlTemplate', 'fetchedAt', 'center', 'bbox', 'bboxM', 'zoom', 'origin',
+  'projection', 'tiles', 'pbfArtifact', 'heightResolver', 'widthTable', 'thresholds',
+  'scan', 'counts', 'attribution', 'featuresSha256', 'software',
+];
+
+async function main() {
+  let scratchRoot = null;
+  try {
+    // No-args verb contract (spawned through the real CLI registry).
+    let before = failures.length;
+    const noArgs = runVerb(['bake-extract']);
+    expect(noArgs.exit === 1, 'verb-args', `bake-extract with no args must exit 1 (got ${noArgs.exit})`);
+    expect(noArgs.parsed !== null && noArgs.parsed.ok === false && noArgs.parsed.verb === 'bake-extract' && noArgs.parsed.stage === 'args',
+      'verb-args', 'bake-extract with no args must print one JSON object {ok:false, verb:bake-extract, stage:args}');
+    mark('verb-args', before);
+
+    // Synthetic fixture bake into a repo-local scratch extract root.
+    before = failures.length;
+    scratchRoot = fs.mkdtempSync(path.join(REPO, '.tmp-bake-check-'));
+    const synthOut = path.join(scratchRoot, 'extract');
+    const fixturePath = path.join(REPO, 'tools/fixtures/geo/split-building.json');
+    const fixture = readJsonSafe(fixturePath);
+    expect(fixture !== null && Array.isArray(fixture.features), 'synthetic-bake', 'split-building fixture must load as a FeatureCollection');
+    const synthOpts = {
+      outDir: synthOut,
+      pin: 'fixture-pin',
+      center: { lat: 2.934, lon: 101.681 },
+      bboxM: { w: 2400, h: 2000 },
+      source: 'geofabrik-osmium-pbf',
+      pathTaken: 'pbf',
+      tiles: [],
+      pbfArtifact: null,
+      fetchedAt: '2026-12-06T00:00:00Z',
+      tileVersionSegment: 'fixture',
+      tilejsonVersion: null,
+      tileUrlTemplate: '',
+    };
+    let synthResult = null;
+    let synthManifest = null;
+    let synthFeatures = null;
+    let synthPinDir = path.join(synthOut, 'fixture-pin');
+    if (fixture) {
+      synthResult = await bakeFromFeatures(JSON.parse(JSON.stringify(fixture.features)), synthOpts);
+      expect(synthResult !== null && synthResult.ok === true, 'synthetic-bake',
+        `bakeFromFeatures on the split fixture must succeed (got ${JSON.stringify(synthResult && synthResult.error)})`);
+    }
+    if (synthResult && synthResult.ok === true) {
+      synthManifest = readJsonSafe(path.join(synthPinDir, 'manifest.json'));
+      const fc = readJsonSafe(path.join(synthPinDir, 'features.geojson'));
+      synthFeatures = fc && Array.isArray(fc.features) ? fc.features : null;
+      expect(synthManifest !== null, 'synthetic-bake', 'synthetic pin manifest.json must exist');
+      expect(synthFeatures !== null, 'synthetic-bake', 'synthetic pin features.geojson must exist');
+    }
+    mark('synthetic-bake', before);
+
+    // Grouping: fragments collapse to one feature per osm_id.
+    before = failures.length;
+    if (synthFeatures) {
+      const b = synthFeatures.filter((f) => f.properties && f.properties.kind === 'building' && f.properties.osm_id === 990001);
+      const r = synthFeatures.filter((f) => f.properties && f.properties.kind === 'road' && f.properties.osm_id === 990002);
+      const w = synthFeatures.filter((f) => f.properties && f.properties.kind === 'water' && f.properties.osm_id === 990003);
+      expect(b.length === 1, 'synthetic-grouping', `osm_id 990001 must collapse to exactly one building feature (got ${b.length})`);
+      expect(r.length === 1, 'synthetic-grouping', `osm_id 990002 must collapse to exactly one road feature (got ${r.length})`);
+      expect(w.length === 1, 'synthetic-grouping', `osm_id 990003 water must survive as one feature (got ${w.length})`);
+      if (b.length === 1) {
+        expect(b[0].properties.render_height === 25, 'synthetic-grouping', `grouped building render_height must be 25 (got ${b[0].properties.render_height})`);
+      }
+    } else {
+      expect(false, 'synthetic-grouping', 'synthetic features missing — grouping cannot be asserted');
+    }
+    mark('synthetic-grouping', before);
+
+    // Live pin resolution (shared by the remaining sections).
+    const extractRoot = path.join(REPO, 'mods/putrajaya_test/extract');
+    const active = readJsonSafe(path.join(extractRoot, 'active.json'));
+    const livePinDir = active && typeof active.pin === 'string' ? path.join(extractRoot, active.pin) : null;
+    const liveManifestPath = livePinDir ? path.join(livePinDir, 'manifest.json') : null;
+    const liveManifest = liveManifestPath ? readJsonSafe(liveManifestPath) : null;
+
+    // Manifest required fields + locked thresholds (synthetic and live).
+    before = failures.length;
+    for (const [label, man] of [['synthetic', synthManifest], ['live', liveManifest]]) {
+      if (!man) {
+        expect(false, 'manifest-fields', `${label} manifest missing — required fields cannot be asserted`);
+        continue;
+      }
+      for (const field of REQUIRED_MANIFEST_FIELDS) {
+        expect(Object.prototype.hasOwnProperty.call(man, field), 'manifest-fields', `${label} manifest is missing required field "${field}"`);
+      }
+      const th = man.thresholds || {};
+      expect(th.artifactTolerancePct === 1 && th.droppedFailPct === 2 && th.droppedWarnPct === 0.5,
+        'manifest-fields', `${label} manifest thresholds must equal {artifactTolerancePct:1, droppedFailPct:2, droppedWarnPct:0.5}`);
+    }
+    mark('manifest-fields', before);
+
+    // No silent overwrite: a second bake to the same explicit pin fails and
+    // leaves the existing pin byte-identical.
+    before = failures.length;
+    if (synthManifest && fixture) {
+      const featPath = path.join(synthPinDir, 'features.geojson');
+      const manPath = path.join(synthPinDir, 'manifest.json');
+      const featBefore = fs.readFileSync(featPath);
+      const manBefore = fs.readFileSync(manPath);
+      const second = await bakeFromFeatures(JSON.parse(JSON.stringify(fixture.features)), synthOpts);
+      expect(second !== null && second.ok === false, 'no-overwrite', 'second bakeFromFeatures to the same pin must fail (ok:false)');
+      const featAfter = fs.readFileSync(featPath);
+      const manAfter = fs.readFileSync(manPath);
+      expect(featBefore.equals(featAfter), 'no-overwrite', 'existing pin features.geojson must be byte-identical after the refused second bake');
+      expect(manBefore.equals(manAfter), 'no-overwrite', 'existing pin manifest.json must be byte-identical after the refused second bake');
+      expect(sha256Hex(featAfter) === synthManifest.featuresSha256, 'no-overwrite', 'existing pin featuresSha256 must still hash its features.geojson bytes');
+    } else {
+      expect(false, 'no-overwrite', 'synthetic pin missing — no-overwrite cannot be asserted');
+    }
+    mark('no-overwrite', before);
+
+    // Per-tile SHA-256 recompute from stored raw bytes (live pin).
+    before = failures.length;
+    if (liveManifest && livePinDir) {
+      const tiles = liveManifest.tiles;
+      expect(Array.isArray(tiles) && tiles.length === 12, 'tile-sha256-recompute',
+        `live manifest.tiles must hold exactly 12 tiles (got ${Array.isArray(tiles) ? tiles.length : 'non-array'})`);
+      if (Array.isArray(tiles)) {
+        for (const t of tiles) {
+          const rawPath = path.join(livePinDir, 'raw', '14', String(t.x), `${t.y}.pbf`);
+          if (!fs.existsSync(rawPath)) {
+            expect(false, 'tile-sha256-recompute', `stored raw tile missing for ${t.z}/${t.x}/${t.y}`);
+            continue;
+          }
+          const bytes = fs.readFileSync(rawPath);
+          expect(bytes.length === t.bytes, 'tile-sha256-recompute', `tile ${t.z}/${t.x}/${t.y} byte length ${bytes.length} != manifest bytes ${t.bytes}`);
+          expect(bytes.length >= 1024, 'tile-sha256-recompute', `tile ${t.z}/${t.x}/${t.y} is short (${bytes.length} bytes)`);
+          expect(sha256Hex(bytes) === t.sha256, 'tile-sha256-recompute', `tile ${t.z}/${t.x}/${t.y} sha256 does not recompute from stored bytes`);
+        }
+      }
+    } else {
+      expect(false, 'tile-sha256-recompute', 'live manifest missing — tile hashes cannot be recomputed');
+    }
+    mark('tile-sha256-recompute', before);
+
+    // Active pointer integrity.
+    before = failures.length;
+    if (active && liveManifest && liveManifestPath) {
+      expect(active.pin === liveManifest.pin, 'active-pointer', 'active.json pin must equal manifest.pin');
+      const manBytes = fs.readFileSync(liveManifestPath);
+      expect(sha256Hex(manBytes) === active.manifestSha256, 'active-pointer', 'active.json manifestSha256 must hash manifest.json bytes');
+    } else {
+      expect(false, 'active-pointer', 'active.json or live manifest missing — pointer cannot be asserted');
+    }
+    mark('active-pointer', before);
+
+    // Redeode parity: synthetic pin (pin-dir form) and live extract root.
+    before = failures.length;
+    if (synthManifest) {
+      const relSynth = path.relative(REPO, synthPinDir).split(path.sep).join('/');
+      const rr = runVerb(['bake-extract', '--redecode', relSynth]);
+      expect(rr.exit === 0 && rr.parsed !== null && rr.parsed.ok === true, 'redecode-parity',
+        `redecode of the synthetic pin must exit 0 ok:true (exit ${rr.exit})`);
+      expect(rr.parsed !== null && rr.parsed.featuresSha256 === synthManifest.featuresSha256, 'redecode-parity',
+        'redecode of the synthetic pin must reproduce its featuresSha256');
+    } else {
+      expect(false, 'redecode-parity', 'synthetic manifest missing — redecode cannot be asserted');
+    }
+    if (liveManifest) {
+      const rr = runVerb(['bake-extract', '--redecode', 'mods/putrajaya_test/extract']);
+      expect(rr.exit === 0 && rr.parsed !== null && rr.parsed.ok === true, 'redecode-parity',
+        `redecode of the live extract root must exit 0 ok:true (exit ${rr.exit})`);
+      expect(rr.parsed !== null && rr.parsed.featuresSha256 === liveManifest.featuresSha256, 'redecode-parity',
+        'redecode of the live pin must reproduce manifest.featuresSha256');
+    } else {
+      expect(false, 'redecode-parity', 'live manifest missing — redecode cannot be asserted');
+    }
+    mark('redecode-parity', before);
+
+    // Attribution sidecar + manifest match (live pin).
+    before = failures.length;
+    if (liveManifest && livePinDir) {
+      const attrText = readTextSafe(path.join(livePinDir, 'ATTRIBUTION.md'));
+      expect(attrText !== null, 'attribution', 'live pin ATTRIBUTION.md must exist');
+      if (attrText !== null) {
+        expect(attrText.includes('© OpenStreetMap contributors'), 'attribution', 'ATTRIBUTION.md must contain the OSM contributors copyright line');
+        expect(attrText.includes('https://www.openstreetmap.org/copyright'), 'attribution', 'ATTRIBUTION.md must contain the ODbL copyright URL');
+      }
+      const manAttr = typeof liveManifest.attribution === 'string' ? liveManifest.attribution : '';
+      expect(manAttr.includes('© OpenStreetMap contributors'), 'attribution', 'manifest.attribution must contain the OSM contributors line');
+      expect(manAttr.includes('https://www.openstreetmap.org/copyright'), 'attribution', 'manifest.attribution must contain the ODbL copyright URL');
+    } else {
+      expect(false, 'attribution', 'live manifest missing — attribution cannot be asserted');
+    }
+    mark('attribution', before);
+
+    // COVERAGE.md rendered from manifest counts (live pin).
+    before = failures.length;
+    if (liveManifest && livePinDir) {
+      const covText = readTextSafe(path.join(livePinDir, 'COVERAGE.md'));
+      expect(covText !== null, 'coverage-from-counts', 'live pin COVERAGE.md must exist');
+      if (covText !== null && liveManifest.counts) {
+        expect(covText.includes(String(liveManifest.counts.buildings)), 'coverage-from-counts',
+          `COVERAGE.md must contain the buildings count (${liveManifest.counts.buildings}) rendered from manifest.counts`);
+      }
+    } else {
+      expect(false, 'coverage-from-counts', 'live manifest missing — coverage cannot be asserted');
+    }
+    mark('coverage-from-counts', before);
+
+    // Offline string scan: network calls absent from the geo module and the
+    // geo/bake checks; decode packages and the TileJSON URL confined to the
+    // bake verb among toolkit/lib and check scripts. Tokens are built by
+    // concatenation so this file does not itself contain them.
+    before = failures.length;
+    const netToken = 'fet' + 'ch(';
+    const geoFiles = listJsFiles(path.join(REPO, 'toolkit/lib/geo'));
+    const netScanFiles = [...geoFiles, path.join(REPO, 'tools/check-geo-module.js'), __filename];
+    for (const f of netScanFiles) {
+      const txt = readTextSafe(f);
+      expect(txt !== null, 'offline-scan', `network-scan file missing: ${path.relative(REPO, f)}`);
+      if (txt !== null) {
+        expect(!txt.includes(netToken), 'offline-scan', `${path.relative(REPO, f)} must not contain a network call token`);
+      }
+    }
+    const vtToken = '@mapbox/vector' + '-tile';
+    const SQ = String.fromCharCode(39);
+    const DQ = String.fromCharCode(34);
+    const pbfTokens = [
+      `from ${SQ}pbf${SQ}`, `from ${DQ}pbf${DQ}`,
+      `import(${SQ}pbf${SQ})`, `import(${DQ}pbf${DQ})`,
+      `require(${SQ}pbf${SQ})`, `require(${DQ}pbf${DQ})`,
+    ];
+    const tilejsonToken = 'https://tiles.' + 'openfreemap.org/planet';
+    const bakePath = path.join(REPO, 'toolkit/lib/bake-extract.js');
+    const bakeRel = path.relative(REPO, bakePath).split(path.sep).join('/');
+    const bakeTxt = readTextSafe(bakePath);
+    expect(bakeTxt !== null && bakeTxt.includes(vtToken), 'offline-scan', 'bake verb must be the file carrying the vector-tile decode package');
+    const toolkitFiles = listJsFiles(path.join(REPO, 'toolkit/lib'));
+    const toolsDir = path.join(REPO, 'tools');
+    const checkFiles = fs.existsSync(toolsDir)
+      ? fs.readdirSync(toolsDir).filter((n) => n.startsWith('check-') && n.endsWith('.js')).map((n) => path.join(toolsDir, n))
+      : [];
+    for (const f of [...toolkitFiles, ...checkFiles]) {
+      if (path.resolve(f) === path.resolve(bakePath)) continue;
+      const txt = readTextSafe(f);
+      if (txt === null) continue;
+      const rel = path.relative(REPO, f).split(path.sep).join('/');
+      expect(!txt.includes(vtToken), 'offline-scan', `${rel} must not reference the vector-tile decode package (confined to ${bakeRel})`);
+      for (const tok of pbfTokens) {
+        expect(!txt.includes(tok), 'offline-scan', `${rel} must not reference the pbf decode package (confined to ${bakeRel})`);
+      }
+      expect(!txt.includes(tilejsonToken), 'offline-scan', `${rel} must not contain the fixed TileJSON URL (confined to ${bakeRel})`);
+    }
+    mark('offline-scan', before);
+  } finally {
+    if (scratchRoot) fs.rmSync(scratchRoot, { recursive: true, force: true });
+  }
+  const ok = failures.length === 0;
+  console.log(JSON.stringify({ ok, verdict: ok ? 'PASS' : 'FAIL', failures, checks }));
+  return ok ? 0 : 1;
+}
+
+main().then(
+  (code) => { process.exitCode = code; },
+  (e) => { console.error('HARNESS ERROR:', e); process.exitCode = 2; }
+);

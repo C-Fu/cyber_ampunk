@@ -1,0 +1,115 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "kind": "building",
+        "osm_id": 990001,
+        "render_height": 25,
+        "render_min_height": 0,
+        "height_source": "tile",
+        "suspect_default": false,
+        "hide_3d": false,
+        "repair": "ok"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [101.68, 2.934],
+            [101.681, 2.934],
+            [101.681, 2.935],
+            [101.68, 2.935],
+            [101.68, 2.934]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "kind": "building",
+        "osm_id": 990001,
+        "render_min_height": 0,
+        "hide_3d": false,
+        "repair": "ok"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [101.681, 2.934],
+            [101.682, 2.934],
+            [101.682, 2.935],
+            [101.681, 2.935],
+            [101.681, 2.934]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "kind": "road",
+        "osm_id": 990002,
+        "class": "primary",
+        "subclass": null,
+        "oneway": 1,
+        "brunnel": null,
+        "layer": 0,
+        "name": null
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [101.679, 2.933],
+          [101.6805, 2.9335],
+          [101.681, 2.934]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "kind": "road",
+        "osm_id": 990002,
+        "class": "primary",
+        "subclass": null,
+        "oneway": 1,
+        "brunnel": null,
+        "layer": 0,
+        "name": null
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [101.681, 2.934],
+          [101.682, 2.9345],
+          [101.683, 2.935]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "kind": "water",
+        "osm_id": 990003,
+        "class": "lake",
+        "intermittent": 0
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [101.683, 2.932],
+            [101.684, 2.932],
+            [101.684, 2.933],
+            [101.683, 2.933],
+            [101.683, 2.932]
+          ]
+        ]
+      }
+    }
+  ]
+}
