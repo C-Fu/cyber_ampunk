@@ -1,16 +1,16 @@
 ---
 gsd_state_version: 1.0
-milestone: v2.0
-milestone_name: Title-First Boot & Ampang Map v2
-status: verifying
-last_updated: "2026-12-06T03:08:42.061Z"
+milestone: v2.1
+milestone_name: Putrajaya Test World
+status: planning
+last_updated: "2026-12-06T04:31:55.118Z"
 last_activity: 2026-12-06
 progress:
-  total_phases: 4
-  completed_phases: 4
-  total_plans: 18
-  completed_plans: 18
-  percent: 100
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-12-03)
 
 ## Current Position
 
-Phase: 13 — Density Polish, Motion & Budget Verification
-Plan: complete (13-01 … 13-05)
-Status: Executed (13-VERIFICATION.md — gaps_found; 11-row gate PASS, capture unmutated; DENSITY-03/VER-04 partial per D-12, VER-03 partial on measured feature misses)
-Last activity: 2026-12-06
+Phase: Not started (defining requirements)
+Plan: —
+Status: Defining requirements
+Last activity: 2026-12-06 — Milestone v2.1 started
 
 ## Performance Metrics
 

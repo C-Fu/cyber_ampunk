@@ -18,9 +18,18 @@ Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the captured
 - **Content shipped:** nine `twr_` landmarks (KLCC twins, KL Tower, Saloma Link, Ampang Point, Cempaka/Cahaya/Pandan Indah LRT stations with stroke-font signage, Batu Caves); seed-deterministic density — 493 signs, 886 buildings, 6,219 props, 272 cables, 197 trees; per-adapter perf ceilings (schema 2: `intel|gen-9|`, `nvidia|ampere|`); Saloma LED breath measured at 4.0 s; moving LRT trains via the guarded D-16 bundle splice (`tools/patch-train-animator.js`, `?notrains` kill switch).
 - **Known limitations carried forward:** train colliders stay static while consists move; MCP surface lags CLI (no perf/serve scenarios); station kit nodes need vertex compaction; Intel perf repeat artifacts were overwritten unrecoverably; evidence PNGs are gitignored (re-capture on a fresh clone); no Nyquist VALIDATION.md artifacts exist for v2.0 phases.
 
-## Next Milestone Goals
+## Current Milestone: v2.1 Putrajaya Test World
 
-Not yet scoped. Candidates recorded during v2.0 close-out (see Active requirements): moving train colliders, MCP/CLI parity, station vertex compaction, and rerunning validate-phase if Nyquist coverage is wanted. New missions/vehicle content remains deferred unless explicitly brought into scope.
+**Goal:** Prove a tile-built world end to end — bake a pinned Putrajaya vector extract (2400×2000 m at the Putra Mosque core, same extent as Ampang), preview it in a MapLibre-style viewer, and generate it into a drivable `?map=putrajaya_test` world in the captured build — as the first instance of the future import-a-location → drivable-world creation tool.
+
+**Target features:**
+- Baked Putrajaya extract: roads + building polygons from vector tiles/OSM for the pinned bbox, pinned and consumed offline (no live tile streaming, no API keys, no contour lines)
+- Standalone MapLibre viewer: roads + 3D-extruded building polygons in cyberpunk colours (plain polygons only — no detailed cyberpunk 3D models, landmarks, signage or props this milestone), no bright basemap styling, no contour layer
+- Generator (`toolkit` verb): extract → game world (map data + kit geometry; road ribbons drivable, building boxes collidable); building heights from OSM `height`/`building:levels` with a default fallback, road widths per highway class
+- Drivable in game as `?map=putrajaya_test` (display PUTRAJAYA_TEST) alongside metro/ampang, spawn on a real road, full verify-gate proof (title/select/boot/walk/drive + screenshots); `captures/live/` stays byte-pristine, no bundle patching
+- Generator parameterized by center/bbox so generalizing to an arbitrary imported location is the next step (import/geocoding UI itself is out of this milestone)
+
+**Carried candidates (not scoped into v2.1):** moving train colliders, MCP/CLI parity, station vertex compaction, Intel perf repeat artifacts, and Nyquist `VALIDATION.md` artifacts for v2.0 phases. New missions/vehicle content remains deferred unless explicitly brought into scope.
 
 <details>
 <summary>Archived: v2.0 milestone framing (shipped 2026-12-06)</summary>
@@ -76,16 +85,21 @@ Not yet scoped. Candidates recorded during v2.0 close-out (see Active requiremen
 
 <!-- Current scope. Building toward these. -->
 
-- [ ] Moving train colliders to match the D-16 animated consists (currently static)
-- [ ] MCP parity with CLI: expose perf + serve scenarios; align `pack_deploy` build shape with canonical `--map ampang`
-- [ ] Station kit vertex compaction (duplicate index + bloated buffers on six kit nodes)
-- [ ] Recover/re-record Intel perf repeat artifacts (originals overwritten; entry preserved with annotation)
-- [ ] Nyquist `VALIDATION.md` artifacts for v2.0 phases (validate-phase never run) — if reconciliation is wanted
+- [ ] Baked, pinned Putrajaya vector extract (roads + building polygons, 2400×2000 m at the Putra Mosque core) consumed offline by the generator and the viewer
+- [ ] MapLibre-style viewer: cyberpunk-coloured road polygons + 3D-extruded building boxes (OSM heights, default fallback), no contour lines, no detailed 3D models
+- [ ] `toolkit` generator verb: Putrajaya extract → drivable `?map=putrajaya_test` game world (road ribbons, collidable building boxes, spawn on a real road), parameterized by center/bbox
+- [ ] Full verify-gate proof for putrajaya_test (title/select/boot/walk/drive + game-camera screenshots); capture byte-pristine
+
+Carried v2.0 candidates (deferred, not in v2.1 scope): moving train colliders; MCP/CLI parity (perf + serve); station vertex compaction; Intel perf repeat artifacts; Nyquist `VALIDATION.md` for v2.0 phases.
 
 ### Out of Scope
 
 <!-- Explicit boundaries. Includes reasoning to prevent re-adding. -->
 
+- Contour lines / terrain elevation rendering (MapLibre `contours` layer from the linked example) — explicitly excluded by the user; v2.1 is flat roads + building polygons only
+- Detailed cyberpunk 3D models for putrajaya_test (landmark meshes, neon signage, street props, traffic) — v2.1 uses cyberpunk *colours on plain polygons* only; authored detail is a later milestone
+- Live tile streaming / API-key TileJSON in the shipped viewer or game world — data is baked to a pinned offline extract (captured build must run with zero network)
+- Import-a-location UI / geocoder (type a place → world) — v2.1 generator is parameterized by center/bbox; the creation-tool UI is the future milestone it enables
 - Patching the game's minified bundle logic beyond the single guarded D-16 splice — map/content changes go through data + assets (kit.glb, map.json); the train animator (`tools/patch-train-animator.js`) is the one exception: overlay-entry only, `--check`/`--revert`, `?notrains` kill switch, capture byte-pristine
 - New missions/dialogue/NPC content — deferred beyond v2.0; v2.0 shipped boot flow + map visuals only
 - Vehicle mods (Malaysian liveries, custom car rigs) — deferred beyond v2.0
@@ -158,4 +172,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-06 after v2.0 milestone*
+*Last updated: 2026-12-06 after v2.1 milestone start*
