@@ -263,7 +263,10 @@ async function main() {
     if (Object.prototype.hasOwnProperty.call(byKind, kind)) byKind[kind].push(f);
   }
   for (const f of byKind.road) {
-    const entry = WIDTH_TABLE_VIEWER[parentClass(f.properties.class)] || WIDTH_TABLE_VIEWER.minor;
+    const parentKey = parentClass(f.properties.class);
+    const entry = Object.prototype.hasOwnProperty.call(WIDTH_TABLE_VIEWER, parentKey)
+      ? WIDTH_TABLE_VIEWER[parentKey]
+      : WIDTH_TABLE_VIEWER.minor;
     f.properties._w = entry.width;
   }
 
@@ -314,7 +317,7 @@ async function main() {
         id: 'bld-3d', type: 'fill-extrusion', source: 'buildings',
         filter: ['!=', ['get', 'hide_3d'], true],
         paint: {
-          'fill-extrusion-color': startMode === 'source' ? SOURCE_CASE : RAMP,
+          'fill-extrusion-color': currentMode === 'source' ? SOURCE_CASE : RAMP,
           'fill-extrusion-height': ['get', 'render_height'],
           'fill-extrusion-base': ['get', 'render_min_height'],
           'fill-extrusion-opacity': 0.9,
@@ -338,7 +341,7 @@ async function main() {
           'text-size': ['interpolate', ['linear'], ['zoom'], 12, 12, 14, 12, 16, 14],
           'text-allow-overlap': false,
           'text-ignore-placement': false,
-          visibility: startLabels ? 'visible' : 'none',
+          visibility: currentLabels ? 'visible' : 'none',
         },
         paint: {
           'text-color': '#E2E8F0',
@@ -350,11 +353,24 @@ async function main() {
     ],
   };
 
-  // Capture hash presence before construction: with hash:true the library
-  // writes the constructor camera into the URL before the load event fires,
-  // so checking location.hash inside the load handler would always skip
-  // the fitted opening pose (measured in the headless smoke).
-  const hadHash = location.hash !== '';
+  // Capture valid-camera-hash presence before construction: with hash:true
+  // the library writes the constructor camera into the URL before the load
+  // event fires, so checking location.hash inside the load handler would
+  // always skip the fitted opening pose (measured in the headless smoke).
+  // Only a MapLibre-shaped #zoom/lat/lng[/bearing[/pitch]] fragment counts;
+  // any other fragment (a bookmark, an anchor) must not suppress the fit.
+  // A valid hash applied during load is tracked so the load handler does
+  // not override it either (WR-05).
+  const isCameraHash = (h) => {
+    const parts = String(h || '').replace(/^#/, '').split('/');
+    return parts.length >= 3 && parts.length <= 5
+      && parts.every((x) => x !== '' && Number.isFinite(+x));
+  };
+  const hadHash = isCameraHash(location.hash);
+  let hashMovedDuringLoad = false;
+  window.addEventListener('hashchange', () => {
+    if (isCameraHash(location.hash)) hashMovedDuringLoad = true;
+  });
 
   map = new Map({
     container: 'map',
@@ -390,7 +406,7 @@ async function main() {
 
   map.on('load', () => {
     mapReady = true;
-    if (!hadHash) {
+    if (!hadHash && !hashMovedDuringLoad) {
       map.fitBounds([[BBOX_WEST, BBOX_SOUTH], [BBOX_EAST, BBOX_NORTH]], { padding: 48, duration: 0 });
       map.jumpTo({ pitch: 50, bearing: -20 });
     }

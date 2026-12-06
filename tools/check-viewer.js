@@ -769,6 +769,14 @@ async function main() {
       expect(appText.includes('glyphs/{fontstack}/{range}.pbf') && appText.includes('{fontstack}') && appText.includes('{range}'),
         'style-expressions', 'glyphs template must carry both {fontstack} and {range} tokens');
       expect(/hash\s*:\s*true/.test(appText), 'style-expressions', 'hash:true token missing');
+      expect(appText.includes('isCameraHash') && appText.includes('hashMovedDuringLoad'), 'style-expressions',
+        'valid-camera-hash gating (isCameraHash / hashMovedDuringLoad) missing (WR-05)');
+      expect(appText.includes("visibility: currentLabels ? 'visible' : 'none'"), 'style-expressions',
+        'initial label visibility must build from the live currentLabels variable (IN-01)');
+      expect(appText.includes("currentMode === 'source' ? SOURCE_CASE : RAMP"), 'style-expressions',
+        'initial extrusion colour must build from the live currentMode variable (IN-01)');
+      expect(appText.includes('Object.prototype.hasOwnProperty.call(WIDTH_TABLE_VIEWER'), 'style-expressions',
+        'width lookup must use the own-property guard (IN-02)');
       expect(appText.includes('setPaintProperty') && appText.includes('fill-extrusion-color'),
         'style-expressions', 'setPaintProperty fill-extrusion-color swap tokens missing');
       expect(appText.includes('honestyPct') && appText.includes('total===0'),
