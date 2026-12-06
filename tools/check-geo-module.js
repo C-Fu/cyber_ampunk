@@ -39,12 +39,6 @@ const BBOX = { west: 101.670194, south: 2.925007, east: 101.691806, north: 2.942
 const EXPECTED_TILES = [];
 for (let x = 12818; x <= 12821; x++) for (let y = 8057; y <= 8059; y++) EXPECTED_TILES.push({ x, y });
 
-function arg(name, def) {
-  const i = process.argv.indexOf(name);
-  return i !== -1 && process.argv[i + 1] ? process.argv[i + 1] : def;
-}
-void arg;
-
 // Quadrant-anchor assertion against an arbitrary toGame implementation.
 // Returns failure messages (empty = anchors hold for that implementation).
 function quadrantFailures(fn) {
@@ -146,6 +140,31 @@ function main() {
   if (!(crossingPart.length >= 1 && crossingPart[0].length >= 2)) {
     fail('clipLineString', 'segment crossing the rect must return at least one inside part');
   }
+  // Exact clipped coordinates (WR-13): a clip that returned the input
+  // segment unclipped must fail here, not pass on part-count alone.
+  checks.assertions++;
+  const approxPt = (p, q) => Math.abs(p[0] - q[0]) <= 1e-9 && Math.abs(p[1] - q[1]) <= 1e-9;
+  const expectedSeg = [[101.68, 2.935], [101.69, 2.935]];
+  if (!(crossingPart.length === 1 && crossingPart[0].length === 2 &&
+        crossingPart[0].every((p, i) => approxPt(p, expectedSeg[i])))) {
+    fail('clipLineString', `crossing segment must clip exactly to ${JSON.stringify(expectedSeg)}, got ${JSON.stringify(crossingPart)}`);
+  }
+  checks.assertions++;
+  const clippedPoly = clip.clipPolygonRing([[101.679, 2.934], [101.681, 2.934], [101.681, 2.936], [101.679, 2.936]], rect);
+  const expectedPoly = [[101.68, 2.934], [101.681, 2.934], [101.681, 2.936], [101.68, 2.936]];
+  if (!(clippedPoly.length === expectedPoly.length && clippedPoly.every((p, i) => approxPt(p, expectedPoly[i])))) {
+    fail('clipPolygonRing', `crossing polygon must clip exactly to ${JSON.stringify(expectedPoly)}, got ${JSON.stringify(clippedPoly)}`);
+  }
+  // Tile-range cap (CR-04 backstop): a planet-scale bbox must throw
+  // RangeError instead of allocating an unbounded tile list.
+  checks.assertions++;
+  let tileCapThrew = false;
+  try {
+    tileRangeForBbox({ west: -180, south: -85, east: 180, north: 85 }, 14, 1);
+  } catch (e) {
+    tileCapThrew = e instanceof RangeError;
+  }
+  if (!tileCapThrew) fail('tileRangeForBbox', 'planet-scale bbox at z14 must throw RangeError (tile cap) instead of allocating');
 
   // GEO-03: height resolver junk table.
   checks.assertions++;

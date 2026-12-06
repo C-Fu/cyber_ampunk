@@ -305,12 +305,25 @@ function candidatesFor(def) {
   return out;
 }
 
+function insideRepo(absPath) {
+  let base = REPO;
+  try { base = fs.realpathSync(REPO); } catch { /* lexical base */ }
+  let target = path.resolve(absPath);
+  try { target = fs.realpathSync(absPath); } catch { /* not yet created: lexical */ }
+  const rel = path.relative(base, target);
+  return !(rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel));
+}
+
 function resolvePin(extractDir) {
   const activePath = path.join(extractDir, 'active.json');
   if (!fs.existsSync(activePath)) throw new Error(`active.json not found in extract dir ${extractDir}`);
   const active = JSON.parse(fs.readFileSync(activePath, 'utf8'));
   if (!active || typeof active.pin !== 'string' || !active.pin) throw new Error('active.json has no pin field');
-  const pinDir = path.join(extractDir, active.pin);
+  const pinDir = path.resolve(extractDir, active.pin);
+  const relPin = path.relative(path.resolve(extractDir), pinDir);
+  if (relPin === '..' || relPin.startsWith('..' + path.sep) || path.isAbsolute(relPin)) {
+    throw new Error(`active.json pin "${active.pin}" escapes the extract root`);
+  }
   const manifest = JSON.parse(fs.readFileSync(path.join(pinDir, 'manifest.json'), 'utf8'));
   const features = JSON.parse(fs.readFileSync(path.join(pinDir, 'features.geojson'), 'utf8'));
   return { pin: active.pin, pinDir, manifest, features: Array.isArray(features.features) ? features.features : [] };
@@ -320,9 +333,16 @@ function runSimulation(opts) {
   const o = opts || {};
   const extractDir = path.resolve(REPO, o.extractDir || 'mods/putrajaya_test/extract');
   const outDir = path.resolve(REPO, o.outDir || '.planning/phases/14-bake-spikes-pinned-extract-shared-geo-module/width-sim');
+  if (!insideRepo(extractDir)) throw new Error(`--extract must be inside the repo: ${extractDir}`);
+  if (!insideRepo(outDir)) throw new Error(`--out must be inside the repo: ${outDir}`);
   const log = typeof o.log === 'function' ? o.log : () => {};
   const { pin, manifest, features } = resolvePin(extractDir);
-  const origin = manifest.origin || { lat0: 2.934, lon0: 101.681 };
+  // Never silently substitute a default origin: a pin without a valid
+  // manifest origin would be projected from the wrong place unnoticed.
+  const origin = manifest.origin;
+  if (!origin || !Number.isFinite(origin.lat0) || !Number.isFinite(origin.lon0)) {
+    throw new Error(`manifest.origin missing or invalid in pin ${pin} — refusing to default the projection origin`);
+  }
   log(`width-sim: active pin ${pin} (pathTaken ${manifest.pathTaken})`);
 
   // Real geometry in game metres via the shared geo projection.
@@ -422,8 +442,8 @@ function runSimulation(opts) {
       lockRule = `smallest candidate >= max(startWidth-4, stackFloor)=${lo} with synthetic>=99 and real>=99 (both legs, blur on); never above archCap ${def.archCap}`;
     } else {
       lockedWidth = def.archCap;
-      residualGapPct = round2(100 - real[def.archCap]);
-      lockRule = `cap fallback: no candidate reached 99 on both legs at or below archCap ${def.archCap}; locked at archCap, residualGapPct=${residualGapPct} (100 - real-leg solidPct at cap)`;
+      residualGapPct = round2(100 - Math.min(synth[def.archCap], real[def.archCap]));
+      lockRule = `cap fallback: no candidate reached 99 on both legs at or below archCap ${def.archCap}; locked at archCap, residualGapPct=${residualGapPct} (100 - min(synthetic, real) solidPct at cap)`;
     }
     if (!classLines.length) {
       lockRule += `; real leg empty for ${name} in pin ${pin} (0 centrelines sampled): real solidPct recorded vacuous 100 at every candidate, synthetic leg governs`;
@@ -501,8 +521,13 @@ function runSimulation(opts) {
 function parseFlags(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--extract' && argv[i + 1]) out.extractDir = argv[++i];
-    else if (argv[i] === '--out' && argv[i + 1]) out.outDir = argv[++i];
+    if (argv[i] === '--extract' || argv[i] === '--out') {
+      // A trailing flag with no value must fail loudly (exit 2 via the
+      // harness catch), never silently fall back to a different pin.
+      if (!argv[i + 1] || argv[i + 1].startsWith('--')) throw new Error(`flag ${argv[i]} requires a value`);
+      if (argv[i] === '--extract') out.extractDir = argv[++i];
+      else out.outDir = argv[++i];
+    }
   }
   return out;
 }

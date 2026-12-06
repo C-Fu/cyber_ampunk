@@ -323,7 +323,7 @@ async function main() {
         pathTaken: 'mvt',
       });
       expect(over !== null && over.ok === false && over.stage === 'fetch', 'scan-detectors',
-        `over-tolerance tile-path bake must fail stage fetch (got ok=${over && over.ok} stage=${over && over.stage})`);
+        `over-tolerance tile-path bake must fail at the fetch stage, got ok=${over && over.ok} stage=${over && over.stage}`);
       const osc = over && over.scan ? over.scan : null;
       expect(osc !== null && osc.affectedPct > 1, 'scan-detectors', `failure payload scan affectedPct must exceed 1 (got ${osc && osc.affectedPct})`);
       expect(osc !== null && osc.pathDecision === 'pbf', 'scan-detectors', `failure payload scan pathDecision must be pbf (got ${osc && osc.pathDecision})`);
@@ -371,6 +371,12 @@ async function main() {
         expect(pbfManifest.pathTaken === 'pbf' && pbfManifest.source === 'geofabrik-osmium-pbf', 'pbf-fixture',
           `PBF fixture manifest must record pathTaken pbf and source geofabrik-osmium-pbf (got ${pbfManifest.pathTaken}/${pbfManifest.source})`);
         expect(Array.isArray(pbfManifest.tiles) && pbfManifest.tiles.length === 0, 'pbf-fixture', 'PBF fixture manifest tiles must be an empty array');
+        // Forced-PBF scan record (WR-04): pathDecision must agree with
+        // pathTaken instead of re-scanning against synthetic tile lines.
+        expect(pbfManifest.scan && pbfManifest.scan.pathDecision === 'pbf', 'pbf-fixture',
+          `forced-PBF manifest scan.pathDecision must be pbf (got ${pbfManifest.scan && pbfManifest.scan.pathDecision})`);
+        expect(pbfManifest.scan && pbfManifest.scan.why === 'forced-pbf', 'pbf-fixture',
+          `forced-PBF manifest scan.why must be forced-pbf (got ${pbfManifest.scan && pbfManifest.scan.why})`);
         const fixtureBytes = fs.readFileSync(path.join(REPO, 'tools/fixtures/geo/pbf-window.geojson'));
         const pa = pbfManifest.pbfArtifact || {};
         expect(pa.bytes === fixtureBytes.length, 'pbf-fixture', `pbfArtifact.bytes ${pa.bytes} must equal fixture byte length ${fixtureBytes.length}`);
@@ -828,19 +834,21 @@ async function main() {
     }
     mark('artifact-scan', before);
 
-    // Offline string scan: network calls absent from the geo module and the
-    // geo/bake checks; decode packages and the TileJSON URL confined to the
-    // bake verb among toolkit/lib and check scripts. Tokens are built by
-    // concatenation so this file does not itself contain them.
+    // Offline string scan: network calls absent from the geo module, the
+    // geo/bake checks, and the width sim; decode packages and the
+    // TileJSON URL confined to the bake verb among toolkit/lib and check
+    // scripts. The pattern is assembled from fragments so this file does
+    // not itself match it, and it tolerates whitespace/callee variants
+    // (WR-13) instead of one exact token.
     before = failures.length;
-    const netToken = 'fet' + 'ch(';
+    const netRe = new RegExp('fet' + 'ch\\s*\\(|https?\\.get|XMLHttp' + 'Request|WebS' + 'ocket');
     const geoFiles = listJsFiles(path.join(REPO, 'toolkit/lib/geo'));
-    const netScanFiles = [...geoFiles, path.join(REPO, 'tools/check-geo-module.js'), __filename];
+    const netScanFiles = [...geoFiles, path.join(REPO, 'tools/check-geo-module.js'), path.join(REPO, 'tools/simulate-width-solidity.js'), __filename];
     for (const f of netScanFiles) {
       const txt = readTextSafe(f);
       expect(txt !== null, 'offline-scan', `network-scan file missing: ${path.relative(REPO, f)}`);
       if (txt !== null) {
-        expect(!txt.includes(netToken), 'offline-scan', `${path.relative(REPO, f)} must not contain a network call token`);
+        expect(!netRe.test(txt), 'offline-scan', `${path.relative(REPO, f)} must not contain a network call token`);
       }
     }
     const vtToken = '@mapbox/vector' + '-tile';
