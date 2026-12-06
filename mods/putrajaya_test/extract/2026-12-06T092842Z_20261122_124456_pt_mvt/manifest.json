@@ -1,0 +1,283 @@
+{
+  "pin": "2026-12-06T092842Z_20261122_124456_pt_mvt",
+  "source": "openfreemap-tilejson",
+  "pathTaken": "mvt",
+  "tilejsonUrl": "https://tiles.openfreemap.org/planet",
+  "tilejsonVersion": "3.16.0",
+  "tileVersionSegment": "20261122_124456_pt",
+  "tileUrlTemplate": "https://tiles.openfreemap.org/planet/20261122_124456_pt/{z}/{x}/{y}.pbf",
+  "fetchedAt": "2026-12-06T09:28:42.963Z",
+  "center": {
+    "lat": 2.934,
+    "lon": 101.681
+  },
+  "bbox": {
+    "west": 101.67019399067402,
+    "south": 2.9250067963627546,
+    "east": 101.69180600932597,
+    "north": 2.9429932036372457
+  },
+  "bboxM": {
+    "w": 2400,
+    "h": 2000
+  },
+  "zoom": 14,
+  "origin": {
+    "lat0": 2.934,
+    "lon0": 101.681
+  },
+  "projection": {
+    "model": "equirectangular-sphere",
+    "R": 6371008.8,
+    "mPerDegLat": 111195.08023353292,
+    "mPerDegLon": 111049.32115086148,
+    "quantizationMPerUnit": 0.5957149805770834
+  },
+  "tiles": [
+    {
+      "z": 14,
+      "x": 12818,
+      "y": 8057,
+      "url": "https://tiles.openfreemap.org/planet/20261122_124456_pt/14/12818/8057.pbf",
+      "bytes": 42369,
+      "sha256": "f9fbc4b9390ac0aa2d3c5507aec25c4d1feb7334735042df9b72384fd33c0d20"
+    },
+    {
+      "z": 14,
+      "x": 12818,
+      "y": 8058,
+      "url": "https://tiles.openfreemap.org/planet/20261122_124456_pt/14/12818/8058.pbf",
+      "bytes": 90296,
+      "sha256": "1dd6d861ba11b7d371cc5018f9dac1f5fc0969870795fb3349d569eba4d913b5"
+    },
+    {
+      "z": 14,
+      "x": 12818,
+      "y": 8059,
+      "url": "https://tiles.openfreemap.org/planet/20261122_124456_pt/14/12818/8059.pbf",
+      "bytes": 83099,
+      "sha256": "33fcd33984cf6cadfac7dd18a68e5588dc89cc7131395f00800b9bb2e05ad571"
+    },
+    {
+      "z": 14,
+      "x": 12819,
+      "y": 8057,
+      "url": "https://tiles.openfreemap.org/planet/20261122_124456_pt/14/12819/8057.pbf",
+      "bytes": 70364,
+      "sha256": "ca6be4c6af8b6df0c1ca6e0df684df231f2f7bbb68279a8842268c2199253947"
+    },
+    {
+      "z": 14,
+      "x": 12819,
+      "y": 8058,
+      "url": "https://tiles.openfreemap.org/planet/20261122_124456_pt/14/12819/8058.pbf",
+      "bytes": 108391,
+      "sha256": "6244b03af7daea89759c2e07cde6c4aac709c73a1b4da189f51eee5995d4a2bc"
+    },
+    {
+      "z": 14,
+      "x": 12819,
+      "y": 8059,
+      "url": "https://tiles.openfreemap.org/planet/20261122_124456_pt/14/12819/8059.pbf",
+      "bytes": 76628,
+      "sha256": "4c3a334402c99e95fcde9f90d9205053a062f80639c90487dd84bcf5ac83f750"
+    },
+    {
+      "z": 14,
+      "x": 12820,
+      "y": 8057,
+      "url": "https://tiles.openfreemap.org/planet/20261122_124456_pt/14/12820/8057.pbf",
+      "bytes": 39907,
+      "sha256": "1211761ea782dab7399dfbf292da466695a4d8e4bf758b4aa601bb59d56c94a9"
+    },
+    {
+      "z": 14,
+      "x": 12820,
+      "y": 8058,
+      "url": "https://tiles.openfreemap.org/planet/20261122_124456_pt/14/12820/8058.pbf",
+      "bytes": 80838,
+      "sha256": "e6b7654fc695ba271dbff9871a405a9073c52f6ba5b699093a68dc03c6481058"
+    },
+    {
+      "z": 14,
+      "x": 12820,
+      "y": 8059,
+      "url": "https://tiles.openfreemap.org/planet/20261122_124456_pt/14/12820/8059.pbf",
+      "bytes": 46673,
+      "sha256": "14ab3b577712620ba5b62c3415f75c2fa4fc232e633f805a612051d84318d61d"
+    },
+    {
+      "z": 14,
+      "x": 12821,
+      "y": 8057,
+      "url": "https://tiles.openfreemap.org/planet/20261122_124456_pt/14/12821/8057.pbf",
+      "bytes": 63160,
+      "sha256": "23fef2ce7370e0f4b86cb411bf24d85845f71d3a34a2fcf8fad31e70feef5c6a"
+    },
+    {
+      "z": 14,
+      "x": 12821,
+      "y": 8058,
+      "url": "https://tiles.openfreemap.org/planet/20261122_124456_pt/14/12821/8058.pbf",
+      "bytes": 36496,
+      "sha256": "3d6b20633de6e52f8e086e957ded635586fdf929186a83ee75235769f807f478"
+    },
+    {
+      "z": 14,
+      "x": 12821,
+      "y": 8059,
+      "url": "https://tiles.openfreemap.org/planet/20261122_124456_pt/14/12821/8059.pbf",
+      "bytes": 26830,
+      "sha256": "2382d201b90088fab3f50c50b8025a9b640c3e900a693f730c0160c4c08da6c2"
+    }
+  ],
+  "pbfArtifact": null,
+  "heightResolver": {
+    "defaultM": 5,
+    "clamp": [
+      3,
+      300
+    ],
+    "levelsFactorM": 3.66,
+    "lockedFrom": "census-pending",
+    "quarantined": 0
+  },
+  "widthTable": {},
+  "thresholds": {
+    "artifactTolerancePct": 1,
+    "droppedFailPct": 2,
+    "droppedWarnPct": 0.5
+  },
+  "scan": {
+    "denominator": 4980,
+    "affected": 0,
+    "affectedPct": 0,
+    "perDetector": {
+      "straightCut": 0,
+      "sliver": 0,
+      "duplicate": 0,
+      "truncated": 0
+    },
+    "stitched": 1012,
+    "residualSplits": 398,
+    "duplicatesRemoved": 240,
+    "pathDecision": "mvt",
+    "tolerancePct": 1
+  },
+  "counts": {
+    "buildings": 25,
+    "roads": 761,
+    "water": 10,
+    "roadsByClass": {
+      "motorway": 6,
+      "trunk": 0,
+      "primary": 67,
+      "secondary": 122,
+      "tertiary": 156,
+      "minor": 66,
+      "service": 278,
+      "residential": 0,
+      "unclassified": 0,
+      "path": 49,
+      "track": 0,
+      "rail": 5,
+      "transit": 2,
+      "ferry": 2,
+      "pier": 4,
+      "bridge": 3,
+      "construction": 0,
+      "other": 1
+    },
+    "drivableRoads": 695,
+    "roundabouts": {
+      "count": 8,
+      "method": "closed-ring-proxy"
+    },
+    "oneway": 668,
+    "tunnels": 15,
+    "bridges": 26,
+    "heights": {
+      "measured": 0,
+      "levels": 0,
+      "default": 0,
+      "tileCertain": 22,
+      "tileSuspectDefault5m": 3,
+      "quarantined": 0,
+      "clamped": 0,
+      "histogramTop": [
+        [
+          5,
+          3
+        ],
+        [
+          19,
+          3
+        ],
+        [
+          11,
+          2
+        ],
+        [
+          29,
+          2
+        ],
+        [
+          35,
+          2
+        ],
+        [
+          8,
+          1
+        ],
+        [
+          20,
+          1
+        ],
+        [
+          25,
+          1
+        ],
+        [
+          33,
+          1
+        ],
+        [
+          37,
+          1
+        ]
+      ]
+    },
+    "validity": {
+      "ok": 0,
+      "repaired": 25,
+      "windingFixed": 25,
+      "dedupedPoints": 0,
+      "holesDropped": 0,
+      "multipolygonFeatures": 16,
+      "dropped": 2,
+      "droppedPct": 7.4074074074074066,
+      "droppedIdsSample": [
+        39347990,
+        84560490
+      ]
+    },
+    "dissolve": {
+      "duplicatesRemoved": 240,
+      "stitched": 1012,
+      "residualSplits": 398,
+      "polygonRoadsNormalized": 58
+    },
+    "clippedAtBboxEdge": {
+      "buildings": 7,
+      "roads": 106
+    },
+    "waterAreaM2": 672169.7,
+    "hide3dBuildings": 8
+  },
+  "attribution": "© OpenStreetMap contributors (ODbL) — https://www.openstreetmap.org/copyright",
+  "featuresSha256": "1bcc424d57bac940e976a6d2a0c714e1701642652791395648e1f342afcead2c",
+  "software": {
+    "node": "v26.13.1",
+    "verb": "bake-extract"
+  }
+}

@@ -1,5 +1,5 @@
 // toolkit `bake-extract` verb (BAKE-01/04/05): pinned Putrajaya extract bake —
-// TileJSON fetch → MVT decode → osm_id dissolve → tracer scan → clip-after-stitch
+// TileJSON fetch → MVT decode → osm_id dissolve → boundary-artifact scan → clip-after-stitch
 // → validity repair/drop → height resolution → atomic dated-pin write.
 // Network is confined to this verb's fetch stage (BAKE-05): toolkit/lib/geo/ and
 // the check scripts contain no network calls, and --redecode recomputes the pin
@@ -16,10 +16,10 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { log } = require('./output.js');
-const { metresPerDegree, tileRangeForBbox, EARTH_R } = require('./geo/project.js');
+const { metresPerDegree, tileRangeForBbox, tileLon, tileLat, EARTH_R } = require('./geo/project.js');
 const { resolveHeight, DEFAULT_HEIGHT_M, CLAMP, LEVELS_FACTOR_M } = require('./geo/heights.js');
 const { clipPolygonRing, clipLineString } = require('./geo/clip.js');
-const { repairBuilding } = require('./geo/validity.js');
+const { repairBuilding, classifyRing } = require('./geo/validity.js');
 
 const REPO = path.join(__dirname, '..', '..');
 const TILEJSON_URL = 'https://tiles.openfreemap.org/planet';
@@ -195,17 +195,29 @@ function intermediatesFromNormalized(features) {
       osm_id: osmIdOf(props.osm_id !== undefined && props.osm_id !== null ? props.osm_id : (props.id !== undefined ? props.id : 0)),
       props: copyProps(props),
       geometry: cloneJSON(feat.geometry),
+      _tile: null,
     });
   }
   return out;
 }
 
 // ---------------------------------------------------------------------------
-// Dissolve (tracer scope, 14-02): exact-duplicate ring collapse for buildings,
-// osm_id concatenation for roads, water passed through unchanged. Full
-// seam-splice stitching lands in 14-03 and replaces this stage's internals
-// without changing the dissolve-count field names.
+// Dissolve (14-03 full stitch safeguards): group by (layer, osm_id), then
+// buildings: exact ring dedupe (canonical hash, both windings) → containment
+// dedupe → seam splice of fragment pairs sharing at least 2 vertices within
+// 1.5 m on a common tile-edge line (tileLon(x)/tileLat(y) for tiles in the
+// fetch range; the shared-edge line through the matched vertices is the
+// fallback candidate when tile provenance is absent, e.g. fixture ingress).
+// Residue stays one MultiPolygon feature per osm_id counted residualSplits.
+// Roads: chain parts end-to-end within 1.5 m counting stitched per join;
+// unchainable residue stays MultiLineString counted residualSplits. Splice
+// failures surface only here and in scan evidence, never as validity drops.
+// Water passes through unchanged. Grouping uses Map with numeric-string
+// osm_id keys and null-prototype prop copies (T-14-09); splice pairs are
+// prefiltered by shared-vertex proximity within 1.5 m (T-14-10).
 // ---------------------------------------------------------------------------
+
+const SEAM_TOLERANCE_M = 1.5;
 
 function polygonComponentsOf(geom) {
   if (!geom) return [];
@@ -214,7 +226,267 @@ function polygonComponentsOf(geom) {
   return [];
 }
 
-function dissolveFragments(intermediates) {
+function ringOpen(ring) {
+  if (!Array.isArray(ring) || !ring.length) return [];
+  const pts = ring.slice();
+  const first = pts[0], last = pts[pts.length - 1];
+  if (pts.length > 1 && first[0] === last[0] && first[1] === last[1]) pts.pop();
+  return pts;
+}
+
+function ringClosed(openPts) {
+  if (!openPts.length) return [];
+  return openPts.concat([[openPts[0][0], openPts[0][1]]]);
+}
+
+function distM(a, b, m) {
+  const dx = (a[0] - b[0]) * m.lon;
+  const dy = (a[1] - b[1]) * m.lat;
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
+// Tile-edge seam lines for the fetch range: tileLon(x) and tileLon(x+1) for
+// every fetched tile x, likewise tileLat(y)/tileLat(y+1). Falls back to the
+// bbox tile range when no fetch tiles were supplied (fixture ingress).
+function seamTileLines(fetchTiles, bbox) {
+  const tiles = Array.isArray(fetchTiles) && fetchTiles.length
+    ? fetchTiles
+    : (bbox ? tileRangeForBbox(bbox, ZOOM, 1) : []);
+  const xs = new Set();
+  const ys = new Set();
+  for (const t of tiles) {
+    xs.add(t.x); xs.add(t.x + 1);
+    ys.add(t.y); ys.add(t.y + 1);
+  }
+  return {
+    lonLines: Array.from(xs).sort((a, b) => a - b).map((x) => tileLon(x, ZOOM)),
+    latLines: Array.from(ys).sort((a, b) => a - b).map((y) => tileLat(y, ZOOM)),
+  };
+}
+
+function distToSeamLineM(pt, line, m) {
+  if (line.kind === 'lon') return Math.abs(pt[0] - line.value) * m.lon;
+  if (line.kind === 'lat') return Math.abs(pt[1] - line.value) * m.lat;
+  // Shared-edge fallback line through segment a-b, measured in metres.
+  const ax = line.a[0] * m.lon, ay = line.a[1] * m.lat;
+  const px = pt[0] * m.lon, py = pt[1] * m.lat;
+  const bx = line.b[0] * m.lon, by = line.b[1] * m.lat;
+  const dx = bx - ax, dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  if (!len2) return Math.sqrt((px - ax) * (px - ax) + (py - ay) * (py - ay));
+  let t = ((px - ax) * dx + (py - ay) * dy) / len2;
+  t = Math.max(0, Math.min(1, t));
+  const cx = ax + t * dx, cy = ay + t * dy;
+  return Math.sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy));
+}
+
+function pointInRingOrOn(pt, openPts, m) {
+  const n = openPts.length;
+  if (n < 3) return false;
+  for (let i = 0; i < n; i++) {
+    const a = openPts[i];
+    const b = openPts[(i + 1) % n];
+    const abx = (b[0] - a[0]) * m.lon, aby = (b[1] - a[1]) * m.lat;
+    const apx = (pt[0] - a[0]) * m.lon, apy = (pt[1] - a[1]) * m.lat;
+    const cross = abx * apy - aby * apx;
+    const len = Math.sqrt(abx * abx + aby * aby);
+    if (len > 0 && Math.abs(cross) / len <= 0.01) {
+      const dot = apx * abx + apy * aby;
+      if (dot >= -0.01 && dot <= len * len + 0.01) return true;
+    }
+  }
+  let inside = false;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const xi = openPts[i][0], yi = openPts[i][1];
+    const xj = openPts[j][0], yj = openPts[j][1];
+    const crosses = ((yi > pt[1]) !== (yj > pt[1])) &&
+      (pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi);
+    if (crosses) inside = !inside;
+  }
+  return inside;
+}
+
+function ringContainsRing(outerOpen, innerOpen, m) {
+  if (!outerOpen.length || !innerOpen.length) return false;
+  for (const pt of innerOpen) {
+    if (!pointInRingOrOn(pt, outerOpen, m)) return false;
+  }
+  return true;
+}
+
+function bboxOfPoints(pts) {
+  let west = Infinity, south = Infinity, east = -Infinity, north = -Infinity;
+  let seen = false;
+  for (const p of pts) {
+    if (!Array.isArray(p) || p.length < 2) continue;
+    seen = true;
+    if (p[0] < west) west = p[0];
+    if (p[0] > east) east = p[0];
+    if (p[1] < south) south = p[1];
+    if (p[1] > north) north = p[1];
+  }
+  return seen ? { west, south, east, north } : null;
+}
+
+function bboxesOverlapPositive(a, b) {
+  if (!a || !b) return false;
+  const w = Math.min(a.east, b.east) - Math.max(a.west, b.west);
+  const h = Math.min(a.north, b.north) - Math.max(a.south, b.south);
+  return w > 1e-9 && h > 1e-9;
+}
+
+// Circular arc index sequences between two ring vertices, both directions.
+function arcIndices(len, from, to, forward) {
+  const idx = [from];
+  let cur = from;
+  while (cur !== to) {
+    cur = forward ? (cur + 1) % len : ((cur - 1) % len + len) % len;
+    idx.push(cur);
+    if (idx.length > len + 1) break;
+  }
+  return idx;
+}
+
+// Split one ring at two matched vertices into the seam chain (every vertex
+// within 1.5 m of the candidate line) and the non-seam arc from->to.
+function splitRingAtSeam(openPts, i1, i2, line, m) {
+  const n = openPts.length;
+  const fwd = arcIndices(n, i1, i2, true);
+  const bwd = arcIndices(n, i1, i2, false);
+  const fwdSeam = fwd.every((idx) => distToSeamLineM(openPts[idx], line, m) <= SEAM_TOLERANCE_M);
+  const bwdSeam = bwd.every((idx) => distToSeamLineM(openPts[idx], line, m) <= SEAM_TOLERANCE_M);
+  if (fwdSeam === bwdSeam) return null;
+  const seamIdx = fwdSeam ? fwd : bwd;
+  const otherIdx = fwdSeam ? bwd : fwd;
+  return { other: otherIdx.map((idx) => openPts[idx]), seamCount: seamIdx.length };
+}
+
+// Attempt one seam splice between two polygons. Returns the merged polygon
+// [shell, ...holes] or null when no qualifying shared seam exists.
+function trySplicePair(polyA, polyB, lines, m) {
+  const ringA = ringOpen(polyA[0]);
+  const ringB = ringOpen(polyB[0]);
+  if (ringA.length < 3 || ringB.length < 3) return null;
+  const matches = [];
+  for (let i = 0; i < ringA.length; i++) {
+    for (let j = 0; j < ringB.length; j++) {
+      if (distM(ringA[i], ringB[j], m) <= SEAM_TOLERANCE_M) matches.push([i, j]);
+    }
+  }
+  if (matches.length < 2) return null;
+  let best = null;
+  for (let c1 = 0; c1 < matches.length; c1++) {
+    for (let c2 = c1 + 1; c2 < matches.length; c2++) {
+      const [i1, j1] = matches[c1];
+      const [i2, j2] = matches[c2];
+      if (i1 === i2 || j1 === j2) continue;
+      const pt1 = [(ringA[i1][0] + ringB[j1][0]) / 2, (ringA[i1][1] + ringB[j1][1]) / 2];
+      const pt2 = [(ringA[i2][0] + ringB[j2][0]) / 2, (ringA[i2][1] + ringB[j2][1]) / 2];
+      const candidates = [];
+      for (const value of lines.lonLines) {
+        if (Math.abs(pt1[0] - value) * m.lon <= SEAM_TOLERANCE_M &&
+            Math.abs(pt2[0] - value) * m.lon <= SEAM_TOLERANCE_M) {
+          candidates.push({ kind: 'lon', value });
+        }
+      }
+      for (const value of lines.latLines) {
+        if (Math.abs(pt1[1] - value) * m.lat <= SEAM_TOLERANCE_M &&
+            Math.abs(pt2[1] - value) * m.lat <= SEAM_TOLERANCE_M) {
+          candidates.push({ kind: 'lat', value });
+        }
+      }
+      candidates.push({ kind: 'segment', a: pt1, b: pt2 });
+      for (const line of candidates) {
+        const splitA = splitRingAtSeam(ringA, i1, i2, line, m);
+        if (!splitA || splitA.other.length < 3) continue;
+        const splitB = splitRingAtSeam(ringB, j1, j2, line, m);
+        if (!splitB || splitB.other.length < 3) continue;
+        const open = splitA.other.slice().reverse().concat(splitB.other.slice(1, -1));
+        const deduped = [];
+        for (const pt of open) {
+          const tail = deduped[deduped.length - 1];
+          if (tail && tail[0] === pt[0] && tail[1] === pt[1]) continue;
+          deduped.push([pt[0], pt[1]]);
+        }
+        if (deduped.length < 3) continue;
+        const merged = [ringClosed(deduped)];
+        for (let h = 1; h < polyA.length; h++) merged.push(cloneJSON(polyA[h]));
+        for (let h = 1; h < polyB.length; h++) merged.push(cloneJSON(polyB[h]));
+        // Stage attribution: a splice that would self-intersect is a splice
+        // failure (residual split), never a later validity drop.
+        const cls = classifyRing(merged[0]);
+        if (cls.selfIntersects || cls.degenerate) continue;
+        // Prefer the maximal seam (extreme matched vertices along the cut),
+        // not the first adjacent matched pair along a long tile cut.
+        const score = splitA.seamCount + splitB.seamCount;
+        if (!best || score > best.score) best = { merged, score };
+      }
+    }
+  }
+  return best ? best.merged : null;
+}
+
+// Chain road parts end-to-end when endpoints coincide within 1.5 m. Returns
+// the chains plus the join count (stitched). Unchainable parts stay separate.
+function chainRoadParts(parts, m) {
+  const chains = parts.map((p) => cloneJSON(p));
+  let joins = 0;
+  let merged = true;
+  while (merged) {
+    merged = false;
+    outer:
+    for (let i = 0; i < chains.length; i++) {
+      for (let j = i + 1; j < chains.length; j++) {
+        const a = chains[i];
+        const b = chains[j];
+        if (!a.length || !b.length) continue;
+        const aStart = a[0], aEnd = a[a.length - 1];
+        const bStart = b[0], bEnd = b[b.length - 1];
+        let joined = null;
+        if (distM(aEnd, bStart, m) <= SEAM_TOLERANCE_M) {
+          joined = a.concat(b.slice(1));
+        } else if (distM(aEnd, bEnd, m) <= SEAM_TOLERANCE_M) {
+          joined = a.concat(b.slice().reverse().slice(1));
+        } else if (distM(aStart, bStart, m) <= SEAM_TOLERANCE_M) {
+          joined = a.slice().reverse().concat(b.slice(1));
+        } else if (distM(aStart, bEnd, m) <= SEAM_TOLERANCE_M) {
+          joined = b.concat(a.slice(1));
+        }
+        if (joined) {
+          chains.splice(j, 1);
+          chains[i] = joined;
+          joins++;
+          merged = true;
+          break outer;
+        }
+      }
+    }
+  }
+  return { chains, joins };
+}
+
+function groupTileInfo(group) {
+  const perTile = new Map();
+  const keys = new Set();
+  for (const part of group.parts) {
+    const t = part._tile;
+    if (!t || !Number.isFinite(t.x) || !Number.isFinite(t.y)) continue;
+    const key = `${t.x},${t.y}`;
+    keys.add(key);
+    perTile.set(key, (perTile.get(key) || 0) + 1);
+  }
+  let sameTileTwice = false;
+  for (const n of perTile.values()) if (n >= 2) sameTileTwice = true;
+  return { sameTileTwice, tileKeys: Array.from(keys) };
+}
+
+function dissolveFragments(intermediates, opts) {
+  const o = opts || {};
+  const originLat = o.origin && Number.isFinite(o.origin.lat0)
+    ? o.origin.lat0
+    : (o.bbox ? (o.bbox.south + o.bbox.north) / 2 : 2.934);
+  const m = metresPerDegree(originLat);
+  const lines = seamTileLines(o.fetchTiles, o.bbox);
   const groups = new Map();
   const waterItems = [];
   for (const item of intermediates) {
@@ -227,14 +499,18 @@ function dissolveFragments(intermediates) {
     groups.get(key).parts.push(item);
   }
   let duplicatesRemoved = 0;
+  let containmentRemoved = 0;
+  let stitched = 0;
   let residualSplits = 0;
   let polygonRoadsNormalized = 0;
   const items = [];
   for (const group of groups.values()) {
     const props = mergePropsFillMissing(group.parts.map((p) => p.props));
+    const tileInfo = groupTileInfo(group);
     if (group.layer === 'building') {
+      // Step 1: exact ring dedupe by canonical hash (both windings).
       const seenRings = new Set();
-      const polygons = [];
+      let polygons = [];
       for (const part of group.parts) {
         for (const poly of polygonComponentsOf(part.geometry)) {
           if (!Array.isArray(poly) || !poly.length) continue;
@@ -247,14 +523,73 @@ function dissolveFragments(intermediates) {
           polygons.push(cloneJSON(poly));
         }
       }
+      // Step 2: containment dedupe — drop any ring whose every vertex lies
+      // inside-or-on another ring of the same osm_id.
+      const kept = [];
+      for (let idx = 0; idx < polygons.length; idx++) {
+        const innerOpen = ringOpen(polygons[idx][0]);
+        let contained = false;
+        for (let other = 0; other < polygons.length; other++) {
+          if (other === idx) continue;
+          if (ringContainsRing(ringOpen(polygons[other][0]), innerOpen, m)) {
+            contained = true;
+            break;
+          }
+        }
+        if (contained) {
+          containmentRemoved++;
+          duplicatesRemoved++;
+        } else {
+          kept.push(polygons[idx]);
+        }
+      }
+      polygons = kept;
       if (!polygons.length) continue;
+      // Duplicate evidence for the scan: post-dedupe polygons whose bboxes
+      // overlap with positive area, or the same osm_id twice in one tile.
+      let duplicateFlag = tileInfo.sameTileTwice;
+      if (!duplicateFlag) {
+        const boxes = polygons.map((p) => bboxOfPoints(ringOpen(p[0])));
+        outerBox:
+        for (let i = 0; i < boxes.length; i++) {
+          for (let j = i + 1; j < boxes.length; j++) {
+            if (bboxesOverlapPositive(boxes[i], boxes[j])) {
+              duplicateFlag = true;
+              break outerBox;
+            }
+          }
+        }
+      }
+      // Step 3: seam splice fragment pairs sharing at least 2 vertices
+      // within 1.5 m on a common tile-edge line, excising the cut edges.
+      let merged = true;
+      while (merged) {
+        merged = false;
+        outerSplice:
+        for (let i = 0; i < polygons.length; i++) {
+          for (let j = i + 1; j < polygons.length; j++) {
+            const res = trySplicePair(polygons[i], polygons[j], lines, m);
+            if (res) {
+              polygons.splice(j, 1);
+              polygons[i] = res;
+              stitched++;
+              merged = true;
+              break outerSplice;
+            }
+          }
+        }
+      }
       if (polygons.length > 1) residualSplits++;
       const geometry = polygons.length === 1
         ? { type: 'Polygon', coordinates: polygons[0] }
         : { type: 'MultiPolygon', coordinates: polygons };
-      items.push({ layer: 'building', kind: 'building', osm_id: group.osm_id, props, geometry });
+      items.push({
+        layer: 'building', kind: 'building', osm_id: group.osm_id, props, geometry,
+        _duplicateFlag: duplicateFlag, _sourceTiles: tileInfo.tileKeys,
+      });
     } else {
-      // transportation → road: concatenate every part into one MultiLineString.
+      // transportation → road: collect every line part, then chain parts
+      // end-to-end within 1.5 m; polygon roads normalized via exterior ring.
       const parts = [];
       for (const part of group.parts) {
         const g = part.geometry;
@@ -278,7 +613,30 @@ function dissolveFragments(intermediates) {
         }
       }
       if (!parts.length) continue;
-      items.push({ layer: 'transportation', kind: 'road', osm_id: group.osm_id, props, geometry: { type: 'MultiLineString', coordinates: parts } });
+      let duplicateFlag = tileInfo.sameTileTwice;
+      if (!duplicateFlag) {
+        const boxes = parts.map((p) => bboxOfPoints(p));
+        outerRoadBox:
+        for (let i = 0; i < boxes.length; i++) {
+          for (let j = i + 1; j < boxes.length; j++) {
+            if (bboxesOverlapPositive(boxes[i], boxes[j])) {
+              duplicateFlag = true;
+              break outerRoadBox;
+            }
+          }
+        }
+      }
+      const chained = chainRoadParts(parts, m);
+      stitched += chained.joins;
+      const endpointGap = chained.chains.length > 1;
+      if (endpointGap) residualSplits++;
+      const geometry = chained.chains.length === 1
+        ? { type: 'LineString', coordinates: chained.chains[0] }
+        : { type: 'MultiLineString', coordinates: chained.chains };
+      items.push({
+        layer: 'transportation', kind: 'road', osm_id: group.osm_id, props, geometry,
+        _duplicateFlag: duplicateFlag, _sourceTiles: tileInfo.tileKeys, _endpointGap: endpointGap,
+      });
     }
   }
   for (const w of waterItems) {
@@ -286,7 +644,8 @@ function dissolveFragments(intermediates) {
   }
   return {
     items,
-    counts: { duplicatesRemoved, stitched: 0, residualSplits, polygonRoadsNormalized },
+    counts: { duplicatesRemoved, stitched, residualSplits, polygonRoadsNormalized },
+    containmentRemoved,
   };
 }
 
@@ -548,7 +907,7 @@ function buildCensus(features, fin, validity, dissolveCounts, clippedAtBboxEdge,
 function processIntermediates(intermediates, ctx) {
   let dissolved;
   try {
-    dissolved = dissolveFragments(intermediates);
+    dissolved = dissolveFragments(intermediates, { fetchTiles: ctx.fetchTiles || [], bbox: ctx.bbox, origin: ctx.origin });
   } catch (e) {
     return fail('dissolve', String(e && e.message ? e.message : e));
   }
@@ -940,6 +1299,7 @@ async function decodeTileBuffers(list) {
           osm_id: osmIdOf(rawId),
           props: copyProps(gj.properties || {}),
           geometry: cloneJSON(gj.geometry),
+          _tile: { x: t.x, y: t.y },
         });
       }
     }
@@ -1124,7 +1484,7 @@ async function bakeExtract(flags, pos) {
   log(`bake-extract: fetched ${tileRes.tilesMeta.length} tiles (segment ${tjRes.segment})`);
   const intermediates = await decodeTileBuffers(tileRes.rawTileBytes);
   if (!Array.isArray(intermediates)) return intermediates;
-  const processed = processIntermediates(intermediates, { bbox, origin, pathTaken: 'mvt' });
+  const processed = processIntermediates(intermediates, { bbox, origin, pathTaken: 'mvt', fetchTiles: coordsList });
   if (processed.ok === false) return processed;
   return writePin(processed, {
     outDir,

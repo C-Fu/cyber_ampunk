@@ -146,6 +146,47 @@ async function main() {
     }
     mark('synthetic-grouping', before);
 
+    // Full dissolve (14-03 T1): seam splice excises the cut edge, exact plus
+    // containment duplicates counted, road parts within 1.5 m chained and
+    // the orphan road part counted as a residual split.
+    before = failures.length;
+    if (synthFeatures && synthManifest) {
+      const b = synthFeatures.filter((f) => f.properties && f.properties.kind === 'building' && f.properties.osm_id === 990001);
+      const r = synthFeatures.filter((f) => f.properties && f.properties.kind === 'road' && f.properties.osm_id === 990002);
+      expect(b.length === 1, 'dissolve-stitch', `osm_id 990001 must be exactly one spliced building feature (got ${b.length})`);
+      if (b.length === 1) {
+        const polys = b[0].geometry.type === 'Polygon' ? [b[0].geometry.coordinates] : b[0].geometry.coordinates;
+        let seamEdgeM = 0;
+        for (const poly of polys) {
+          for (const ring of poly) {
+            for (let i = 0; i + 1 < ring.length; i++) {
+              const p = ring[i], q = ring[i + 1];
+              const onSeam = Math.abs(p[0] - 101.681) <= 1e-7 && Math.abs(q[0] - 101.681) <= 1e-7;
+              if (!onSeam) continue;
+              const dx = (p[0] - q[0]) * 111049.3212;
+              const dy = (p[1] - q[1]) * 111195.0802;
+              seamEdgeM = Math.max(seamEdgeM, Math.sqrt(dx * dx + dy * dy));
+            }
+          }
+        }
+        expect(seamEdgeM <= 10, 'dissolve-stitch', `spliced 990001 must have no edge on the fixture seam line longer than 10 m (got ${seamEdgeM.toFixed(2)} m)`);
+      }
+      const counts = synthManifest.counts || {};
+      const dissolve = counts.dissolve || {};
+      expect(Number(dissolve.duplicatesRemoved) >= 2, 'dissolve-stitch', `synthetic manifest counts.dissolve.duplicatesRemoved must be at least 2 (exact plus containment, got ${dissolve.duplicatesRemoved})`);
+      expect(Number(dissolve.stitched) >= 1, 'dissolve-stitch', `synthetic manifest counts.dissolve.stitched must be at least 1 (got ${dissolve.stitched})`);
+      expect(Number(dissolve.residualSplits) >= 1, 'dissolve-stitch', `orphan road part must count in residualSplits (got ${dissolve.residualSplits})`);
+      expect(r.length === 1, 'dissolve-stitch', `osm_id 990002 must stay one road feature (got ${r.length})`);
+      if (r.length === 1) {
+        const parts = r[0].geometry.type === 'LineString' ? [r[0].geometry.coordinates] : r[0].geometry.coordinates;
+        const joined = parts.some((part) => part.length >= 5);
+        expect(joined, 'dissolve-stitch', 'road parts with endpoints about 1 m apart must chain into one joined line of at least 5 points');
+      }
+    } else {
+      expect(false, 'dissolve-stitch', 'synthetic pin missing — dissolve stitch assertions cannot run');
+    }
+    mark('dissolve-stitch', before);
+
     // Live pin resolution (shared by the remaining sections).
     const extractRoot = path.join(REPO, 'mods/putrajaya_test/extract');
     const active = readJsonSafe(path.join(extractRoot, 'active.json'));
