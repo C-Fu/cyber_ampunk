@@ -7,6 +7,7 @@
 // rounding is r2 for game-space coordinates.
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { toGame } = require('./geo/project.js');
 const { WIDTH_TABLE, widthForClass } = require('./geo/widths.js');
 
@@ -621,4 +622,351 @@ function pickSpawn(graph, world) {
   return spawn;
 }
 
-module.exports = { SNAP_TOL, buildGraph, pickSpawn };
+// ---- generate-world verb ----
+
+const USAGE = `usage: generate-world --from-pin --out <dir> | generate-world --center <lat,lon> --bbox <WxH> --out <dir>
+Features and water always come from the active pin; --from-pin takes origin and bbox defaults from the pin manifest, while explicit --center/--bbox override them (both required without --from-pin).
+Canonical deploy: node toolkit/index.js deploy mods/ampang builds/putrajaya_test --map putrajaya_test
+mods/putrajaya_test is a tree source, not a standalone modDir.
+Exit codes (via emitResult): 0 ok, 1 operation failure, 2 harness error.`;
+
+function fail(stage, error, extra) {
+  return { ok: false, verb: 'generate-world', stage, error, ...(extra || {}) };
+}
+function sha256Hex(data) {
+  return crypto.createHash('sha256').update(data).digest('hex');
+}
+function insideRepo(absPath) {
+  let base = REPO;
+  try { base = fs.realpathSync(REPO); } catch { /* keep lexical base */ }
+  let target = path.resolve(absPath);
+  try { target = fs.realpathSync(absPath); } catch { /* not yet created: lexical */ }
+  const rel = path.relative(base, target);
+  return !(rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel));
+}
+function waterPolysFromFeatures(features, origin) {
+  const polys = [];
+  for (const feature of features) {
+    if (!feature || typeof feature !== 'object') continue;
+    const props = feature.properties && typeof feature.properties === 'object' ? feature.properties : {};
+    if (props.kind !== 'water') continue;
+    const geom = feature.geometry;
+    if (!geom || typeof geom !== 'object' || !Array.isArray(geom.coordinates)) continue;
+    let rings = [];
+    if (geom.type === 'Polygon') rings = [geom.coordinates[0]];
+    else if (geom.type === 'MultiPolygon') {
+      for (const poly of geom.coordinates) if (Array.isArray(poly)) rings.push(poly[0]);
+    }
+    for (const ring of rings) {
+      if (!Array.isArray(ring)) continue;
+      const pts = [];
+      for (const c of ring) {
+        if (!Array.isArray(c) || c.length < 2 || !Number.isFinite(Number(c[0])) || !Number.isFinite(Number(c[1]))) continue;
+        const g = toGame(Number(c[0]), Number(c[1]), origin);
+        pts.push([r2(g[0]), r2(g[1])]);
+      }
+      if (pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) pts.pop();
+      if (pts.length >= 3) polys.push(pts);
+    }
+  }
+  return polys;
+}
+
+async function generateWorld(flags, pos) {
+  void pos;
+  const f = flags && typeof flags === 'object' ? flags : {};
+  const fromPin = f['from-pin'] === true;
+
+  const outRaw = typeof f.out === 'string' && f.out ? f.out : null;
+  if (!outRaw) return fail('args', 'generate-world requires --out <dir>');
+
+  let center = null;
+  if (f.center !== undefined) {
+    if (typeof f.center !== 'string') return fail('args', '--center requires a <lat,lon> value');
+    const parts = f.center.split(',');
+    const lat = parts.length === 2 ? Number(parts[0].trim()) : NaN;
+    const lon = parts.length === 2 ? Number(parts[1].trim()) : NaN;
+    if (parts.length !== 2 || !Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+      return fail('args', `invalid --center: ${f.center} (expected <lat,lon>)`);
+    }
+    center = { lat, lon };
+  }
+  let bboxW = null;
+  let bboxH = null;
+  if (f.bbox !== undefined) {
+    const m = typeof f.bbox === 'string' ? /^(\d+)x(\d+)$/.exec(f.bbox) : null;
+    if (!m) return fail('args', `invalid --bbox: ${f.bbox} (expected <WxH> metres)`);
+    bboxW = Number(m[1]);
+    bboxH = Number(m[2]);
+    if (!(bboxW > 0) || !(bboxH > 0)) return fail('args', `invalid --bbox: ${f.bbox} (expected positive <WxH> metres)`);
+  }
+  if (!fromPin && (!center || bboxW === null)) {
+    return fail('args', 'generate-world without --from-pin requires --center <lat,lon> and --bbox <WxH>');
+  }
+
+  const outAbs = path.resolve(outRaw);
+  const name = path.basename(outAbs);
+  if (!name || name === '.' || name === '..' || outAbs === path.resolve(REPO) || !insideRepo(outAbs)) {
+    return fail('args', `--out must resolve inside the repo: ${outRaw}`);
+  }
+  const parentAbs = path.dirname(outAbs);
+  const sidecarAbs = path.basename(parentAbs) === 'maps'
+    ? path.join(path.dirname(parentAbs), 'generation-record.json')
+    : path.join(parentAbs, 'generation-record.json');
+  if (!insideRepo(sidecarAbs)) {
+    return fail('args', `--out sidecar path must resolve inside the repo: ${outRaw}`);
+  }
+
+  // Feature source is ALWAYS the active pin (both flag modes); --from-pin
+  // only switches origin/bbox defaults to the pin manifest.
+  let pin;
+  let features;
+  let clippedRoadFeatures;
+  try {
+    pin = loadActivePin();
+    const fc = JSON.parse(fs.readFileSync(path.join(pin.pinDirAbs, 'features.geojson'), 'utf8'));
+    features = fc && typeof fc === 'object' && Array.isArray(fc.features) ? fc.features : fc;
+    if (!Array.isArray(features) || features.length === 0 || features.length > 1000000) {
+      return fail('pin', 'pin features.geojson shape sanity failed: features must be a non-empty array');
+    }
+    const census = pin.manifest && pin.manifest.counts ? pin.manifest.counts : null;
+    const clipped = census && census.clippedAtBboxEdge ? Number(census.clippedAtBboxEdge.roads) : NaN;
+    if (!Number.isFinite(clipped)) {
+      return fail('pin', 'pin manifest census counts.clippedAtBboxEdge.roads missing');
+    }
+    clippedRoadFeatures = clipped;
+    const mc = pin.manifest.center && typeof pin.manifest.center === 'object' ? pin.manifest.center : {};
+    const mb = pin.manifest.bboxM && typeof pin.manifest.bboxM === 'object' ? pin.manifest.bboxM : {};
+    const bb = pin.manifest.bbox && typeof pin.manifest.bbox === 'object' ? pin.manifest.bbox : {};
+    if (!Number.isFinite(Number(mc.lat)) || !Number.isFinite(Number(mc.lon)) ||
+        !Number.isFinite(Number(mb.w)) || !Number.isFinite(Number(mb.h)) ||
+        !Number.isFinite(Number(bb.west)) || !Number.isFinite(Number(bb.south)) ||
+        !Number.isFinite(Number(bb.east)) || !Number.isFinite(Number(bb.north))) {
+      return fail('pin', 'pin manifest center/bboxM/bbox missing or non-finite');
+    }
+  } catch (e) {
+    return fail('pin', String(e && e.message ? e.message : e));
+  }
+  const manifest = pin.manifest;
+  const effectiveCenter = center || { lat: Number(manifest.center.lat), lon: Number(manifest.center.lon) };
+  const effectiveW = bboxW !== null ? bboxW : Number(manifest.bboxM.w);
+  const effectiveH = bboxH !== null ? bboxH : Number(manifest.bboxM.h);
+  if (!(effectiveW > 0) || !(effectiveH > 0)) return fail('pin', 'effective bbox dimensions must be positive');
+  let origin;
+  try {
+    origin = center ? { lat0: center.lat, lon0: center.lon } : originOfManifest(manifest);
+  } catch (e) {
+    return fail('pin', String(e && e.message ? e.message : e));
+  }
+
+  let graph;
+  try {
+    graph = buildGraph(features, origin);
+  } catch (e) {
+    return fail('graph', String(e && e.message ? e.message : e));
+  }
+  const stats = graph.stats;
+  if (!(stats.roadFeatures >= 1) || !(stats.drivableFeatures >= 1) || !(stats.nodes > 0) || !(stats.edges > 0)) {
+    return fail('graph', `graph shape sanity failed: ${JSON.stringify({ roadFeatures: stats.roadFeatures, drivableFeatures: stats.drivableFeatures, nodes: stats.nodes, edges: stats.edges })}`);
+  }
+
+  const W = effectiveW;
+  const H = effectiveH;
+  const span = Math.max(W, H);
+  const worldBounds = { minX: -W / 2, maxX: W / 2, minZ: -H / 2, maxZ: H / 2 };
+  const textureBounds = { minX: -span / 2, maxX: span / 2, minZ: -span / 2, maxZ: span / 2 };
+  const waterPolys = waterPolysFromFeatures(features, origin);
+  const picked = pickSpawn(graph, { bounds: worldBounds, waterPolys, centre: [0, 0] });
+  if (!picked) return fail('spawn', 'spawn pick returned no candidate');
+
+  const map = {
+    version: 1,
+    name,
+    scale: 4,
+    image: [W / 4, H / 4],
+    bounds: worldBounds,
+    texture: {
+      url: 'landuse.png',
+      bounds: textureBounds,
+      size: 2048,
+      roadRange: 24,
+      landRange: 48,
+    },
+    minimap: { url: 'minimap.png', bounds: { minX: worldBounds.minX, maxX: worldBounds.maxX, minZ: worldBounds.minZ, maxZ: worldBounds.maxZ } },
+    groundY: -5.4,
+    waterY: -7.2,
+    spawn: { position: picked.position, yaw: picked.yaw, road: picked.road },
+    downtown: [0, 0],
+    nodes: graph.nodes,
+    roads: graph.edges.map((e) => ({ points: e.points, width: e.width, type: e.type, a: e.a, b: e.b })),
+    buildings: [],
+    towers: [],
+    fillers: [],
+    highways: [],
+    bridges: [],
+    seawalls: [],
+    guardrails: [],
+    lamps: [],
+    props: [],
+    wires: [],
+    signs: [],
+    screens: [],
+    landmarks: { assets: [], placements: [] },
+  };
+
+  let mapSchema;
+  try {
+    mapSchema = require('../../tools/schemas/map-schema.js').mapSchema;
+    mapSchema.parse(map);
+  } catch (e) {
+    return fail('schema', String(e && e.message ? e.message : e));
+  }
+
+  let splice;
+  try {
+    const pw = require('../../tools/patch-worlds.js');
+    const entryAbs = path.join(REPO, pw.BUNDLE);
+    const bytes = fs.readFileSync(entryAbs);
+    const text = bytes.toString('utf8');
+    splice = {
+      entry: pw.BUNDLE,
+      patched: text.includes(pw.MARK),
+      sha256: sha256Hex(bytes),
+    };
+  } catch (e) {
+    return fail('pin', `splice entry read failed: ${String(e && e.message ? e.message : e)}`);
+  }
+
+  const bridgeRoads = [];
+  for (let i = 0; i < graph.edges.length; i++) {
+    if (graph.edges[i].brunnel === 'bridge') bridgeRoads.push(i);
+  }
+
+  const tmpAbs = path.join(parentAbs, `.${name}.tmp-${process.pid}`);
+  const sidecarTmpAbs = `${sidecarAbs}.tmp-${process.pid}`;
+  let backupAbs = null;
+  try {
+    fs.mkdirSync(parentAbs, { recursive: true });
+    fs.rmSync(tmpAbs, { recursive: true, force: true });
+    fs.mkdirSync(tmpAbs, { recursive: true });
+    fs.writeFileSync(path.join(tmpAbs, 'map.json'), JSON.stringify(map, null, 2) + '\n', 'utf8');
+    const render = require('../../tools/generate-minimap.js').render;
+    const origLog = console.log;
+    try {
+      console.log = () => {};
+      await render(map, tmpAbs, {
+        waterPolys,
+        park: null,
+        landmarkAprons: false,
+        bridgeRoads,
+        junctionDiscs: true,
+      });
+    } finally {
+      console.log = origLog;
+    }
+    const outputsSha256 = {
+      'map.json': sha256Hex(fs.readFileSync(path.join(tmpAbs, 'map.json'))),
+      'landuse.png': sha256Hex(fs.readFileSync(path.join(tmpAbs, 'landuse.png'))),
+      'minimap.png': sha256Hex(fs.readFileSync(path.join(tmpAbs, 'minimap.png'))),
+    };
+    const sidecar = {
+      pin: {
+        activeJsonPath: pin.activeJsonPath,
+        pinDir: pin.pinDir,
+        source: typeof manifest.source === 'string' ? manifest.source : null,
+        centre: { lat: Number(manifest.center.lat), lon: Number(manifest.center.lon) },
+        bbox: {
+          west: Number(manifest.bbox.west),
+          south: Number(manifest.bbox.south),
+          east: Number(manifest.bbox.east),
+          north: Number(manifest.bbox.north),
+        },
+        bboxM: { w: Number(manifest.bboxM.w), h: Number(manifest.bboxM.h) },
+        origin: { lat0: originOfManifest(manifest).lat0, lon0: originOfManifest(manifest).lon0 },
+      },
+      params: {
+        center: { lat: effectiveCenter.lat, lon: effectiveCenter.lon },
+        bboxW: effectiveW,
+        bboxH: effectiveH,
+        out: relPosix(outAbs),
+        name,
+      },
+      counts: {
+        roadFeatures: stats.roadFeatures,
+        drivableFeatures: stats.drivableFeatures,
+        tunnelFeaturesDropped: stats.tunnelFeaturesDropped,
+        tunnelDrivablePartsDropped: stats.tunnelDrivablePartsDropped,
+        bridgeFeatures: stats.bridgeFeatures,
+        bridgeEdges: stats.bridgeEdges,
+        clippedRoadFeatures,
+        layerNegKeptFeatures: stats.layerNegKeptFeatures,
+        closedParts: stats.closedParts,
+        sameLayerCrossingsSplit: stats.sameLayerCrossingsSplit,
+        gradeSeparatedCrossingsNotSplit: stats.gradeSeparatedCrossingsNotSplit,
+      },
+      graph: {
+        nodes: stats.nodes,
+        edges: stats.edges,
+        components: stats.components,
+        largestComponentNodes: stats.largestComponentNodes,
+        degree0Nodes: stats.degree0Nodes,
+        selfLoops: stats.selfLoops,
+        onewayEdges: stats.onewayEdges,
+      },
+      spawn: {
+        osm_id: picked.osm_id,
+        position: picked.position,
+        yaw: picked.yaw,
+        road: picked.road,
+        lengthM: picked.lengthM,
+        straightness: picked.straightness,
+        distCentreM: picked.distCentreM,
+      },
+      outputsSha256,
+      splice,
+      still: { file: 'title/putrajaya_test-still.webp', source: null },
+    };
+    fs.mkdirSync(path.dirname(sidecarAbs), { recursive: true });
+    fs.writeFileSync(sidecarTmpAbs, JSON.stringify(sidecar, null, 2) + '\n', 'utf8');
+
+    if (fs.existsSync(outAbs)) {
+      backupAbs = `${outAbs}.old-${process.pid}`;
+      fs.rmSync(backupAbs, { recursive: true, force: true });
+      fs.renameSync(outAbs, backupAbs);
+    }
+    try {
+      fs.renameSync(tmpAbs, outAbs);
+    } catch (e) {
+      if (backupAbs && fs.existsSync(backupAbs) && !fs.existsSync(outAbs)) {
+        try { fs.renameSync(backupAbs, outAbs); backupAbs = null; } catch { /* keep backup path in error */ }
+      }
+      throw e;
+    }
+    fs.renameSync(sidecarTmpAbs, sidecarAbs);
+    if (backupAbs) {
+      fs.rmSync(backupAbs, { recursive: true, force: true });
+      backupAbs = null;
+    }
+    return {
+      ok: true,
+      verb: 'generate-world',
+      out: relPosix(outAbs),
+      name,
+      sidecar: relPosix(sidecarAbs),
+      counts: sidecar.counts,
+      graph: sidecar.graph,
+      spawn: sidecar.spawn,
+      outputsSha256,
+    };
+  } catch (e) {
+    return fail('write', String(e && e.message ? e.message : e));
+  } finally {
+    try { fs.rmSync(tmpAbs, { recursive: true, force: true }); } catch { /* best effort */ }
+    try { if (fs.existsSync(sidecarTmpAbs)) fs.unlinkSync(sidecarTmpAbs); } catch { /* best effort */ }
+    if (backupAbs && fs.existsSync(backupAbs) && !fs.existsSync(outAbs)) {
+      try { fs.renameSync(backupAbs, outAbs); } catch { /* best effort */ }
+    }
+  }
+}
+
+module.exports = { SNAP_TOL, buildGraph, pickSpawn, generateWorld, USAGE };

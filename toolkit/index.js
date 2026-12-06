@@ -73,6 +73,15 @@ verbs['forma-build'].usage = FORMA_BUILD_USAGE;
 verbs['bake-extract'] = (args) => bakeExtract(args.flags, args.pos);
 verbs['bake-extract'].usage = BAKE_USAGE;
 
+const { generateWorld, USAGE: GENERATE_WORLD_USAGE } = require('./lib/generate-world.js');
+// generate-world: its pin-defaults flag stays BOOLEAN (never added to
+// FLAGS_WITH_VALUE, like --force-pbf above): a bare pin-defaults flag
+// followed by --out must parse true, whereas a value-flagged pin-defaults
+// flag followed by --out would error in splitArgs. The center/bbox/out
+// value flags are already registered above; do not duplicate them.
+verbs['generate-world'] = (args) => generateWorld(args.flags, args.pos);
+verbs['generate-world'].usage = GENERATE_WORLD_USAGE;
+
 verbs.doctor = () => doctor();
 verbs.lintglb = (args) => {
   if (args.flags.selftest) {
