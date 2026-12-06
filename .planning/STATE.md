@@ -4,13 +4,13 @@ milestone: v2.1
 milestone_name: Putrajaya Test World
 status: executing
 last_updated: "2026-12-06T15:02:53.073Z"
-last_activity: 2026-12-06 -- Phase 15 planning complete
+last_activity: 2026-12-06 -- Phase 15 complete (verified passed; code review fixes applied; UI audit advisory 18/24 non-blocking)
 progress:
   total_phases: 5
-  completed_phases: 1
+  completed_phases: 2
   total_plans: 10
-  completed_plans: 5
-  percent: 50
+  completed_plans: 10
+  percent: 40
 ---
 
 # Project State
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-03)
 
 **Core value:** Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the captured game build — the map must load and be playable in the existing game without rebuilding it; map/content changes stay data-driven (exceptions are guarded, revertible overlay-entry splices only: the D-16 train animator and the v2.1 world-routing splice; the capture stays byte-pristine).
-**Current focus:** v2.1 "Putrajaya Test World" — Phase 14 complete (pinned PBF extract, geo module, census-locked heights/widths; verified passed). Phase 15 (Offline MapLibre Viewer) is next.
+**Current focus:** v2.1 "Putrajaya Test World" — Phase 15 complete (offline MapLibre viewer over the fresh pin; verified passed). Phase 16 (Generator Roads, Spawn & Three-World Routing) is next.
 
 ## Current Position
 
-Phase: 15 — Offline MapLibre Viewer (not started)
+Phase: 16 — Generator Roads, Spawn & Three-World Routing (not started)
 Plan: —
-Status: Ready to execute
-Last activity: 2026-12-06 -- Phase 15 planning complete
+Status: Ready to discuss
+Last activity: 2026-12-06 -- Phase 15 complete (verified passed; code review fixes applied; UI audit advisory 18/24 non-blocking)
 
 ## Performance Metrics
 
