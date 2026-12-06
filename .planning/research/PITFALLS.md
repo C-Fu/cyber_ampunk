@@ -1,454 +1,530 @@
-# Pitfalls Research
+# Domain Pitfalls — v2.1 Putrajaya Test World (baked vector-tile world in the captured build)
 
-**Domain:** Adding title-first boot + in-place world selection (no reload), swapping Blender for forma as the GLB authoring tool, and densifying the existing Ampang city-kit map — inside a **captured, minified Three.js/WebGPU game** loaded through a **stateful static server**.
-**Researched:** 2026-12-03
-**Milestone:** v2.0 (continues from v1.1 Phase 9)
-**Confidence:** HIGH (bundle behavior, serve router, verify harness and the mod overlay were read directly). forma export capabilities: MEDIUM (verified against upstream README; not yet exercised in-repo).
+**Domain:** Adding a tile-built world (`?map=putrajaya_test`) to the existing captured Three.js/WebGPU game — baked Putrajaya vector extract (2400×2000 m at Putra Mosque), MapLibre viewer with plain extruded polygons, generator verb → drivable game world — inside a system whose bundle, kit, server, and verify gate were built for exactly two worlds (metro, ampang).
+**Researched:** 2026-12-06
+**Milestone:** v2.1 (continues v2.0, Phases 10–13)
+**Confidence:** HIGH on system-integration pitfalls (bundle, deploy, serve, kit, and gate code read directly — file:line cited). MEDIUM on external schema facts (OpenMapTiles/MapLibre official docs). LOW on Putrajaya-specific OSM coverage (height-tag sparsity per precinct is *expected* per milestone context but **unmeasured** — Phase 14 must measure the pinned extract before any height policy is locked).
 
-> All bundle claims below are cited as `index-BF0aHqAk.js` offset context and deobfuscated line refs from `docs/engine/map-city-kit.md`. The bundle is the ground truth — treat these as the contract the mod must satisfy.
+> Suggested v2.1 phase shape used for assignment below (roadmap has not numbered them yet; names are the contract, numbers are the natural sequence after Phase 13): **P14 Baked extract & provenance · P15 MapLibre viewer · P16 Generator verb + world routing · P17 Three-world gate & perf proof.**
 
 ---
 
-## Pre-read: how this system is actually wired (so the pitfalls make sense)
+## Pre-read: how this system is actually wired (measured, not assumed)
 
-These facts drive every pitfall below. They were confirmed by reading the code, not assumed:
+These facts drive every pitfall below. Verified by reading this repo's code on 2026-12-06:
 
-| Fact | Where | Why it matters |
+| Fact | Evidence | Why it matters for v2.1 |
 |---|---|---|
-| Map path `Rm` is computed **once at module-eval** from `?map=` (`"ampang" ? "/maps/ampang/" : "/maps/metro/"`). | `index-BF0aHqAk.js` ~off 1285885 | You cannot change the world by mutating a variable later; `Rm` is frozen. An in-place switch either reloads with `?map=` or re-runs the whole `zX()` city builder against the same `Rm`. |
-| **There is no server-side `/maps/ampang/`.** The only map directory in the capture is `/maps/metro/`. | overlay ships `maps/ampang/` only as content; capture has only `maps/metro/` | In the real game (no router), `/maps/ampang/` 404s — this is why the router exists. It also means the capture's `maps/metro/map.json` should normally be the **metro** map, not ampang. |
-| `chooseWorld(w)` does `location.href` only when `w !== cur`, where `cur` is read from `?map=`. Otherwise it calls the boot continuation **in place**. | `chooseWorld` ~off 1675803 | The "no reload" goal is partly already reachable: if the chosen world equals the URL's world, no reload happens. The bug is that on a fresh `/?` the world is "metro", so picking AMPANG always reloads. |
-| The city builder `zX()` is called **once** from `mJ()` (on boot). The intro `iie().run()` calls `H.run()` → `tie().onStart` — the 3D world already exists by the time buttons enable. | `mJ` / `iie` ~off 1677514 | This is the double-boot / "title re-mount" trap. The world is **loaded before** the title; "title-first" means moving this ordering, not just hiding a button. |
-| `cityApi.dispose()` exists and tears down every instancer **and** `root.removeFromParent()`. | `cityApi` dispose ~off 69860+ (`A.dispose(),g.dispose(),…,a.removeFromParent()`) | A clean in-place world swap is possible **only** if you dispose the old `cityApi`, drop its colliders, and re-run `zX()`. Skipping any teardown leaks GPU + CPU state. |
-| The intro is **rain-glass + gsap timeline**, letters are split into `<span>`s, and a keydown/Enter handler is registered with `capture:true` on `window`. `destroy()` removes listeners. | `tie()` / `chooseWorld` | Re-mounting the intro without `destroy()` stacks Enter handlers → one keypress fires multiple world selections. |
-| Audio resume is wired to **the click/Enter on the world button**: `(x=Tu.getContext()).resume()` inside the keydown handler. | `chooseWorld` click handler | If you replace the intro's button flow, you can lose the only user-gesture that unlocks WebAudio. |
-| `mods/ampang/overlay/maps/metro/map.json` has `"name": "ampang"` (byte-identical to `maps/ampang/map.json`). | overlay files | **This is the literal root cause of "wrong content after reload" in the verify harness** — see Pitfall 2. |
-| `toolkit verify` derives `expectedMapName` from `dir/maps/metro/map.json`, then **clicks** the `button.intro-button[data-world]` and **requires** `enteredWorld`. | `toolkit/lib/verify.js:57-79, 174-290` | Once the title no longer auto-boots a world, this harness **cannot pass** unless it learns a new entry step. |
-| `serve.js` keeps `activeMap` as a **module-level `let`**; every request with `?map=metro|ampang` mutates it. | `toolkit/lib/serve.js:40-50` | Process-global mutable state → last-writer-wins on the path rewrite, even when two browser tabs disagree. |
-| forma exports **glTF 2.0 Y-up GLB with PBR + LSCM/triplanar UVs; no Draco, no KTX2, no meshopt, no `EXT_meshopt_compression`/`KHR_mesh_quantization`.** | forma README (github wrong-nebula/forma) | The game's kit merge contract + `lintglb` require meshopt + quantization extensions. forma output is the *input*, not the deliverable. |
+| The bundle fetches **only `/maps/metro/`** — `const Rm="/maps/metro/"` is frozen at module-eval, in both the capture and the overlay bundle. There is no `/maps/<world>/` dynamic fetch and no world registry in the bundle. | `mods/ampang/overlay/index-BF0aHqAk.js` (`const Rm="/maps/metro/"`); `docs/engine/map-city-kit.md` §2 | "Alongside metro/ampang" cannot mean three worlds in one build by data alone (Pitfall 1). |
+| Ampang works today because the **ampang-base build serves Ampang data under the `maps/metro/` tree** (`name:"ampang"`), not because the bundle routes by `?map=`. `verify builds/ampang --map-name metro` correctly FAILs (D-17). | `toolkit/lib/deploy.js:246-300` (`deployAmpangBase`, wholesale maps/ replacement); `.planning/STATE.md` D-17 | The v2.0 "wrong content" bug class is one mislabelled tree away from recurring with a third world. |
+| The city kit is a **global singleton per build**: `Cp="/models/game/city/"` → one `kit.glb` + one `kit.json` for every world in that build. | `docs/engine/map-city-kit.md` §3 | A Putrajaya kit written over the shared kit breaks Ampang (and vice-versa) in any co-resident build (Pitfall 2). |
+| Buildings/towers/props placements are **stride-5 `[assetIdx, x, z, rotY, scale]` with uniform scalar scale**; the instancer reads `geometries[0]` only (one primitive per node); `assetIdx` is an **array index** into `kit.json buildings[]/towers[]`, so renumbering entries silently repoints every existing placement. | `docs/engine/map-city-kit.md` §4–5; `mods/ampang/overlay/models/game/city/kit.json:1103ff` | Thousands of unique OSM footprints/heights do not fit this contract naively (Pitfall 8). |
+| `fillers` are stride-7 `[x, z, yaw, width, depth, height, seed]` — the engine's **only per-instance w/d/h box path** (`Ij` blocks). | `map-city-kit.md` §4 table; `tools/generate-map.js` §4 | The natural home for extruded OSM buildings may be `fillers`, not kit buildings — a Phase 16 design decision, not an assumption. |
+| Colliders come from `kit.json hull` boxes (`collectColliders()` = buildings + towers + landmarks + blocks + props), **not** from GLB geometry. | `map-city-kit.md` §5, §7 | A building that renders correctly can still be non-collidable or collide as the wrong box (Pitfalls 8, 13). |
+| World allowlist `WORLDS = [metro, ampang]` is **duplicated in four places**, plus regexes. | `toolkit/lib/deploy.js:23`, `toolkit/lib/serve.js:216`, `toolkit/lib/verify.js:26,47`, `toolkit/lib/serve-contract.js:15` (+ `/maps/(metro\|ampang)/` regexes) | Adding a title button without touching all four = serve 400 / verify reject / silent metro fallback (Pitfalls 1, 12). |
+| Map contract: `bounds −1200..1200 × −1000..1000`, `texture.bounds` z-range differs (−1200..1200), `scale:4`, `image:[600,500]`, `groundY:-5.4`, `waterY:-7.2`, `spawn{position,yaw,road}`, `roads[] {points,width,type,a,b}` with `type ∈ {street,avenue,boulevard,runway}`, nodes `[x,z,w]`. | `mods/ampang/overlay/maps/ampang/map.json:1`; `tools/generate-map.js:11-16,218-255` | North is −z (spawn z=−250 facing KLCC at z=−500, yaw π). Any lon/lat→x/z transform must reproduce this (Pitfall 4). |
+| `lintglb` enforces the kit contract: names `bld_/twr_/sign_…(_lod[12])`, ≤3 LODs non-increasing, ≤1 material, `EXT_meshopt_compression` + `KHR_mesh_quantization`, LOD0 ≤ 2×27680 tris. | `toolkit/lib/lintglb.js:8-12` | Raw extruded-building GLB fails lint for ≥4 independent reasons (Pitfall 8). |
+| House law (v2.0): **measured-not-declared gates** — fail-closed probes with negative fixtures on every marker; declared PASSes hid broken builds repeatedly. | `.planning/PROJECT.md` Key Decisions; `tools/run-verify-gate.js` (11-row, two-world) | Every v2.1 gate marker needs its negative fixture designed in, not bolted on (Pitfall 12). |
+| `generate-map.js` reads kit sizes from `captures/live/models/game/city/kit.json` and hardcodes Ampang geometry throughout. | `tools/generate-map.js:261` | Copying it as the Putrajaya generator template inherits Ampang assumptions silently (Pitfalls 8, 14). |
 
 ---
 
 ## Critical Pitfalls
 
-### Pitfall 1: Treating "title-first" as "hide the button" instead of "defer boot"
+### Pitfall 1: "Alongside metro/ampang" is impossible by data alone — the frozen `/maps/metro/` path and the four duplicated allowlists
 
 **What goes wrong:**
-The team adds a CSS/HTML title overlay that covers the canvas, but the city still boots underneath it. Result: the title screen still pays the full `zX()` cost (kit.glb download, all KTX2, instancer build, `[metro]` log, shader prewarm), the WebGPU device is still created before the player picks, and memory/perf budget for the title is unchanged. Worse, because `mJ()` already ran, `cityApi` is live when the player "chooses" — and any attempt to swap it later is a live-world teardown, not a cold boot.
+The team adds `maps/putrajaya_test/map.json`, a PUTRAJAYA_TEST title button, and a generator — and the game still loads metro (or Ampang) content, or serve answers `400 bad world: putrajaya_test`. Worse variant: it "works" in the one build the developer eyeballed while the gate silently verified the wrong world, exactly the v2.0 name/content-inversion bug (Pitfall 2 of v2.0 research) wearing a third-world costume.
 
-**Why it happens:**
-The intro overlay (`tie()`/`iie`) is *part of the boot pipeline* — `iie.run()` is called at the very end of `mJ`'s continuation (`await H.run()` after `q.startLoop()`). Developers see "intro appears late (~6.7s)" and assume it's a first-paint title, so they style it rather than re-ordering the pipeline. The canvas is created early by the renderer; the title merely sits on top.
+**Why it happens (system-specific):**
+- Bundle: `Rm="/maps/metro/"` is a compile-time constant (`mods/ampang/overlay/index-BF0aHqAk.js`). `?map=` is read by the *overlay shell* (`history.replaceState('?map=<w>&nointro')`, `mods/ampang/overlay/index.html:790`) and by serve's whitelist — but the bundle's asset fetches never interpolate it. In the ampang-base build this works only because Ampang data physically occupies the `maps/metro/` tree (`toolkit/lib/deploy.js:286-289` wholesale replacement).
+- Serve: `toolkit/lib/serve.js:306-312` rejects any document `?map=` outside `{metro, ampang}` with 400 — before any file logic.
+- Deploy: `WORLDS` (`deploy.js:23`) rejects `--map putrajaya_test`; `deployAmpangBase` hardcodes the ampang tree/name checks (`deploy.js:270-278`).
+- Verify: `--map-name putrajaya_test` is rejected at `verify.js:1561-1562`; `DIRECT_URL_WORLDS` and serve-contract regexes only know metro|ampang.
+- Even if all four allowlists are extended, the bundle still fetches `/maps/metro/map.json` — so a three-world build serves whichever world's data sits in the metro tree three times, with three different `name:` fields fighting the gate.
 
-**How to avoid:**
-- Define "title-first" *behaviorally*: at title time, **no** `createRenderContext("webgpu")`, **no** fetch of `map.json`/`kit.glb`/`*.ktx2`, **no** `[metro]` console line. These must be page-load-time assertions, not screenshots.
-- Because the bundle is minified and `mJ` is monolithic, the practical lever is **`?nointro` + `Xi.cityMode` gating** or a **minimal, documented, guarded patch** that splits "create renderer + run intro" from "load world". Treat that patch as a first-class deliverable with a hash pin (see Pitfall 8) — do not stitch CSS over the boot.
-- Keep a static HTML title (in `index.html` `<body>`, before the module script tag) as the *guaranteed* first paint, then let JS mount the interactive layer. The capture's `index.html` currently has only a `<noscript>` — this is your safe insertion point.
+**The three honest shapes (pick one explicitly in Phase 16 — do not drift into one):**
+- **(a) Per-world builds (mirrors ampang-base, zero bundle patch):** a `putrajaya_test` build = capture + Putrajaya content under `maps/metro/` (its `name:"putrajaya_test"`), own kit, own shell button set. "Alongside" means alongside in `builds/`, not in one build. Gate proves each build separately. This matches how metro/ampang actually coexist today.
+- **(b) Serve-time routing:** stateless serve rewrites `/maps/metro/*` → `/maps/<world>/*` — but asset requests carry no `?map=` (the fetch is a bare path), so the world would have to ride a cookie/session set on the document request — reintroducing exactly the cross-tab race v2.0 deleted (`activeMap`). Only acceptable with per-session isolation proven by a two-tab negative fixture.
+- **(c) Guarded `Rm` splice** (like D-16): makes the path derive from `?map=`. The milestone explicitly says **no bundle patching** — choosing (c) is a scope decision that must be recorded, with `--check`/`--revert` and a kill path, not smuggled in.
+
+**Prevention:**
+- Phase 16 *first task* is a routing spike that measures, on the unmodified overlay bundle + serve: does `?map=putrajaya_test` reach `/maps/putrajaya_test/map.json`? (Expected answer today: **no** — 400 from serve, then metro-tree fetch.) Record the result in the phase file; the build-shape decision (a/b/c) follows from measured evidence.
+- Single-source the world allowlist: replace the four duplicated `WORLDS` literals with one shared constant consumed by deploy/serve/verify/serve-contract, and a test that fails if any file still hardcodes a divergent list.
+- Whatever shape is chosen, the gate asserts **served `map.json.name` == directory/world == URL world** for putrajaya_test (the v2.0 two-way closure, extended to three worlds), with negative fixtures: putrajaya data under the metro tree must FAIL the putrajaya row and vice-versa.
 
 **Warning signs:**
-- Network panel at `/` shows `/models/game/city/kit.glb`, `plaster_*.ktx2`, `map.json` **before** any button click.
-- `[metro]` appears in console before the title is interactive.
-- Title screenshot renders fine but `performance.memory` / GPU memory is already high.
+- Title button works, screenshot shows metro/Ampang skyline behind a PUTRAJAYA_TEST label.
+- `400 bad world: putrajaya_test` in the serve log / network panel.
+- Gate row PASSes while `observedMapPath` is `/maps/metro/map.json` with `name:"putrajaya_test"` served from the ampang-base tree.
 
-**Phase to address:** Phase 10 (title-first bootstrap). Re-assert in Phase 13 verify.
+**Phase to address:** P16 (routing spike + build-shape decision, before generator work); allowlist single-sourcing in P16, gate proof in P17.
 
 ---
 
-### Pitfall 2: "Wrong content after reload" mis-diagnosed as a cache bug (it's a naming + global-state bug)
+### Pitfall 2: One global kit per build — a Putrajaya `kit.glb` silently breaks Ampang (and palette/index renumbering repoints every placement)
 
 **What goes wrong:**
-This is the flagship symptom. After selecting a world, the page reloads/relaunches and shows the wrong map — sometimes metro content behind an ampang label, sometimes vice-versa, sometimes deterministically wrong. Teams reach for cache-busting and PWA clearing, but `serve.js` already sends `Cache-Control: no-store`. The real causes are two, compounded:
-
-1. **Metadata lying:** `mods/ampang/overlay/maps/metro/map.json` is byte-identical to `maps/ampang/map.json` and has `"name": "ampang"`. So the capture's canonical `/maps/metro/` now *serves an ampang map under a metro path*. Verify reads `dir/maps/metro/map.json` for `expectedMapName` → gets `"ampang"`; the game fetches `/maps/metro/map.json` → also `"ampang"` → `mapNameMatches` *passes* while the **semantics are inverted**.
-
-2. **Shared mutable `activeMap`:** `serve.js` `let activeMap='metro'` is process-global. `?map=metro` on one request and `?map=ampang` on the next (two tabs, a retry, the asset prefetcher, or the document reload racing an in-flight asset request) flip the rewrite for *subsequent* requests. The document HTML itself is never swapped (only `/maps/metro/*` paths), so a page whose `?map=metro` can load *ampang* `map.json` if `activeMap` was set to `ampang` by an earlier/parallel request. This is a textbook last-writer-wins race on a mutable global.
+The generator emits a fresh `kit.glb`/`kit.json` for Putrajaya footprints and deploys it over `models/game/city/`. Ampang buildings vanish, render as wrong geometry, or take wrong colliders — because placements are bare integer indices into `buildings[]`/`towers[]` and a regenerated kit renumbers them. Palette rows are likewise index-addressed (`_MATID` VEC4 x = row); reordering the palette recolors the entire Ampang skyline without touching a single placement file.
 
 **Why it happens:**
-The router was built to "swap world content under the hardcoded `/maps/metro/` path", so the author copied ampang content into `maps/metro/` for convenience — but left the `name` field as `"ampang"`. Combined with a process-global `activeMap`, the served *name* and the served *content* can disagree, and the harness only checks name == name.
+`Cp="/models/game/city/"` is a constant — one kit serves all worlds in a build. The v2.0 pipeline (`merge-into-kit.js`, `forma-build`) treats kit entries as additive and name-keyed precisely because of this; a tile generator written fresh will naturally emit a standalone kit and renumber.
 
 **How to avoid:**
-- **Make map identity explicit and consistent.** Capture `maps/metro/map.json` must stay `"name":"metro"`. Ampangs live only in `maps/ampang/map.json` with `"name":"ampang"`. Do not duplicate content across paths to "make it work".
-- **Remove the process-global.** Derive the active world **per request** from `?map=` (or a per-session cookie/header), or make `activeMap` per-browser-session by setting a `Set-Cookie: world=…` on the document request and reading it for asset requests. Never let two tabs share one `let`.
-- **Add a regression assertion** in verify: the served `map.json.name` must equal the URL's intended world *and* the path it was served from (`/maps/<world>/map.json`). Store both `observedMapName` and `observedMapPath` (verify already captures `observedMapPath` but does not assert it — make it assert).
+- Decide in P16 which of these Putrajaya buildings are: (i) `fillers` (no kit entry at all — stride-7 boxes, engine-generated geometry), (ii) new *additive* kit entries appended under namespaced names (`bld_pt_*`) with existing indices/palette rows byte-preserved, or (iii) a per-world build with its own kit (Pitfall 1 shape (a)). Never a wholesale kit replacement in a shared build.
+- Add a pack-time closure check (generalize the v2.0 two-way kit closure): every pre-existing entry's `(index, name, palette row, hull)` is unchanged; every placement index in every shipped `map.json` resolves; every `landmarks.assets` name resolves.
+- `lintglb` on the final kit, not on an intermediate GLB — the shipped artifact is the contract.
 
 **Warning signs:**
-- `mapNameMatches` is green yet the visible map is wrong.
-- Two tabs with different `?map=` show cross-contaminated geometry.
-- Flip-flopping map on rapid reload.
+- Ampang screenshot after a Putrajaya deploy shows missing/wrong buildings or swapped colors.
+- `kit.json` diff touches lines before the first `bld_pt_*` entry.
+- `[metro]` boot log counts drop vs the recorded Ampang baseline (886 buildings baseline, v2.0).
 
-**Phase to address:** Phase 11 (deterministic map content). The `activeMap` refactor belongs there; the naming fix can ship almost immediately (Phase 10 hygiene).
+**Phase to address:** P16 (design + closure check), regression-verified P17 (full Ampang rows must stay green).
 
 ---
 
-### Pitfall 3: Naïve in-place `zX()` re-run → double boot, leaked GPU objects, duplicate `[metro]`, stuck Overlay
+### Pitfall 3: Sparse/missing Putrajaya building heights + a fallback policy that diverges between viewer and game
 
 **What goes wrong:**
-To avoid `location.href`, the team calls the city builder again (`zX()`) and adds the new `cityApi.root` to the scene without disposing the old one. Symptoms: two cities rendered (z-fighting/overlap), doubled draw calls, bodies from the old map still in the Rapier world (car falls through or hits invisible walls), the old `[metro]` instancers still `update()`-ing every frame, and GPU memory climbing on each switch until `device.lost`.
+Putrajaya is a planned administrative city: large institutional footprints, many mapped as bare `building=yes`/`building=government` polygons with **no `height` and no `building:levels`** (the milestone brief itself flags "sparse height tags expected"). Copy the MapLibre 3D-buildings example and the viewer extrudes everything at the OpenMapTiles fallback (5 m) — a flat carpet. Generate the game world with a *different* default (say 12 m) and the "preview" no longer previews anything; players discover the skyline only in-game. Or the opposite: viewer uses `render_height`, game uses raw OSM `height` only, and every levels-only building collapses to default in-game.
+
+**Verified baseline (MEDIUM confidence, official schema):** OpenMapTiles computes `render_height` as: `height` if present, else `building:levels × 3.66 m`, else **5 m**; `render_min_height` likewise from `min_height`/`building:min_level` (openmaptiles.org schema; building ETL SQL). OSM-wide, levels coverage is partial at best (global studies put typical completeness well under half of buildings; Malaysia/Putrajaya-specific coverage is **unmeasured — LOW** until P14 counts it).
 
 **Why it happens:**
-The boot is a one-shot monolith (`mJ`). `zX()` is not written to be idempotent. The *only* correct teardown is `cityApi.dispose()` (which calls every sub-disposer and `root.removeFromParent()`), plus removing the collider proxies (`GX` builds `city-collision-proxy`; `pJ` bundles city + bounds + car colliders). Skipping either leaves the physics world or the render tree stale. `Rm` is also module-frozen, so "load a different world" still fetches the *same* path — you get the same two problems back-to-back.
+Raw OSM heights are strings with junk values (`height=18`, `height=18 m`, ranges, `building:levels=yes`, fractional pseudo-levels like `1.5` meaning "low height" in some imports). Parsers that silently coerce produce 0 m, NaN, or 3000 m towers. `building:part` features carry their own heights and `min_height` (a part floating above ground, e.g. a skybridge or elevated mosque annex); a resolver that reads only the outline's tags gets both height *and* base wrong.
 
 **How to avoid:**
-- Implement a single, well-ordered **`swapWorld(world)`** that mirrors the boot order in reverse:
-  1. `oldCityApi.dispose()` → 2. remove old collider proxies (`city-collision-proxy`, bounds collider, car collider) from Rapier → 3. `oldCityApi.root.removeFromParent()` (dispose already does this; verify the parent) → 4. reset spawn/player to the new `map.spawn` → 5. `zX()` fresh → 6. re-bind instancers into `q.startLoop()` world reference (the loop closed over `a` = world; confirm it reads the live reference) → 7. re-run shader warmup (see Pitfall 6).
-- Because `Rm` is frozen and there is no `/maps/ampang/` on the real site, decide **explicitly** between: (a) **reload-with-`?map=`** as the supported path (simplest, matches existing bundle logic — and is *not* a bug if the title doesn't re-run), or (b) a **guarded patch** that makes `Rm` a live getter and re-runs the builder. Do **not** half-do (b) — a partial in-place swap is the worst outcome.
-- Persist the chosen world (localStorage or URL) so a reload lands on the same world deterministically (defeats Pitfall 2's reload mismatch).
+- **One height resolver, shared by viewer and generator**, as a single toolkit module with an explicit precedence: `height` (parsed metres, unit/range junk quarantined with counts) → `building:levels × storey` + `roof:levels × storey` → `building:part` heights where present → **documented default**. Record per-building provenance (`source: height|levels|part|default`) in the baked extract.
+- **Storey height is a measured local decision, not a copy-paste constant:** P14 must compute the median m/level from Putrajaya buildings carrying *both* tags (if too few have both, say so and pick 3.3–3.66 m explicitly as an assumption). The OpenMapTiles 3.66 m and the OSM-wiki 3 m defaults differ by 22% skyline-wide.
+- **Default policy must be footprint-aware or honestly flat:** a single 5 m default makes Putrajaya's ministry blocks (footprints of 100 m+) absurdly squat next to 5 m houses — all identical. Options, in order of honesty: (a) default by building class (`building=government/office/school/hospital…` taller), (b) default scaled mildly by footprint area with clamps, (c) flat default *declared in the phase file* with the resulting %default statistic published. What is not acceptable is an unrecorded accident of whichever example was copied.
+- Clamp absurd values (the OMT ETL itself guards `height < 3000`), treat `render_min_height > 0` parts explicitly (ground the box at `min_height` in the viewer; in-game, ground at `groundY` and note the divergence, or drop floating parts with a count).
+- P14 exit artifact: a coverage table for the pinned bbox — building count and % by height source, % `building:part`, % multipolygon. **If %default exceeds ~70%, the milestone's "OSM heights w/ fallback" requirement is really "fallback with OSM garnish" — surface that in requirements, don't bury it.**
 
 **Warning signs:**
-- `[metro]` logs appear more than once per page session.
-- Draw-call count (Overlay/Renderer info) roughly doubles after a switch.
-- Two `city-collision-proxy` meshes exist.
-- `device.lost` after a few switches.
+- Uniform 5 m skyline in viewer screenshots; Putra Mosque and ministry blocks indistinguishable from terrace houses.
+- Viewer and game screenshots show different relative heights for the same block.
+- Extractor log shows parser-rejected height strings counted as 0 without quarantine counts.
 
-**Phase to address:** Phase 11 (no-reload switching + teardown). Discussed/decided in Phase 10's boot-order design.
+**Phase to address:** P14 (measure coverage, define resolver + default policy), P15/P16 (implement the one resolver in both consumers), P17 (gate marker: viewer-vs-game height agreement on a sampled set of named buildings).
 
 ---
 
-### Pitfall 4: Losing the user-gesture that unlocks audio (silent world on first "drive")
+### Pitfall 4: Geo handedness — mirroring the world east–west (or flipping it north–south)
 
 **What goes wrong:**
-The player picks AMPUNK, the world boots "in place", but there is **no sound** — engine, radio, ambience all silent — until they click somewhere random. Autoplay policy blocks WebAudio because the `resume()` was never called on a real gesture, or was called *after* an `await` that lost the gesture context.
+The generated world is a mirror image: Putra Mosque on the wrong shore of the lake, Precinct 2 east instead of west, roundabout circulation reversed. The MapLibre viewer looks perfect (MapLibre handles lon/lat natively), so the team ships a mirrored driveable map and only a player who knows Putrajaya notices — the game's minimap says one thing, the world shows another.
 
 **Why it happens:**
-Chrome/Safari require `AudioContext.resume()` to run synchronously inside a user gesture. The bundle gets this right today: the world-button keydown handler does `(x=Tu.getContext()).resume()` *inline* before `A()`. Any refactor that adds `await`, defers the resume to a `.then`, or moves the resume into the async boot continuation breaks the gesture chain. Also: if you split title and boot, the click that *chose* the world is the gesture that must resume audio — a later async "boot now" has no gesture.
+Three different conventions collide in one transform:
+- GeoJSON/OSM: `[lon, lat]`, lat-up (north = +y in math convention).
+- WebMercator tile space: y-down (tile row increases southward).
+- Three.js game world: right-handed, Y-up, **north = −z** (proven by Ampang: KLCC at z=−500 is "north" of spawn z=−250, yaw π faces it).
+A transform that does `x = lon−lon0, z = lat−lat0` flips north–south. A transform derived from canvas/tile pixels (`z = y_pixel`) commonly flips east–west *and* north–south together — a 180° rotation, which looks plausible in a symmetric planned city until someone checks an asymmetric feature. Roundabouts in Malaysia circulate clockwise (drive on the left); a mirrored transform makes them counter-clockwise, so spawn yaw and any oneway handling are wrong even where the map "looks right".
 
 **How to avoid:**
-- Perform `audioContext.resume()` **synchronously in the button click/keydown handler**, before any `await`, exactly like the bundle. Capture the `AudioContext` handle and call `.resume()` directly in the handler stack.
-- After resume, assert `audioContext.state === "running"` and surface a warning (not silence) if still `"suspended"`.
-- Keep the Enter/Space keyboard path too — keyboard is also a valid gesture but must be handled in the keydown, not on `keyup` after await.
+- **One transform function, unit-tested with asymmetric fixtures, used by generator + minimap + landuse + gate:** e.g. `x = (lon−lon0)·111320·cos(lat0)`, `z = −(lat−lat0)·110540` (local tangent-plane metres; at 2.4 km extent, Mercator distortion is negligible but the *signs* are the whole game). The test: a point NE of center must land at (+x, −z); a known asymmetric pair (Putra Mosque vs a named landmark across the lake) must preserve east/west order.
+- Derive `rotY`/yaw from the same transform (`yaw = atan2(dx, −dz)`-family conventions measured against Ampang's `((-ang)+π/2) mod 2π` facade convention in `generate-map.js`) — never re-derive signs per feature type.
+- Gate fixture (v2.0 pattern): minimap landmark-dot check generalized — project 2–3 named real-world anchors (mosque, a named bridge, a roundabout) through the game transform and assert their game positions match the generated `map.json` within tolerance. A mirrored transform fails loudly; a correct one passes for the right reason.
 
 **Warning signs:**
-- First-entry browser tab shows muted icon; audio context state `suspended`.
-- Sound returns only after clicking empty canvas.
+- Viewer correct, game world "feels rotated/mirrored"; minimap roads disagree with driven roads.
+- Roundabouts circulate the wrong way; spawn car faces a building instead of along the road.
+- East-side precincts appear on the west in-game.
 
-**Phase to address:** Phase 11 (in-place selection UX). Add an audio-state marker to Phase 13 verify.
+**Phase to address:** P16 (transform + fixtures), P17 (anchor gate).
 
 ---
 
-### Pitfall 5: Re-mounting the intro (or forwarding Enter) without tearing down listeners → multi-fire world selection
+### Pitfall 5: Baking from clipped MVT tiles instead of a PBF/bbox extract — tile-boundary amputation and buffer duplicates
 
 **What goes wrong:**
-After an in-place switch the team wants the title back, or re-shows the intro on a "change world" affordance. They create a second `tie()`/intro without calling the old one's `destroy()`. Now there are two `window` `keydown` listeners (`capture:true`) and two sets of `.intro-button` click listeners. One Enter/Space fires `chooseWorld` twice; `h` (the "already chosen" guard) is per-instance so both instances proceed → double boot, or a reload racing an in-place boot.
+Buildings crossing a tile boundary arrive as two half-polygons with hard straight cuts along the Mercator grid; roads acquire hairline gaps at boundaries; features in tile buffers arrive twice (once per neighbouring tile) and become two overlapping collidable boxes in-game. At zoom 14, coordinates are also *quantized* to the 4096-unit tile grid — metres-scale rounding that can shift a narrow service road onto its neighbour.
+
+**Verified baseline (HIGH, spec-level):** MVT geometries are clipped per-tile with a small buffer (typically 64–80 of 4096 units); stitching without dissolve-by-id reproduces exactly these artifacts (Mapbox vector-tile spec clipping section; GDAL MVT driver docs: "the tile clipping artifacts remain in the output… ogr2ogr does not merge fragments across tile boundaries").
 
 **Why it happens:**
-The intro is a self-contained closure with its own `destroy()` (kills gsap timeline `d`, `f`; removes keydown + click listeners; removes DOM). Developers building a custom title recreate the DOM but forget the teardown contract. Also `window.addEventListener("keydown", g, !0)` uses capture on `window`, so listeners survive DOM removal unless explicitly removed.
+Vector tiles are a *rendering* format: clip + simplify + quantize per tile. They are the wrong intermediate for a geometry pipeline that needs watertight footprints and connected road topology. The convenience path ("fetch z14 tiles covering the bbox from OpenFreeMap, stitch them") bakes rendering artifacts into the game world permanently.
 
 **How to avoid:**
-- Keep a single reference to the intro instance; before creating a new one, call `intro.destroy()`; never create two.
-- If you build a *custom* title (likely, since the bundle's title is patched anyway), replicate the contract: one `chooseWorld` guard flag, one set of listeners, `destroy()` for every animation and listener.
-- Disable buttons immediately on click (`b.disabled = true; pointerEvents="none"`) like the bundle does, so a double-click can't double-fire even before teardown.
+- **Prefer a PBF/bbox extract as the baked source** (e.g. Geofabrik Malaysia extract trimmed with osmium to the pinned bbox, or an Overpass/bbox GeoJSON pinned by timestamp): whole polygons, exact coordinates, tag-complete. Bake once, hash it, consume offline thereafter. This also satisfies Pitfall 11 (no live tiles) for free.
+- If MVT stitching is ever used: fetch an overshoot bbox, dissolve fragments by feature id (`ST_Union` per id), dedupe buffer duplicates, and clip to the exact bbox **after** stitching — never per tile. Document the zoom (quantization error budget in metres at Putrajaya's latitude).
+- Gate: count features intersecting tile-boundary lines in the baked extract; assert zero straight-cut slivers (area/perimeter anomaly scan) and zero duplicate-id overlaps.
 
 **Warning signs:**
-- `[metro]` logs twice; two `ENTER pressed` console infos per click.
-- Selecting a world sometimes reloads and sometimes doesn't.
+- Axis-aligned straight cuts through buildings along a regular grid in viewer/game.
+- Duplicate overlapping building boxes (z-fighting walls, double colliders) near boundaries.
+- Road ribbons with periodic hairline gaps.
 
-**Phase to address:** Phase 11 (intro re-mount), verified Phase 13.
+**Phase to address:** P14 (extract method decision — PBF strongly preferred), P17 (boundary-artifact scan in gate).
 
 ---
 
-### Pitfall 6: Shader/pipeline "COMPILING SHADERS" stall or device loss after an in-place world swap
+### Pitfall 6: Multipolygons, holes, self-intersections, and `building:part` overlap breaking extrusion/triangulation
 
 **What goes wrong:**
-In-place swap works once, then the second switch stalls on "COMPILING SHADERS" or throws device-lost. The new world's instanced meshes and the neon post pipeline were not warmed, or the old pipelines/textures weren't released, so the GPU allocates a second full set.
-
-**Why it happens:**
-Boot runs `Yle({...})` → sets "COMPILING SHADERS", calls `Ag(renderer, …)` to prewarm, and only then `q.startLoop()`. A hand-rolled swap that just calls `zX()` skips this prewarm (new geometries have uncached pipelines → first frames hitch or async-compile stalls), and treats the title screen as free (it isn't, if you created a renderer). WebGPU also holds pipeline/ texture caches that grow if old `cityApi` is not disposed.
+Viewer (MapLibre fill-extrusion) tolerates messy polygons; the game generator does not. Earcut-style triangulation *assumes valid input* — self-crossing rings, holes outside their shell, duplicate/zero-length edges produce triangles outside the polygon, missing wedges, or inverted caps (earcut's own README: "On input that breaks these assumptions, the result can be noticeably wrong"). Putrajaya's large institutional complexes are precisely the multipolygon-heavy, courtyard-holed, part-overlapping cases: mosque precinct, ministry blocks with internal courts, buildings modelled as outline + `building:part` volumes.
 
 **How to avoid:**
-- Reuse the same prewarm step on every swap (call the `Yle`-equivalent / re-run `warmup()` on new `cityApi` and `post`), and show the existing "COMPILING SHADERS" status so the pause is expected.
-- Ensure `dispose()` runs before allocating the new world (Pitfall 3) so GPU memory is genuinely freed.
-- Because WebGPU is a hard requirement, also handle `device.lost`: the pipeline logger already logs `--- device lost (reason)`; a swap after device loss must fail gracefully to a reload, not hang.
+- **Validity as a bake-time gate, not a render-time surprise:** every polygon passes a validity check + repair (`buffer(0)`/make-valid equivalent — JTS/GEOS semantics: noding self-intersections, unioning components, reassigning holes by containment). Emit counts: valid / repaired / dropped, with dropped ids listed. **Fail closed above a threshold** (e.g. >2% dropped) rather than silently shipping a Swiss-cheese mosque; silent drops are how v2.0's declared PASSes happened.
+- Explode MultiPolygons into component polygons *before* triangulation; holes stay holes (a courtyard must remain a hole in both extrusion and collider, or the car hits an invisible block over the courtyard).
+- `building:part` policy mirrors the OMT `hide_3d` convention: parts win over the outline where they exist; the outline alone is not also extruded (double walls, double colliders, z-fighting coplanar faces).
+- Simplify with a tolerance budget stated in metres (e.g. 0.5 m), and re-validate *after* simplification (quantization/simplification can create the self-intersections the repair just removed — the classic MVT failure mode).
 
 **Warning signs:**
-- Second switch takes 2× the first; frame time spikes.
-- `device.lost` in console after N switches.
-- GPU memory monotonically rising across switches.
+- Triangulation spikes crossing roads; roofs with wedge-shaped holes; courtyard buildings driveable-through or invisibly blocked.
+- Viewer looks clean, game geometry is mangled (tolerance divergence — MapLibre repairs nothing, it just draws lines).
+- Duplicate coplanar walls on part-mapped buildings.
 
-**Phase to address:** Phase 11; performance re-check Phase 12 (density) and Phase 13.
+**Phase to address:** P14 (validity/repair in the bake, with counts), P16 (triangulation/extrusion consumes only validated rings), P17 (sample-screenshot + collider probes on the worst repaired footprints).
 
 ---
 
-### Pitfall 7: forma GLB doesn't satisfy the kit merge contract (Y-up/units, missing extensions, multi-material, no LOD)
+### Pitfall 7: Road topology vs the game's road model — roundabouts, dual carriageways, bridges, tunnels
 
 **What goes wrong:**
-Landmarks authored with forma are exported and dropped in, then either the game silently shows nothing (node name didn't match / geometry not merged) or `lintglb`/`merge-into-kit` reject them, or it loads but textures are wrong/black. Common causes stack:
+OSM roads are ways between shared node ids with rich tagging. The game road model is `{points, width, type, a, b}` segments between snapped nodes, plus separate `highways[]` (elevated `[x,y,z]` decks) and `bridges[]` (`[x,z]` only) lists. Every topology feature Putrajaya is famous for stresses that gap:
 
-- **Axis/units mismatch:** The game kit is authored in the captured kit's convention (the `hull`/`width`/`height` values and stride placement assume specific world units and a specific up axis). forma exports **glTF 2.0 Y-up**, which is correct for glTF, but the captured kit may have been authored with a different pivot/orientation or be **centered vs base-at-origin**. If forma's pivot is at the mesh center, the landmark will sink half-underground or float.
-- **Missing compression extensions:** The captured kit uses `EXT_meshopt_compression` + `KHR_mesh_quantization` (lintglb `REQUIRED_EXTENSIONS`), and `merge-into-kit` runs `weld/quantize/dedup` + meshopt. forma does **not** emit these, so a raw forma GLB fails lintglb's `extensionsUsed` rule and, if merged without the pipeline, may not decode.
-- **Multiple materials / PBR vs palette:** The kit uses a **single shared palette material** + `_MATID` attribute (61 palette entries). forma exports PBR materials (likely >1, with its own textures). `merge-into-kit` sets primitives to the *first* kit material and only fills `_MATID` for names matching `NAME_RE=/twr_cube|twr_klcc/` — a new landmark named e.g. `twr_kl_tower` will get **no `_MATID`** and render with whatever default/ palette slot 0 is → wrong colors.
-- **No LODs:** lintglb caps LODs at 3 and requires non-increasing tri counts; forma's `decimate()` can produce lod1/lod2, but you must name nodes `_lod1`/`_lod2` and author them explicitly. forma doesn't do this automatically.
-- **Textures:** kit textures are KTX2 `plaster_{color,normal,orm}` triple hardcoded. forma PBR maps are PNG. They are not picked up by `v_()` (KTX2-only) and there is no PNG fallback for the city kit. New surfaces must be expressed through the **palette + plaster UVs**, not new PBR maps.
-
-**Why it happens:**
-forma optimizes for fast agent-authored geometry, not for a specific game's merge contract. Its README explicitly lists GLB/PBR/UV export; nothing about meshopt, KTX2, `_MATID`, or the palette system. Teams assume "it exports GLB, therefore it drops in".
+- **Roundabouts** (`junction=roundabout`, dense circular ways): simplified to chords, the ring becomes a polygon the car drives *across*; kept as a closed loop, `a==b` endpoints and the OX road-graph builder may not expect it. The central island needs no collider (or the car must be able to mount it) — a building hull left on the island is an invisible wall in the middle of the junction.
+- **Dual carriageways** (two one-way lines ~10–20 m apart): collapsed to one centreline, widths overlap and the median vanishes; kept separately at full width, the ribbons overlap → z-fighting (Pitfall 9) and a spawn that may sit on the wrong carriageway facing oncoming "traffic" direction. The game has no traffic AI, but **spawn yaw must respect `oneway`** or the first drive is head-on into the junction geometry.
+- **Bridges over Putrajaya Lake** (`brunnel=bridge`, `layer≥1`): flattened into the ground road list, they draw a road ribbon across water at `groundY` with no deck — visually a causeway on the lake surface, and any bridge pier/rail collider logic is lost. Routed via `highways[]` they need `[x,y,z]` deck points with approach ramps (the AKLEH pattern in `generate-map.js:134-179`), or via `bridges[]` whose deck height the generator must confirm from the bundle (`map-city-kit.md` §4: bridges are `[x,z]` — deck height is engine-side, **verify, don't guess**).
+- **Tunnels/underpasses** (`brunnel=tunnel`, `layer<0`): emitted at grade, they collide with whatever is above; dropped silently, the network disconnects and spawn/route logic breaks. v2.1 is a flat world — the policy (drop-and-count, or cap-to-grade-and-count) must be explicit per `brunnel` value, with counts in the bake report.
+- **Node identity:** OSM ways share nodes by id; a converter that snaps by rounded coordinates (Ampang's `findOrAddNode` uses a 3 m tolerance, `generate-map.js:35-44`) can merge the two carriageways of a dual carriageway, or weld a bridge deck node to the road beneath it. Snap tolerance is a topology decision, not a rounding detail.
+- **Crossings without junctions:** ways crossing at different `layer=` values (bridge over road) must not become graph intersections where the car "turns" through a building at the crossing point.
 
 **How to avoid:**
-- Treat forma as an **authoring front-end only**: `forma → .glb (geometry)` then run the **existing Phase 5 pipeline** (`merge-into-kit.js` + compress + quantize + meshopt) to produce the final kit-bound GLB. Never ship the raw forma GLB.
-- **Normalize axes/units/pivot** in a deterministic step (e.g. a forma pipe `align` / numeric transform) so the exported landmark's origin sits at its base on the ground plane and its dimensions match `kit.json width/depth/height`. Validate with `forma`'s `section`/`clearance` queries against the intended footprint.
-- **Fix the `NAME_RE`**: extend it (or parameterize) so new landmark names (`twr_kl_tower`, `twr_saloma`, `twr_batu_caves`, etc.) get the shared kit material + `_MATID`. Also confirm palette slot selection via `_MATID` value per primitive.
-- **Author LODs explicitly** and label `_lod1/_lod2`; run `toolkit lintglb` as a gate.
-- **No new PNG textures in the kit** — express detail via palette color/emissive + the plaster triple. If you must add a texture, you must also add a KTX2 converter step (forma won't do it).
+- Bake-time topology report (P14): counts by `class`, `brunnel`, `oneway`, `junction=roundabout`, and layer≠0 ways — **before** generator design. Choose the drivable class set explicitly (e.g. motorway…minor + service, *excluding* `path/footway/pedestrian/cycleway` — otherwise the car drives through the mosque plaza and lakeside paths).
+- Width table per OMT `class` (motorway/trunk/primary/secondary/tertiary/minor/service) with clamps in game-feel metres (Ampang uses 10–18 m; a real motorway carriageway is wider — decide feel-vs-real in P16 and record it, Pitfall 8).
+- Roundabouts: keep dense ring points (simplify tolerance ≪ ring radius), emit as a closed road or segmented arc with matching node ids, no island collider, spawn never on a roundabout.
+- Bridges: every `brunnel=bridge` way over the lake polygon routes through `bridges[]` or `highways[]` per the bundle-verified deck convention; the gate drives one lake crossing end-to-end (Pitfall 12).
+- Connectivity check on the generated graph: spawn node reaches the largest component; every bridge/tunnel decision leaves the graph connected or the disconnection is listed. (Ampang precedent: the old spawn sat 60 m from any road — `generate-map.js:212-215` comment — caught only by a bounds checker. Measure, don't eyeball.)
 
 **Warning signs:**
-- `toolkit lintglb` reports "missing required extension", "materials exceed", or tri-count warnings.
-- Landmark half-buried / floating / wrong scale.
-- Landmark renders black or flat-gray (material fell back to palette slot 0).
-- `node name violates` in lint output.
+- Car cuts across roundabout islands; bridges are flat causeways over water; tunnels draw roads through buildings above them.
+- Spawn inside a junction, on the wrong carriageway, or >0 m from the nearest road centreline (measured, not viewed).
+- Road graph has orphan components only visible when a drive route dead-ends.
 
-**Phase to address:** Phase 12 (forma + landmark authoring), with a Phase 10 spike to validate one forma→merge→lint round-trip before scaling to four landmarks.
+**Phase to address:** P14 (topology census + drivable-set policy), P16 (conversion rules per class/brunnel/oneway), P17 (drive gate over a bridge + a roundabout + spawn-on-road measurement).
 
 ---
 
-### Pitfall 8: Adding to the kit with the wrong name/registration → invisible landmark or crash
+### Pitfall 8: Real-meter scale and thousands of unique buildings vs the kit instancer contract (draw calls, uniform scale, hull mismatch)
 
 **What goes wrong:**
-A new landmark's geometry is in `kit.glb` but it doesn't appear, or the city builder throws. Causes: `map.json landmarks.assets` names an entry that isn't in `kit.json.towers`; `kit.json` entry's `lods[].node` names don't match the actual GLB node names; the GLB node wasn't linked into scene's default scene (the `merge-into-kit` "scene linkage" step uses the **leaf mesh name**, but the `vj` loader walks up to a non-scene parent and keys by that — a mismatch means `o.get(c.node)` returns `undefined` → instancer builds zero instances). Standalone landmark GLB files are **not** loadable — landmarks must be kit towers.
+This is the structural trap of the milestone. Ampang's 886 buildings are placements of **21 shared kit geometries** (plus towers/props), each one InstancedMesh per LOD with manual cell culling, `frustumCulled=false`, palette variation via `_MATID`, and colliders from per-entry `hull` boxes. OSM Putrajaya offers **thousands of unique footprints with unique heights**. Naive translations all break something different:
 
-**Why it happens:**
-`env.build` (`vj`) keys geometries by mesh name (or nearest non-scene ancestor name) and `kit.json` `lods[].node` must match. `merge-into-kit` links src scene children by name and only assigns material/`_MATID` for names matching `NAME_RE`. Three name spaces must align: GLB node names = `kit.json` `lods[].node` = `map.json` `landmarks.assets` (which === `kit.json.towers[].name`).
+- *One kit tower per OSM building* → thousands of geometries → thousands of draw calls (instancing degenerates to one instance per mesh), `kit.glb` explodes, `lintglb` naming/material/extension/tri-cap rules fail, load time and GPU memory blow the per-adapter perf ceilings (schema 2: `intel|gen-9|`, `nvidia|ampere|`).
+- *Nearest kit building, uniform `scale`* → stride-5 scale is a **scalar**: footprint aspect ratio is destroyed (a 100×20 m ministry block becomes a scaled slab of the wrong shape), and the collider is the kit entry's hull scaled — car hits invisible walls beside the visual mesh and drives through visual corners.
+- *Per-building hulls in kit.json for a shared geometry* → hull is per-*entry*, not per-placement; there is no data path for a per-instance collider shape in stride-5. (Props get runtime boxes from w/h/d; buildings/towers do not.)
+- *Real-meter everything* → real carriageway widths, real roundabout diameters (60–100 m), real setbacks at 2400×2000 m extent are all *fine* geometrically — the failure is budgetary: landuse texture is 2048² over the bounds (`roadRange 24, landRange 48` in Ampang units), LOD distances are tuned for Ampang's density (`cityLodScale`, buildings `[p*60, p*180]`), and the perf gate ceilings were recorded against Ampang's counts. A faithful real-meter Putrajaya can be simultaneously correct and unshippable on the Intel adapter.
 
 **How to avoid:**
-- After every merge, **run a consistency check**: for each new tower entry, assert `kit.json.towers[i].name` exists and every `lods[].node` resolves to a GLB node, and that `map.json.landmarks.assets` ⊆ `kit.json.towers[].name`.
-- Use `toolkit validate` (map/kit schema) + `lintglb` + a new "resolvable" check as a pack-time gate.
-- Keep one source of truth for landmark names (a constants file) used by the forma pipe, kit-json generator, and map generator.
+- **P16 design decision, recorded with numbers:** expected Putrajaya building count from the P14 census → choose the representation:
+  - `fillers` (stride-7 `[x,z,yaw,w,d,h,seed]`) with **oriented-rectangle approximation** of each footprint (per-building w/d/h/yaw) — zero new kit entries, engine-generated boxes, colliders from the filler block path; cost: footprint fidelity (L-shaped/courtyard buildings become slabs; holes fill in). Mitigate by splitting complex footprints into multiple rectangles at bake time.
+  - *Merged static geometry*: triangulate all footprints into **one** (or few, by LOD) kit node(s) — one primitive, one material, meshopt+quantized, three LODs — placed once as a tower/landmark-style entry; colliders then need hull boxes per building appended to that entry (hull is a list — thousands of boxes are legal data, but generating tight OBB hulls per footprint is the work). Cost: no per-building culling within the merged mesh; tri budget vs `lintglb` LOD0 cap (2×27680) forces aggressive LOD1/LOD2 decimation.
+  - *Bucketed instancing*: quantize footprints into a small set of aspect/size buckets → few kit entries, stride-5 placements, palette variation; cost: silhouette fidelity and hull mismatch returns in miniature.
+  Whichever is chosen, the **collider-vs-visual agreement** must be probed (drive-into-building stops; drive-past-corner doesn't snag) — see Pitfall 13.
+- Budget before building: from the P14 census, estimate instance count, tri count at each LOD, `kit.glb` size, and draw calls; compare against the recorded Ampang baselines and the schema-2 ceilings. If the estimate exceeds them, the popping/LOD/simplification policy is a P16 decision with numbers, not a P17 surprise.
+- Texture contract check: regenerate landuse/minimap at the new road geometry with `roadRange`/`landRange` re-derived for real road widths — Ampang's values tuned for 10–18 m stylized roads will either erase 4 m service roads or blob 40 m arterials (Pitfall 14).
 
 **Warning signs:**
-- `[metro]` log shows `landmarks: {count: 0}` or fewer than expected.
-- ZERO-instance instanced meshes.
-- Silent 404s from a guessed standalone GLB path.
+- Draw calls and `[metro]` instance counts climb per added building variant instead of staying flat.
+- `lintglb` failures (naming, >1 material, missing extensions, LOD tri increase) on generated geometry.
+- Frame time / perf-gate regressions on either adapter; multi-second first-load hitch from an uncompressed mega-GLB.
 
-**Phase to address:** Phase 12 (register + validate), Phase 13 (verify count).
+**Phase to address:** P16 (representation decision + budget), P17 (perf rows on both adapters, tamper-refusing ceiling recompute).
 
 ---
 
-### Pitfall 9: Kit authoring that silently bypasses instancing → draw-call explosion / WebGPU budget blowout
+### Pitfall 9: Winding order and normals in generated GLB — invisible roofs, inside-out walls
 
 **What goes wrong:**
-New props/buildings are added as standalone meshes or unique geometries, or the kit gains many new tower *definitions* with no LODs. Each collection is meant to be **one InstancedMesh per geometry per LOD** (`Dd`). If landmarks are added as separate scene objects, or if the density polish adds hundreds of unique building variants, draw calls scale linearly and the frame budget (60fps WebGPU) collapses — especially with rain/post.
-
-**Why it happens:**
-The engine's performance relies on the kit being a *small set of shared geometries*, each instanced across many placements with LODs. forma makes it *easy* to author a unique, detailed mesh per building — tempting for the "building density & variation" goal. Variation must come from the **palette/`_MATID` + placement**, not from unique geometry.
+Extruded footprints generate cap + wall triangles whose facing depends on ring orientation *after* the lon/lat→x/z transform. GeoJSON's right-hand rule (exterior CCW in lon/lat), the z-flip in Pitfall 4, and earcut's "CCW in y-up = CW in y-down/screen" output convention compose into roofs that are backface-culled (invisible from above, visible from below), walls lit from inside, and normals pointing into the building. MapLibre's fill-extrusion is forgiving (its own winding handling); the game's WebGPU pipeline with the shared kit material is not — and a single-frame screenshot from one angle can miss it entirely.
 
 **How to avoid:**
-- Respect the contract: number of `kit.json` tower/building **definitions** must stay small; density comes from more **placements** in `map.json` referencing existing geometries, with palette variation.
-- Every new piece gets 3 LODs (or reuse across LOD pairs) and is instanced via kit.json; never add standalone GLB scenes.
-- Track draw calls from the `[metro]` log (buildings/towers/signs counts) and from WebGPU's per-frame stats before/after density work; set a budget ceiling and fail the phase if exceeded.
-- Use `EXT_meshopt_compression` (the pipeline does) — forma's raw output is larger and may cause first-load hitches.
+- Normalize orientation **in game space**: after transform, assert signed area in XZ for exterior rings (pick the engine's convention from a known-good kit entry — measure a captured `bld_*` roof cap's winding rather than assuming), reverse rings as needed, and compute normals from the final winding (never carry normals across the transform).
+- For the `fillers` path this risk mostly evaporates (engine builds the boxes) — another point in its favour for P16's decision.
+- Validate the shipped GLB with `lintglb` **and** `gltf-validator`, then prove facing from the **game camera** at two elevations (roof visible from above = cap winding correct; walls shaded = normals outward). Viewer screenshots do not count.
+- Negative fixture: deliberately flip one test footprint's winding in a fixture build and assert the gate's facing probe catches it (house law: every marker must be able to fail for the right reason).
 
 **Warning signs:**
-- Draw calls climb with each new "variant" instead of staying flat.
-- Frame time increases after density polish.
-- `[metro]` counts grow in *tower definitions* not *placements*.
+- Buildings visible in viewer, roofs missing or walls black/inverted in-game.
+- `gltf-validator` winding/normal warnings treated as noise.
+- Gate screenshot GREEN from street level, broken from the spawn overview angle.
 
-**Phase to address:** Phase 12 (density/kit), Phase 13 (perf budget check). Density and authoring should share one budget gate.
+**Phase to address:** P16 (generation rules), P17 (two-elevation facing probe with negative fixture).
 
 ---
 
-### Pitfall 10: Landmarks with no collider / wrong collider → car drives through KL Tower, or gets stuck on invisible walls
+### Pitfall 10: Z-fighting road ribbons on the ground plane
 
 **What goes wrong:**
-A landmark visually appears but the car passes through it, or the car stops on nothing. Cause: towers' `hull` boxes are the Rapier collider volumes, and `collectColliders()` includes `landmarks`. A new landmark added to `kit.json` without correct `hull` entries gets no (or wrong) colliders. Conversely, a too-large hull creates invisible walls across the road.
+Roads render as ribbons at/near `groundY` (−5.4) over the landuse ground plane, and the landuse texture also *paints* roads (`roadRange`). Dual carriageways, overlapping roundabout segments, junction overlaps, bridge decks at grade, and service roads paralleling arterials all produce coplanar overlaps that shimmer/flicker at distance — intermittently, angle-dependently. A single still screenshot commonly shows a clean frame while the drive itself strobes.
 
 **Why it happens:**
-Collision is data-driven from `kit.json` `hull` (per-entry array of `[minX,minY,minZ,maxX,maxY,maxZ]` boxes). forma geometry and hull must be authored together; the merge pipeline does not derive hull from geometry. If the landmark is multi-part (Twin Towers two towers, Batu Caves stairs), you need multiple hull boxes; one big box around KLCC would block roads.
+OSM centerlines for divided roads are close enough that full-width ribbons overlap; roundabout arcs overlap at every node; the landuse plane and ribbon plane are coincident by construction. Ampang's hand-authored grid mostly avoided overlaps by design (segment-per-street, no dual carriageways); tile data creates them wholesale.
 
 **How to avoid:**
-- Author `hull` boxes from the forma footprint — use forma's `clearance`/`section` (or `bounding box` per part) to generate tight per-part hulls and write them into the tower entry.
-- Keep hulls **clear of road centerlines** (the placement generator already has `minClearanceToAllRoads`; reuse it to validate clearance for hand-authored landmark positions).
-- Add a Phase 12/13 test: spawn/drive verification must not report a crash into, or block by, a landmark.
+- Visual/logic separation: roads' *logic* (graph, spawn, clearance) and roads' *rendering* (landuse paint + ribbons) must agree — pick the render path the bundle actually uses for `roads[]` (verify from `map-city-kit.md`/bundle how OX builds road geometry vs the landuse texture's role) and deduplicate overlaps there (merge carriageway ribbons into one polygon with a median gap painted by landuse, junction discs at nodes).
+- If ribbons must overlap, offset by a documented ε (e.g. +0.02–0.05 m per layer class) — visual only; physics ground stays `groundY`. Confirm the offset survives at far distances (depth precision over 2.4 km extent; the camera far plane is engine-fixed).
+- Gate: capture the same drive segment at two distances/angles and diff for flicker-class pixels; a stills-only PASS is Pitfall 12's declared-not-measured failure.
 
 **Warning signs:**
-- Driveable through KL Tower.
-- Car clips/stops at a landmark edge far from geometry.
-- `proxies`/collider count missing the new landmark.
+- Shimmering road surfaces at spawn view; overlapping carriageways strobing in motion.
+- Minimap/landuse shows double-width arterials where ribbons+paint stack.
 
-**Phase to address:** Phase 12 (authoring + placement), Phase 13 (drive verify).
+**Phase to address:** P16 (render-path decision + dedupe), P17 (two-distance flicker probe).
 
 ---
 
-### Pitfall 11: `toolkit verify` breaks because the title no longer auto-boots a world (and asserts reload semantics)
+### Pitfall 11: Live tiles, CDN, and API keys leaking into shipped artifacts
 
 **What goes wrong:**
-Phase 13 runs `toolkit verify` and everything fails: `enteredWorld` is null, `mapFetch200` never goes true, `observedMapName` is null → verdict FAIL. Not because the game is broken, but because the harness **clicks a `button.intro-button[data-world]` and requires the resulting URL to contain `?map=`, then expects a document reload**. With title-first + in-place switching, clicking may no longer reload, the button label became "ENTER AMPUNK" (selector may still match if `data-world` is preserved, but the *world id* vs *label* distinction matters), and no `?map=` URL change may occur. The harness's exact `location.href` reload detection (`page.waitForURL(/[?&]map=…/)`) will never satisfy.
-
-**Why it happens:**
-verify.js was written against the **reload-based** flow: `runScenario` clicks the world button, waits for `map=` in URL (reload), then boots. Title-first + in-place is a **different contract**: the world may boot without any URL change, the title may already be present, and `expectedMapName` is still read from `dir/maps/metro/map.json` (polluted by Pitfall 2).
+The linked MapLibre contours example *literally ships* `api.maptiler.com/tiles/contours/tiles.json?key=get_your_own_...` in its source URL — and the 3D-buildings example ships `tiles.openfreemap.org/styles/bright` plus `unpkg.com/maplibre-gl@…` script imports. Copied verbatim into this project, the viewer: phones home for tiles/glyphs/sprites/fonts, breaks offline (fatal in a project whose core law is "captured build runs with zero network"), commits a real MapTiler key to git history if the developer pastes theirs, and quietly reintroduces the bright basemap + contour layer the milestone explicitly excludes.
 
 **How to avoid:**
-- **Redefine `verify` markers to be behavioral, not reload-based:**
-  - Replace "waitForURL(?map=) and domcontentloaded" with "wait for the world to be *entered*" (e.g. `[metro]` log + visible HUD + `cityApi` ready marker).
-  - Add an explicit **`--entry` mode**: `auto` (legacy reload flow) vs `in-place` (click world, boot without navigation) so old behavior stays testable.
-  - Make `mapNameMatches` assert **both** `observedMapName === expected` **and** `observedMapPath === /maps/<expected>/map.json` (defeats Pitfall 2's name/content inversion).
-  - Add a **title-first assertion**: at t=initial paint, `navigator.gpu` may be present but **no** `map.json` request has fired and **no** `[metro]` log exists yet; then after click, both appear. Two-phase markers.
-- Decouple `expectedMapName` source from `maps/metro/map.json`; pass `--map-name ampang` explicitly (the verify already supports `opts.mapName` — use it), or read the chosen world's directory.
-- Add an **audio marker** (context `running` after entry) and a **no-double-boot marker** (`[metro]` count === 1 per session).
+- Viewer is a **hand-written minimal style** (no basemap style URL, no glyphs or locally-baked glyphs if labels are kept, no symbol layers needing network fonts) consuming **only the pinned local extract** (single-file GeoJSON/PMTiles/local `.pbf` set). MapLibre GL JS itself vendored locally or served from the repo — no CDN `<script src>` in shipped artifacts.
+- Bake-time + pack-time **string scans as gates**: zero matches in viewer/overlay/build output for `api.maptiler.com`, `openfreemap`, `unpkg`, `cdn.`, `?key=`, `http://`/`https://` tile or style URLs (allowlist only for attribution links, Pitfall 12/licensing). Run the scan on the *built* directory, not just sources — bundlers inline things.
+- Offline proof: serve the build with external requests blocked (Playwright request interception logging every non-localhost host) and assert the viewer renders + the game boots with **zero external requests**. This is the viewer analogue of the title-first zero-fetch gate.
+- Keys never enter the repo: extract/download credentials live in env vars outside git; the bake verb reads the pinned local file and fails if it tries to fetch.
 
 **Warning signs:**
-- verify FAIL while manual play works.
-- `enteredWorld: null` in the verdict.
-- `observedMapPath` is `/maps/metro/map.json` while `expected` is `ampang`.
+- Viewer blank with the network unplugged; works only when online.
+- `grep -r "key="` finds anything in `mods/`, builds, or the viewer.
+- Network panel shows tile/glyph/font hosts during the drive gate.
 
-**Phase to address:** Phase 13 (verification update) — but design verify changes in Phase 10 so every intermediate phase can still verify. Treat verify as a first-class deliverable, not an afterthought.
+**Phase to address:** P14 (no-network bake), P15 (local-only viewer), P17 (external-request gate + secret scan in the pack path).
 
 ---
 
-### Pitfall 12: Minimap/landuse drift from new geometry → dead minimap, out-of-bounds spawn, blocked race/sigil routes
+### Pitfall 12: Gates that declare instead of measure — the v2.0 failure class, third-world edition
 
 **What goes wrong:**
-New landmarks and denser buildings are added, but `landuse.png`/`minimap.png` are stale. The minimap shows roads where walls are, the landuse plane (used for ground/ minimap texture bounds and road/land ranges) no longer matches, or new geometry intrudes into spawn or mission/race/sigil routes (Phase 8 snapped them to road centerlines). Worse: the landuse texture `bounds` (`-1200..1200`) and `map.json.bounds` must stay consistent; expanding the map without regenerating landuse shifts everything.
+v2.0 shipped repeated incidents where declared PASS markers hid broken builds (empty-build title PASS, false-PASS markers — PROJECT.md Key Decisions). v2.1 reopens every seam where that can recur:
 
-**Why it happens:**
-`generate-map.js` (seeded `mulberry32`) is the single source of truth for placements, minimap, and landuse. Hand-placing landmarks with forma outside the generator, or changing density parameters, desyncs the regenerated texture from `map.json`. The minimap can also accidentally point to `minimap.webp` while the overlay ships `minimap.png` — verify the URL/ext match (`map.json` `minimap.url`).
+- **Wrong-world PASS:** gate reads `map.json.name` from a tree the bundle never fetches, or asserts name==name while paths diverge (the original Ampang bug). With `Rm="/maps/metro/"`, a putrajaya_test row can PASS against metro content indefinitely if the probe doesn't bind name↔path↔URL.
+- **Allowlist partiality:** updating serve but not verify (or deploy) makes the new world untestable-in-principle — and an untestable row gets quietly dropped from the matrix instead of failing loudly.
+- **Teleport-drive PASS:** the drive scenario validates displacement after warping the car onto a road; a spawn inside a building hull or 60 m off-road (the historical Ampang spawn bug) passes because the harness never proves *entry* from spawn.
+- **Viewer-as-proof:** MapLibre screenshots PASS while the game world is mirrored, uncollidable, or unfaced (Pitfalls 4, 9) — two renderers, two truths; only the game's camera counts for the game claim.
+- **Screenshot-only perf/flicker claims:** single frames miss z-fighting (Pitfall 10) and frame-time ceilings need measured runs per adapter (schema-2 tamper-refusing recompute), not a green check beside a still.
+- **Negative-fixture debt:** a marker without a fixture that proves it can fail is a declaration. The v2.0 gate's 11 rows × negative self-checks (`verify:gate:selftest`) is the standard; a three-world matrix that grows rows without fixtures dilutes it.
 
-**How to avoid:**
-- **All placements go through `generate-map.js`** (including landmark anchors and any hand-tuned positions as seed/coordinate inputs), so `map.json`, `minimap`, and `landuse` regenerate together and deterministically.
-- Keep `map.json.bounds` and `map.texture.bounds` identical; if you densify, regenerate both PNGs. Confirm `minimap.url` and `texture.url` extensions match the shipped files (`.png` vs `.webp`).
-- Re-run Phase 8's bounds-snap validation for missions/races/sigils after density changes; assert no new building hull intersects a route segment or spawn.
-- Keep the RNG seed fixed so regeneration is reproducible (verify determinism with a hash of `map.json`).
+**How to avoid (the P17 contract, designed in P16):**
+- Extend the gate mechanically: worlds matrix metro+ampang+putrajaya_test (per Pitfall 1's build shape), per-world observers asserting **name == path == URL world** on the actual fetched `map.json`, `[metro]`-log count == 1, and zero 404s to `/maps/…`.
+- Measured drive proof from **real spawn**: drive input (not teleport) along a named road over a bridge and around a roundabout; assert displacement + heading change + no collider stop en route; plus a deliberate building-collision probe (drive at a named footprint → car stops) and a clearance probe (spawn point distance-to-nearest-road == 0 within car half-width).
+- Every new marker ships its negative fixture in the same plan: mirrored-transform fixture must FAIL the anchor check; wrong-name fixture must FAIL identity; flipped-winding fixture must FAIL the facing probe; empty-buildings fixture must FAIL counts.
+- Capture integrity unchanged: `check:capture` 333/333 byte-pristine after every run; `captures/live/` never written by bake/generate/deploy (deploy refuses onto the capture — keep that guard for the new verbs).
 
 **Warning signs:**
-- Minimap roads and world roads disagree.
-- Car spawns inside a new building.
-- A race gate is now inside a tower's hull.
-- `map.json` hash changes between two runs with the same inputs.
+- New gate rows added without `verify:gate:selftest` fixtures.
+- PASS with `observedMapPath` ≠ the world's own tree; screenshots of the wrong skyline accepted by eye.
+- Anyone saying "the viewer looks right" as evidence for the game world.
 
-**Phase to address:** Phase 12 (regenerate + re-snap), Phase 13 (bounds verify).
+**Phase to address:** P16 (gate design alongside routing), P17 (full three-world proof).
 
 ---
 
-## Technical Debt Patterns
+### Pitfall 13: Buildings intersecting roads (and roads intersecting colliders) — clearance is a measured property
 
-| Shortcut | Immediate Benefit | Long-term Cost | When Acceptable |
+**What goes wrong:**
+Tile data is not self-consistent at game scale: footprints drawn to wall faces, roads drawn as centreline+width, pedestrian precincts (mosque plaza, lakefront promenade) tagged as ways. Emitted naively, building hulls/filler boxes overlap drivable ribbons — the car snags on invisible corners mid-road, or a footprint swallows half a carriageway. The inverse also occurs: a footprint clipped out of the road leaves a building visibly intersecting the *visual* road ribbon in the landuse paint.
+
+**How to avoid:**
+- Bake-time clearance report: for every building, distance from footprint to nearest *drivable-class* road ribbon (using the P16 width table); buildings violating a stated clearance (e.g. footprint edge within ribbon + 0.5 m car margin) are **clipped, shrunk, or dropped with counts** — never silently emitted. Ampang's generator enforces exactly this (`minClearanceToAllRoads`, spawn-clearing 40 m — `generate-map.js:300-312,411-416`); the tile generator needs the polygon version (`ST_Distance`/`buffer` difference), which is stricter than Ampang's centre+radius test.
+- Roads through precincts: `highway=pedestrian/path/footway` excluded from the drivable set (Pitfall 7) so mosque-plaza ways don't become car roads; retain them in the viewer as non-drivable styling only if at all (v2.1 scope: roads = drivable classes).
+- Gate probes: straight-line drive along the widest arterial and the spawn road asserts **zero collider contacts**; this is measured clearance, complementing the static report.
+
+**Warning signs:**
+- Car stops mid-road at nothing visible; buildings visibly straddle road edges in viewer.
+- Clearance report exists but with no action thresholds/counts.
+
+**Phase to address:** P14 (clearance measurement), P16 (clip/drop policy), P17 (contact-free drive probes).
+
+---
+
+### Pitfall 14: Bounds / texture / minimap contract drift — geometry outside the painted world
+
+**What goes wrong:**
+Copy Ampang's `map.json` constants into the Putrajaya generator and three silent corruptions follow: (i) `texture.bounds` (z −1200..1200) vs `bounds` (z −1000..1000) mismatch is *intentional* in Ampang (landuse texture overshoots) — copying values without understanding which is which shifts the painted landuse relative to geometry; (ii) `landuse.png` vs `.webp` URL/extension mismatches 404 the minimap (the bundle fetches `${Rm}${texture.url}` verbatim); (iii) `image:[600,500]` + `scale:4` encode the 2400×2000 extent — a generator parameterized by bbox that forgets to recompute them paints a stretched minimap and misregisters every landmark dot. `downtown` additionally drives density/lighting emphasis in the generator conventions (`generate-map.js` KLCC-centric scaling) — leaving it at Ampang's `[0,-500]` mis-centres Putrajaya's emphasis.
+
+**How to avoid:**
+- Generator computes bounds/texture/minimap from the **same pinned bbox transform** (Pitfall 4) in one place; assert `texture.url`/`minimap.url` extensions match shipped files; assert every road/building/spawn point lies inside `bounds` (the `check-map-bounds` pattern, generalized from Ampang paths).
+- Set `downtown` to the Putra Mosque core (the bbox centre) deliberately.
+- Run the minimap-anchor check (Pitfall 4) against the *generated* minimap, not the viewer.
+
+**Warning signs:**
+- Roads run off the painted landuse edge; minimap dots offset from geometry by a constant shift/scale.
+- 404s for `landuse`/`minimap` in the network panel while the world otherwise loads.
+
+**Phase to address:** P16, verified P17.
+
+---
+
+## Moderate Pitfalls
+
+### Pitfall 15: Source-schema drift — OpenMapTiles layers vs OpenFreeMap styles vs MapTiler tilesets (and the contours source that must NOT come along)
+
+**What goes wrong:**
+Three names, three different things: **OpenMapTiles** is a *schema* (layer ids + fields: `building.render_height/render_min_height/hide_3d`, `transportation.class/subclass/brunnel/oneway/layer/…`); **OpenFreeMap** is a *hosting service* serving that schema with styles named `bright/liberty/positron` (the 3D-buildings example's `tiles.openfreemap.org/planet` source). **MapTiler** is a separate vendor: its styles, its `contours` tileset (`api.maptiler.com/tiles/contours/tiles.json?key=…`, source-layer `contour`), its DEM contour generation, and its own attribution/ToS. Copying examples across these boundaries produces: field-name mismatches (`render_height` vs `height` vs `min_height` across providers — missing property in a MapLibre `interpolate` expression yields height 0 = invisible extrusions that look like "no buildings"), layer-id mismatches (zero features, same symptom), and — the milestone's explicit landmine — the **contours source + DEM + hillshade** arriving with the example, violating "no contours" and dragging a keyed vendor tileset into an offline artifact.
+
+**Prevention:**
+- Pin the *schema*, not the *style*: the baked extract carries a provenance sidecar (Pitfall 17) naming source, schema/layer ids, field names, zoom/timestamp. Viewer style code references exactly those names; a schema-fixture test asserts each referenced field exists in the pinned extract with expected type/coverage — a rename upstream fails the fixture, not the player.
+- Viewer allowlist enforced by the Pitfall 11 string scan + style-JSON assertion: sources ⊆ {local extract}; layers ⊆ {roads, buildings}; **no** `contours`, `raster-dem`, `terrain`, `hillshade` keys anywhere in the style document (grep-able, gate-asserted).
+- If the bake source is a PBF extract (preferred, Pitfall 5), the "schema" is *our own* pinned mapping from OSM tags → extract fields (`class`, `brunnel`, `height_m`, `height_source`) — one mapping, versioned in the repo, consumed by both viewer and generator. That deletes the vendor-schema dependency entirely.
+
+**Warning signs:** viewer renders roads but no extrusions (field mismatch); any `contour`/`dem`/`terrain` string in the viewer; style JSON referencing a hosted style URL.
+
+**Phase to address:** P14 (schema pin in provenance), P15 (minimal local style + assertions).
+
+---
+
+### Pitfall 16: OSM ODbL attribution vs the no-redistribution constraint — two licenses, one artifact
+
+**What goes wrong:**
+Two independent regimes share one build directory. The *game* assets are third-party copyrighted, personal-use only, no public redistribution (project constraint). The *OSM-derived* extract/geometry is ODbL 1.0: attribution ("© OpenStreetMap contributors" + ODbL availability, prominent, in vicinity of a Produced Work) is mandatory when publicly used, and a *Derivative Database* must be offered under ODbL — while the surrounding game mod must **not** be redistributed. Failure modes: (a) shipping the viewer/game derivative publicly as one bundle — simultaneously violating the game constraint and entangling ODbL share-alike with assets that can't be relicensed; (b) stripping attribution because "it's personal use" while screenshots/evidence PNGs from the gate are committed and shown — a Produced Work publicly used without its notice; (c) MapTiler-contours creep (Pitfall 15) importing a *third* regime (vendor ToS + key) whose attribution is stricter than OSM's.
+
+**Verified baseline (HIGH, OSMF guidelines):** attribution only binds on *public* use of a Produced Work; databases/derivative databases carry the ODbL notice inside the data/metadata. A rendered game map is a Produced Work for the OSM layer; the baked extract + generated `map.json` geometry are a derivative database. Personal, non-distributed use triggers neither — **distribution is the trigger**, and this project's constraint already forbids distributing the bundle.
+
+**Prevention:**
+- Keep the artifact personal-use and undistributed (status quo); *still* ship the notices correctly inside it, because evidence screenshots and the viewer are shown artifacts: attribution corner in the viewer (`© OpenStreetMap contributors — ODbL`, linking `openstreetmap.org/copyright`), attribution + license sidecar beside the baked extract and in the generated world's provenance, `NOTICE` file in the mod dir.
+- Model the boundary now for the future creation-tool milestone: OSM-derived data (extract, generated map geometry) is separable and ODbL-offerable; game assets never leave with it. If sharing is ever proposed, the split is designed, not improvised — flag it in requirements as out-of-scope-until-decided.
+- Never let a vendor tileset (MapTiler contours/terrain) into the artifact (Pitfalls 11, 15) — its terms don't fit either regime.
+
+**Warning signs:** viewer without an attribution control (custom styles often drop it); extract files with no license sidecar; any plan to publish the mod bundle "just the map part" without the split.
+
+**Phase to address:** P14 (sidecar in the bake), P15 (viewer attribution), recorded as a standing constraint for later milestones.
+
+---
+
+### Pitfall 17: Unpinned baking — live data regenerates a different world every run
+
+**What goes wrong:**
+A bake from live tiles/`planet` endpoint today and next month yields different buildings, roads, and heights (OSM edits hourly). Generator output hash changes with no code change; gate screenshots flap; "works on my extract" becomes unreproducible; the viewer (live) and game (last month's bake) silently diverge. v2.0's determinism law (seed-fixed generator, byte-identical regeneration, hash-checked) exists precisely because the team lived this class of bug.
+
+**Prevention:**
+- The baked extract is a **pinned artifact**: source + timestamp/planet-date or Geofabrik date + bbox + zoom/mapping version + SHA-256, recorded in a provenance sidecar committed beside the extract (the `raw-data-arrays.js` provenance precedent). Re-baking is an explicit, reviewed operation that diffs counts (Pitfall 3 census) before replacing the pin.
+- Generator is a pure function of (pinned extract, versioned mapping tables, seeded constants): no network, no clock, no unordered iteration (sort by id before emission — row order is semantically load-bearing for the instancer seed hash, `map-city-kit.md` §4.1).
+- Viewer and game consume the **same pinned file**; the gate hashes the extract/viewer/game triple and asserts equality of provenance ids.
+
+**Warning signs:** two consecutive bakes differ with no input change; provenance sidecar missing a hash or date; viewer and game censuses disagree.
+
+**Phase to address:** P14 (pin + sidecar), P16 (pure-function generator), P17 (hash assertions).
+
+---
+
+### Pitfall 18: The lake — ignoring `water` makes bridges meaningless; inventing water breaks scope
+
+**What goes wrong:**
+Putrajaya Lake sits inside the bbox and is the reason the bridges exist. A roads+buildings-only bake (the literal v2.1 target list) draws driveable ribbons across a landuse plane painted as land — causeways on beige. Conversely, bolting on a full water/terrain system (contours! DEM! — explicitly out of scope) blows the milestone. The game contract has water hooks (`waterY:-7.2`, `seawalls[]`, landuse paint) but Ampang's lake handling is stylized, not simulated.
+
+**Prevention:**
+- Decide the minimal honest treatment in P14/P16 and record it: at minimum, paint the lake polygon into landuse (from the extract's `natural=water`/`waterway` relation, fetched in the same pinned bbox) so bridges read as bridges and the shoreline matches reality; `seawalls` only if the bundle path is verified cheap. If full omission is chosen, the phase file says "lake not rendered in v2.1; bridges are at-grade causeways" — a declared limitation, not an accident discovered in screenshots.
+- Bridge deck rule from Pitfall 7 applies over the painted water: deck above `waterY`, approaches meet shore roads at `groundY`.
+
+**Warning signs:** screenshots show roads crossing beige "land" where the lake should be; bridge decks submerged at `groundY` vs painted water.
+
+**Phase to address:** P14 (lake polygon in census), P16 (landuse paint / deck rule).
+
+---
+
+## Minor Pitfalls
+
+| # | Pitfall | Warning sign | Prevention | Phase |
+|---|---|---|---|---|
+| 19 | **Zoom-dependent viewer heights:** the canonical example interpolates extrusion height 0→`render_height` across zoom 15→16 (`fill-extrusion-height` interpolate). Screenshots below z16 show squashed/flat buildings and get misdiagnosed as data bugs (or "fixed" by inflating game heights to match a z15 screenshot). | Buildings grow while zooming; screenshot heights disagree game↔viewer. | Viewer uses fixed heights (identity expression on the resolved height) at the pinned extent; screenshot evidence records zoom. | P15 |
+| 20 | **Quantization/simplification merging parallel carriageways:** at z14 tile grid or aggressive simplify tolerance, dual-carriageway centrelines (<10 m apart) collapse or jump; combined with the 3 m node-snap (Pitfall 7) the graph welds. | Divided highways render as one road; renderer shows merged ribbons. | Simplify tolerance ≤0.5 m with post-simplify validity (Pitfall 6); node snap by **id first**, distance only within a documented ε that is < half the minimum carriageway separation measured in P14. | P14/P16 |
+| 21 | **Display name vs internal id:** precedent is display `AMPUNK` over internal `ampang` (`data-world="ampang"`). `PUTRAJAYA_TEST` as a *URL/data-world* value (uppercase, underscore) breaks allowlists, path assumptions, and the `name==dir` deploy check; `putrajaya_test` as display is the ugly-but-correct inverse. | `?map=PUTRAJAYA_TEST` 400s; `maps/PUTRAJAYA_TEST` dir created. | Internal id `putrajaya_test` everywhere (`?map=`, dir, `map.json.name`, `data-world`); display string `PUTRAJAYA_TEST` only in button text. Assert in gate. | P16 |
+| 22 | **Index-order is semantics:** the instancer's per-instance seed `ev(index+seedOffset)` chooses window/neon families by row order (buildings offset 0, towers 100000…). Reordering generated rows (e.g. sorting for cosmetics without recording it) silently re-lights the city; more importantly, *unseeded* reorder between runs breaks hash determinism (Pitfall 17). | Same extract, different brightness families between runs. | Deterministic emission order (sorted by source id) documented as part of the format; hash covers row order. | P16 |
+| 23 | **MCP/CLI parity drift:** v2.0 carried "MCP surface lags CLI" as known debt. A new generator verb shipped CLI-only (or MCP shapes invented ad-hoc) repeats it — agents then drive a different code path than the gate-proven one. | `toolkit` verb exists; MCP tool missing/divergent. | Generator implemented once in `toolkit/lib/`, MCP exposes the same verb with the same JSON contract (one JSON object stdout, exit 0/1/2 conventions from `toolkit/index.js`). | P16 |
+| 24 | **Evidence PNGs gitignored / unrecoverable perf artifacts** (carried v2.0 debt): gate screenshots that aren't captured in CI-grade runs can't be re-examined after a "PASS". | PASS claims without artifacts; overwritten perf JSON (the v2.0 Intel-repeat loss). | Gate writes timestamped, non-overwriting artifacts per world/scenario under a results dir; perf recorder upserts per-adapter (schema 2) and refuses tampered ceilings. | P17 |
+
+---
+
+## Phase-Specific Warnings
+
+| Phase | Topic | Likely pitfall (this system) | Mitigation |
 |---|---|---|---|
-| Keep the reload-based `location.href` flow, only relabel buttons | Zero bundle risk; title-first achieved via `index.html` shell | World still "reloads" (but no title re-init if boot is restructured); doesn't meet "in-place" goal | Acceptable **only** if the team explicitly downgrades the requirement. Decide in Phase 10. |
-| Reuse the process-global `activeMap` and add a "set once" flag | 30-min fix | Two tabs / retries still race; intermittent, un-debuggable "wrong content" | Never for multi-world; refactor to per-request/session. |
-| Drop forma GLBs straight into `kit.glb` without the merge pipeline | Fast visible result | Missing extensions/materials/LODs; decode failures; black landmarks | Never. Always run merge+compress. |
-| Add unique tower geometry per densified building | Looks varied quickly | Draw-call explosion breaks WebGPU budget | Only for ≤ a handful of true landmarks; everything else = palette variation. |
-| Skip `cityApi.dispose()` on swap ("just reload instead") | Avoids teardown bugs | If you *do* in-place, leaks & double-boot; if you reload, you must also not re-run title | Acceptable if `swapWorld` is defined as a reload that preserves chosen world. |
-| Hand-place landmarks in `map.json` outside the generator | Precise landmark placement | Minimap/landuse drift; non-reproducible; route collisions | Only as generator input, never as a post-edit of generated `map.json`. |
+| **P14 — Baked extract** | Source choice | MVT stitching bakes in clipping/quantization (P5); live-planet bake unpins the world (P17) | PBF/bbox extract, whole polygons, hash + provenance sidecar, census (§height/topology/water) before any consumer code |
+| P14 | Height policy | Inventing a default before measuring coverage (P3) | Census first; resolver + default policy recorded with % by source; escort requirement flag if %default is dominant |
+| P14 | Licensing | Extract committed without ODbL sidecar (P16) | Attribution + license files generated with the bake |
+| **P15 — MapLibre viewer** | Style copying | Bright basemap + MapTiler contours + key + CDN arrive with the example (P11, P15) | Hand-written minimal local style; string-scan gate; offline render proof |
+| P15 | Height expression | Zoom-interpolated extrusions misrepresent data (P19); `render_height` field mismatch → invisible buildings (P15) | Fixed identity heights from the one resolver; field-existence fixture |
+| **P16 — Generator + routing** | World routing | Frozen `/maps/metro/` + 4 allowlists make "alongside" impossible as assumed (P1) | Routing spike first; explicit build-shape decision (per-world builds default); single-sourced allowlist |
+| P16 | Kit representation | Unique-per-building GLB or kit overwrite breaks Ampang + lint (P2, P8) | Representation decision with budget numbers; additive-only kit changes; closure check |
+| P16 | Topology conversion | Roundabouts/bridges/tunnels flattened or dropped silently (P7) | Per-class/brunnel/oneway rules + connectivity & clearance reports as generator byproducts |
+| P16 | Transform | Mirrored world (P4); winding/normals inverted (P9) | One tested transform; orientation asserted in game space; measured against a known-good kit entry |
+| **P17 — Gate & perf** | Declared PASS | Wrong-world/name-only/teleport/screenshot-only proofs (P12) | Name↔path↔URL binding, real-spawn drives (bridge + roundabout), collision probe, negative fixture per marker |
+| P17 | Perf | Real-meter density vs schema-2 ceilings on both adapters (P8) | Per-adapter measured runs; tamper-refusing recompute; no ceiling edits to force PASS (v2.0 D-10b precedent: fix the contract, never weaken the gate) |
+| P17 | Pristine capture | Bake/generate/deploy writes into `captures/live/` (via a path bug in new verbs) | Existing deploy guards generalized to new verbs; `check:capture` in the gate run |
 
 ---
 
-## Integration Gotchas
+## "Looks Done But Isn't" Checklist (v2.1)
 
-| Integration | Common Mistake | Correct Approach |
-|---|---|---|
-| **serve.js ↔ game** | Letting `?map=` on *asset* requests mutate a shared `activeMap` | Set the world on the document request (cookie) or derive per-request; never share mutable state across connections. |
-| **serve.js ↔ capture** | Putting ampang content into `maps/metro/` with `name:"ampang"` | Keep each `maps/<world>/map.json` self-consistent (`name` == directory). Router maps `/maps/metro/`→`/maps/<world>/` per request only. |
-| **verify.js ↔ game** | Assuming click → reload → `?map=` URL | Support both `auto` (reload) and `in-place` entry modes; assert boot markers, not URL shape. |
-| **forma → merge-into-kit** | Assuming forma GLB is the final kit asset | forma = geometry source; merge pipeline adds meshopt/quantization/palette/`_MATID`/scene linkage. |
-| **forma → textures** | Adding PNG PBR maps to the city kit | Kit has only KTX2 plaster triple; encode surface identity in palette + `_MATID`, not new maps. |
-| **map.json ↔ kit.json ↔ kit.glb** | Three separate name spaces drift | One constants source; pack-time check that every `landmarks.assets`/`lods[].node` resolves. |
-| **generate-map ↔ minimap/landuse** | Regenerating map.json but not textures | Single generator emits all three deterministically; assert extension/url match. |
-| **intro ↔ audio** | Resuming AudioContext after `await` | `resume()` synchronously in the click/keydown handler. |
-| **cityApi ↔ physics** | Swapping world without removing colliders | Remove `city-collision-proxy` + bounds/car colliders; re-add from new `cityApi.collectColliders()`. |
+Derived from the pitfalls above; every item wants a measurement, not an eyeball:
+
+- [ ] **Routing:** `?map=putrajaya_test` on the *unmodified* bundle path loads `/maps/putrajaya_test/map.json` **as decided in P16's spike** — or the per-world-build shape is documented and the gate asserts that shape. No silent metro-tree substitution.
+- [ ] **Identity:** served `map.json.name == "putrajaya_test"` **and** served path == the world's own tree (per chosen shape); negative fixture with a mislabelled tree FAILs.
+- [ ] **Allowlist:** one shared WORLDS source; deploy/serve/verify/serve-contract all accept `putrajaya_test` and still reject unknowns (`--map bogus` FAILs).
+- [ ] **Capture pristine:** `check:capture` 333/333 after bake+generate+deploy+gate.
+- [ ] **Extract pin:** provenance sidecar has source, date, bbox, mapping version, SHA-256; two consecutive generator runs byte-identical; re-bake requires a reviewed pin update.
+- [ ] **Height census:** % buildings by height source (`height|levels|part|default`) published; viewer and game heights agree on sampled named buildings; junk-tag quarantine counts > 0-handled explicitly.
+- [ ] **Validity:** invalid/repaired/dropped polygon counts published; zero self-intersecting rings in shipped geometry; holes preserved (courtyard probe).
+- [ ] **Handedness:** anchor fixtures (mosque, lake bridge, roundabout) at correct (+x/−z) game positions; circulation direction correct; minimap anchors match.
+- [ ] **Topology:** drivable-set policy by class; roundabout driven around (not across); one lake bridge driven end-to-end on its deck; tunnels/underpasses accounted (dropped-or-capped counts); graph connected from spawn; spawn measured **on** a road (distance ≈ 0), facing respecting `oneway`.
+- [ ] **Clearance:** static footprint-to-road clearance report with clip/drop counts; contact-free arterial drive probe.
+- [ ] **Colliders:** drive-into-named-building stops; drive-past-corner doesn't snag; courtyard not invisibly blocked.
+- [ ] **Facing:** rooftops visible from above, walls correctly lit, from the **game** camera at two elevations; flipped-winding fixture FAILs the probe.
+- [ ] **Z-fighting:** two-distance capture diff clean on dual carriageways/roundabout/bridge deck.
+- [ ] **Kit integrity:** pre-existing Ampang indices/palette/hulls unchanged (closure diff empty); `lintglb` PASS on shipped kit; `[metro]` counts for Ampang unchanged vs baseline.
+- [ ] **Perf:** draw calls + frame time within schema-2 ceilings on **both** adapters, measured; ceiling file untampered (recompute refuses).
+- [ ] **Viewer offline:** zero external requests (tiles/glyphs/fonts/CDN) with network blocked; no `key=`/vendor strings in shipped artifacts (scan of built output); no `contours`/`raster-dem`/`terrain` in style JSON.
+- [ ] **Attribution:** viewer shows © OpenStreetMap contributors + ODbL; extract/generator provenance carries the notice; nothing in the artifact is publicly redistributable beyond the ODbL data split.
+- [ ] **Bounds/textures:** all geometry inside `bounds`; landuse/minimap URLs resolve (no 404); minimap anchors registered; lake painted (or omission explicitly declared).
 
 ---
 
-## Performance Traps
+## Recovery Costs (if discovered late)
 
-| Trap | Symptoms | Prevention | When It Breaks |
+| Pitfall | Discovery phase | Recovery cost | Note |
 |---|---|---|---|
-| Title still boots full 3D | First paint slow (~6.7s), high GPU memory before play | Defer `zX()` + renderer creation until after world click | Immediately — defeats the whole goal |
-| Double `[metro]` instancers after swap | 2× draw calls, overlapping geometry | `dispose()` old `cityApi` before building new | First swap |
-| Unique geometry per densified building | Draw calls scale with variant count | Instance shared geometries; vary via palette | A few dozen unique meshes, worse with rain/post |
-| Uncompressed forma GLBs | Larger downloads, first-load hitch | Run meshopt+quantize pipeline | Larger landmarks / many pieces |
-| No LODs on landmarks | Far-away landmarks cost full tris | 3 LODs, `_lod1/_lod2` | ≥4 landmarks + density |
-| GPU memory leak across switches | `device.lost` after N switches | Dispose + prewarm; track GPU memory | After repeated switching |
-| Unbounded density → occlusion/instancer update cost | Frame time climbs, occlusion threshold thrash | Respect `cityDrawDistance`/`cityLodScale`; budget check | Denser map than budget |
-
----
-
-## Security Mistakes
-
-| Mistake | Risk | Prevention |
-|---|---|---|
-| Router `p` rewrite path traversal | `?map=../../` or crafted `?map` could escape root | Keep `f.startsWith(root)` check; restrict `activeMap` to an allowlist `{metro, ampang}` (current code allows any `?map` value to set `activeMap`, only routing on exact `metro|ampang` — tighten validation). |
-| Serve `activeMap` accepting arbitrary target on `/__map/<target>` | Process-global set by anyone who can hit the endpoint | For personal-use local server this is fine, but refuse anything but known world ids. |
-| Deploy overlay path escape | Overlay copy could write outside build | Already guarded (`resolved.startsWith(buildDir + sep)`) — keep. |
-| Legal: redistributing forma or captured assets | Copyright/GPL violation | forma is GPL-3.0 dev-only; never ship forma code/assets in the build; keep mods personal-use (PROJECT constraint). |
-
----
-
-## UX Pitfalls
-
-| Pitfall | User Impact | Better Approach |
-|---|---|---|
-| "ENTER AMPUNK" but internal id `ampang` leaks into UI | Label inconsistency, confusion | Display-only rename; keep `data-world="ampang"` and `?map=ampang` internal. |
-| Title button enabled only after gsap intro completes | ~7s before player can act | Title-first should let the player act sooner; keep the guard but shorten/eliminate the world preload. |
-| Silent reload on world pick | Flash/reset, lost context | In-place switch (or reload that preserves chosen world without re-running intro). |
-| Silent world (audio gesture lost) | Thinks game is broken | Resume audio in the click handler; surface state. |
-| Minimap shows stale/wrong layout | Lost, can't navigate | Regenerate minimap/landuse with map. |
-| Car falls through landmark / invisible wall | Frustration | Correct `hull` colliders + clearance validation. |
-
----
-
-## "Looks Done But Isn't" Checklist
-
-- [ ] **Title-first:** No `kit.glb`/`map.json`/`plaster_*.ktx2` request and no `[metro]` log before the world is chosen — verified via network/console markers, not a screenshot.
-- [ ] **In-place select:** One `[metro]` log per session; no `device.lost`; draw-call count stable across a switch.
-- [ ] **Deterministic content:** Served `map.json.name` **and** `map.json` path both match the chosen world; two tabs with different worlds don't cross-contaminate.
-- [ ] **Audio:** `AudioContext.state === "running"` immediately after world entry (no extra click needed).
-- [ ] **Intro teardown:** Only one set of intro listeners; Enter fires `chooseWorld` exactly once.
-- [ ] **forma output:** `lintglb` passes (extensions present, ≤1 material, ≤3 LODs, names ok); pivot at base; dimensions match `kit.json`.
-- [ ] **Registration:** Every `landmarks.assets` resolves to a `kit.json.towers[].name` whose `lods[].node` exist in the GLB.
-- [ ] **Colliders:** New landmarks have tight `hull` boxes clear of roads; car neither passes through nor snags.
-- [ ] **Budget:** `[metro]` counts and draw calls stay within the pre-v2 budget; new pieces are instanced with LODs.
-- [ ] **Map artifacts:** Minimap/landuse regenerated; extensions/urls match; `map.json` hash reproducible from seed.
-- [ ] **Spawn & routes:** Spawn not inside geometry; missions/races/sigils still clear after density.
-- [ ] **verify:** Updated harness passes in `in-place` mode and still passes in legacy `auto` mode.
-
----
-
-## Recovery Strategies
-
-| Pitfall | Recovery Cost | Recovery Steps |
-|---|---|---|
-| Title still boots 3D | MEDIUM | Move `mJ`'s world-load behind the world-pick handler (or `?nointro` gate); keep static HTML title. |
-| Wrong content after reload | LOW–MEDIUM | Fix `maps/metro/map.json` name; refactor `activeMap` to per-request/session; re-run verify with path assertion. |
-| Double boot / leaks | HIGH | Introduce `swapWorld` with full dispose+collider teardown; if too risky, fall back to reload-with-`?map=` (no title re-init). |
-| Audio silent | LOW | Move `resume()` into the click handler; re-test in fresh profile. |
-| Multi-fire intro | LOW | Call `intro.destroy()` before re-mount; keep single guard flag. |
-| forma GLB rejected | MEDIUM | Run merge+compress pipeline; normalize pivot/units; extend `NAME_RE`; author LODs. |
-| Landmark invisible | MEDIUM | Fix name resolution (`lods[].node` ↔ GLB ↔ `landmarks.assets`); re-merge. |
-| Draw-call blowout | MEDIUM–HIGH | Revert unique geometry; instance + palette variation; re-budget. |
-| verify all-red | LOW (if designed) | Add `in-place` entry mode + two-phase markers + explicit `--map-name`; stop asserting URL reload. |
-
----
-
-## Pitfall-to-Phase Mapping
-
-Phases continue from v1.1's Phase 9. Suggested: **Phase 10 = title-first boot design**, **Phase 11 = in-place world switch + determinism**, **Phase 12 = forma + Ampang v2 kit/landmarks/density**, **Phase 13 = verification & performance budget**.
-
-| Pitfall | Prevention Phase | Verification |
-|---|---|---|
-| 1. Title hides, still boots | Phase 10 | No map/kit/ktx2 request + no `[metro]` log before click |
-| 2. Wrong content after reload / activeMap race | Phase 11 (naming fix can start Phase 10) | name+path assertions; two-tab test; per-request world |
-| 3. Double boot / leaks / collider dup | Phase 11 | `[metro]` count == 1; draw calls stable; no device.lost |
-| 4. Audio gesture lost | Phase 11 | AudioContext `running` after entry |
-| 5. Intro multi-mount multi-fire | Phase 11 | One listener set; single `chooseWorld` fire |
-| 6. Shader stall / device loss on swap | Phase 11 (+12,13 perf) | prewarm on every swap; no lost device |
-| 7. forma GLB vs kit contract | Phase 12 (Phase 10 spike) | `lintglb` + merge pipeline + pivot/unit check |
-| 8. Unregistered landmark names | Phase 12 (+13) | resolvable-name check; `landmarks.count` > 0 |
-| 9. Draw-call explosion / no LOD | Phase 12 (+13 budget) | draw-call budget; instanced + LODs |
-| 10. Missing/wrong landmark colliders | Phase 12 (+13 drive) | no pass-through, no snag; hull clearance |
-| 11. verify breaks on title-first | Phase 13 (design in 10) | `in-place` mode + two-phase markers + `--map-name` |
-| 12. Minimap/landuse drift, stale bounds | Phase 12 (+13) | regenerated artifacts; reproducible hash; route clearance |
+| Routing shape (P1) | P17 | **HIGH** | Build-shape change reopens deploy/serve/gate/title design; decide in P16 spike |
+| Kit representation (P8) | P17 | **HIGH** | Re-choosing fillers↔merged↔bucketed redoes the generator core + budget proof |
+| Mirrored transform (P4) | P17 | MEDIUM | One-function fix *if* centralized; catastrophic if signs were inlined per feature |
+| Height default policy (P3) | P16+ | MEDIUM | Re-bake + regenerate; cheap only while the resolver is one shared module |
+| MVT-clipped bake (P5) | P16 | MEDIUM–HIGH | Re-bake from PBF; all downstream artifacts regenerate |
+| Invalid-polygon extrusion (P6) | P17 | MEDIUM | Bake repair step added; generator unchanged if it only consumed validated rings |
+| Winding/normals (P9) | P16 | LOW–MEDIUM | Orientation normalization is localized if done at generation |
+| Z-fighting (P10) | P17 | LOW–MEDIUM | Ribbon dedupe/ε-offset in generator + landuse repaint |
+| Key/CDN leakage (P11) | P15 | LOW (viewer) / **HIGH if a real key was committed** | Rotate key; git history rewrite is the expensive branch — scan early |
+| Declared-PASS gate (P12) | P17 | MEDIUM | Fixtures designed with markers are cheap; retrofitting trust is not |
 
 ---
 
 ## Sources
 
-- Bundle behavior read directly from `captures/live/assets/index-BF0aHqAk.js`: `const Rm=(…get("map")==="ampang")?"/maps/ampang/":"/maps/metro/"`; `chooseWorld` (`location.href` only when `w!==cur`, audio `resume()` inline in handler, `destroy()` contract); `Xi.cityMode`/`?nointro` flags; `cityApi.dispose()` incl. `root.removeFromParent()`; `Yle` shader prewarm + "COMPILING SHADERS"; `[metro]` log; `device.lost` logger.
-- `docs/engine/map-city-kit.md` — placement strides, kit.json shapes, landmarks-are-towers, LOD/instancing, `collectColliders()`, plaster KTX2 triple, `vj` loader.
-- `toolkit/lib/serve.js` — module-level `let activeMap`, `?map=` mutation, `/__map/` control, path rewrite, no-store.
-- `toolkit/lib/verify.js` — reload-based `runScenario` (`waitForURL(?map=)`), `expectedMapName` from `maps/metro/map.json`, markers, `enteredWorld` requirement.
-- `toolkit/lib/lintglb.js` — `REQUIRED_EXTENSIONS` (meshopt + quantization), `MAX_MATERIALS=1`, `MAX_LODS=3`, naming regex, LOD0 tri cap.
-- `tools/merge-into-kit.js` — merge/scene-linkage, `NAME_RE=/twr_cube|twr_klcc/`, `_MATID` fill, meshopt+quantize+dedup.
-- `mods/ampang/overlay/maps/{metro,ampang}/map.json` — both `name:"ampang"` (byte-identical) — root cause of verify name/content inversion.
-- `mods/ampang/overlay/` + `captures/live/index.html` — PWA shell, module script, only `<noscript>` in body (safe title insertion point).
-- `toolkit/lib/deploy.js`, `toolkit/lib/doctor.js` — overlay apply (path guard), capture integrity/browser checks.
-- forma README (github wrong-nebula/forma, `forma-3d@0.4.2`): glTF 2.0 **Y-up** GLB with **PBR + LSCM/triplanar UVs**; importers `.glb/.obj/.stl`; `decimate`; **no** Draco/KTX2/meshopt/`_MATID`/palette. MEDIUM confidence (upstream docs, not yet exercised in-repo).
+**This system (HIGH confidence — read directly, 2026-12-06):**
+- `.planning/PROJECT.md` — v2.1 scope, constraints, out-of-scope contours/live-tiles, v2.0 decisions (measured gates, seed determinism, per-adapter ceilings, D-16 splice boundary).
+- `.planning/STATE.md` — D-10 kit one-primitive contract, D-17 metro-content identity, stride-6 correction, gate history.
+- `mods/ampang/overlay/index-BF0aHqAk.js` — `const Rm="/maps/metro/"` (frozen path, Pitfall 1).
+- `mods/ampang/overlay/index.html:595-846` — title shell, `data-world`, `replaceState('?map=<w>&nointro')`.
+- `toolkit/lib/deploy.js` — `WORLDS:23`, `deployAmpangBase:252-300` (wholesale maps/, ampang name check), capture guards.
+- `toolkit/lib/serve.js:216,304-313` — stateless serve, world whitelist 400.
+- `toolkit/lib/verify.js:26,47,1561-1562,1597` — allowlists, `--map-name` rejection; `toolkit/lib/serve-contract.js:15` — fourth allowlist + regexes.
+- `toolkit/lib/lintglb.js:8-12` — kit naming/material/extension/tri rules.
+- `toolkit/index.js` — verb contract (one JSON object, exit codes), `FLAGS_WITH_VALUE` discipline for any new verb.
+- `docs/engine/map-city-kit.md` — `Rm`/`Cp` constants, strides, seed hash, hulls = colliders, LOD/draw-distance conventions.
+- `mods/ampang/overlay/models/game/city/kit.json:1103ff` — `bld_*` entry shape (width/depth/height/hull/lods.tris).
+- `mods/ampang/overlay/maps/ampang/map.json:1` — bounds/texture/scale/groundY/waterY/spawn contract.
+- `tools/generate-map.js` — Ampang-only assumptions to not inherit: 3 m node snap (:35-44), AKLEH elevated points (:134-179), spawn-on-road lesson (:212-215), clearance tests (:300-312), kit reads from capture (:261), uniform-scale placements, district seed-hash assignment.
 
----
-*Pitfalls research for: v2.0 title-first boot, in-place world selection, forma landmark authoring, Ampang map v2*
-*Researched: 2026-12-03*
+**External (MEDIUM unless noted):**
+- OpenMapTiles schema & building ETL — `render_height` = height, else levels×3.66, else 5 m; `render_min_height`, `hide_3d`; transportation `class/brunnel/oneway/layer` fields; `height < 3000` guard. https://openmaptiles.org/docs/schema/ · https://github.com/openmaptiles/openmaptiles/blob/master/layers/building/building.yaml
+- MapLibre GL JS examples — 3D buildings (`tiles.openfreemap.org/styles/bright`, `render_height` interpolate z15→16) https://maplibre.org/maplibre-gl-js/docs/examples/display-buildings-in-3d/ ; Add a vector tile source (MapTiler contours source `api.maptiler.com/tiles/contours/tiles.json?key=get_your_own_…`, source-layer `contour`) https://maplibre.org/maplibre-gl-js/docs/examples/add-a-vector-tile-source/ ; Add Contour Lines (mlcontour DEM pipeline) https://maplibre.org/maplibre-gl-js/docs/examples/add-contour-lines/
+- MVT clipping — Mapbox vector-tile spec (clipping at tile+buffer; stitching needs id dissolve) https://docs.mapbox.com/vector-tiles/specification ; GDAL MVT driver ("tile clipping artifacts remain… does not merge fragments") https://gdal.org/en/stable/drivers/vector/mvt.html ; MapLibre tile-boundary discontinuity issue #4685 (buffer must exceed styled line width).
+- Earcut README — valid-input assumption; invalid input → overlapping/outside triangles; output winding CCW y-up. https://github.com/mapbox/earcut
+- Height-tag coverage — OSM wiki `Key:height`, `Key:building:levels` (junk/fractional values; 3 m/level rendering default); global completeness studies (levels on a minority of buildings; Malaysia-specific rate **unmeasured — LOW** until P14 census).
+- ODbL attribution — OSMF Licence/Attribution Guidelines (Produced Work public-use trigger; database notice requirements; "© OpenStreetMap contributors" + ODbL link). https://osmfoundation.org/wiki/Licence/Attribution_Guidelines · Legal FAQ https://wiki.openstreetmap.org/wiki/Licence/Legal_FAQ
+
+*Pitfalls research for: v2.1 Putrajaya Test World — baked vector extract, MapLibre viewer, generator verb, three-world gate.*
+*Researched: 2026-12-06*

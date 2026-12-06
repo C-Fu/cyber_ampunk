@@ -1,186 +1,179 @@
-# Stack Research — v2.0 Additions (Forma Authoring + Title-First Boot)
+# Stack Research — v2.1 Additions (Putrajaya Tile-Built Test World)
 
-**Domain:** Reverse-engineered mod tooling for a captured Three.js/WebGPU Vite game build (offline, personal use)
-**Researched:** 2026-12-03
-**Confidence:** HIGH on forma (npm registry + live CLI probe + source docs), HIGH on boot constraint (bundle/deobfuscation evidence), MEDIUM on validation-library choice (glTF-Validator is stale but authoritative)
+**Domain:** Baked OSM vector extract → standalone MapLibre viewer + drivable world in the captured Three.js/WebGPU game build (offline, personal-use modding)
+**Researched:** 2026-12-06
+**Confidence:** HIGH on library versions and the decode path (npm registry + live tile decode probe against the actual Putrajaya z14 tile), HIGH on the OpenMapTiles schema fields (upstream SQL/YAML), MEDIUM on z14 footprint fidelity and on per-building kit-node count tolerance in the captured loader (both need an early phase spike — see Gaps)
 
-Scope: **only** the two v2.0 capability areas — (1) forma (`forma-3d`) adoption as MCP server + repo dev dependency for landmark/kit GLB authoring, and (2) title-first boot in the minified bundle overlay. Existing stack (Node toolkit, serve router, Playwright/CDP verify, `@gltf-transform/*`, meshopt, `zod`) is unchanged and not re-researched.
+Scope: **only** the v2.1 additions — (1) baked, pinned Putrajaya vector extract, (2) standalone MapLibre viewer, (3) a `toolkit` generator verb producing `?map=putrajaya_test`. The existing validated stack (captured build in `captures/live/`, Node toolkit CLI+MCP, `tools/generate-map.js`, forma-3d pipeline, city-kit contract, stateless path-only serve, 11-row verify gate) is **not** re-researched and does not change. Nothing here patches the captured bundle; `captures/live/` stays byte-pristine with no new splice.
 
 ## Recommended Stack
 
-### Core Technologies
+### Core Technologies — new in v2.1
 
 | Technology | Version | Purpose | Why Recommended |
 |---|---|---|---|
-| `forma-3d` | `^0.4.2` (latest as of 2026-12-03) | Pure-Rust headless polyhedral modeling engine — CLI (`forma`), WASM lib (ESM import), and MCP server (`forma-3d-mcp`) | Replaces headless Blender as the landmark authoring engine. ~0.8 MB WASM, zero dependencies (`dependencies` is empty in the published manifest), Node `>=18`. CLI probe on this machine: `eval` of a box tower produced a valid 2.3 KB GLB (glTF 2.0, one node `forma_mesh`, one material, `POSITION/NORMAL/TEXCOORD_0`) in ~100 ms with no GPU. GPL-3.0-or-later — used as a **build-time dev tool only**, nothing from it ships in the game build, so the GPL does not reach the mod output. |
-| `@modelcontextprotocol/sdk` | `^1.32.2` (only if bridging forma into the existing `mcp/server.js`) | Optional wrapper to re-expose/expose forma tools through our single MCP endpoint instead of a second server entry | Our MCP server (`mcp/server.js`) is a hand-rolled stdio JSON-RPC 2.0 loop with **zero MCP SDK dependency** by convention (spawns the toolkit CLI for all logic). Two valid shapes: **A)** register `forma-3d-mcp` as a *separate* MCP server in the OpenCode config (recommended — zero new code, forma's own 4-tool, 789-token schema); **B)** add the SDK only if you want a single "ampunk" server that fronts both the toolkit and forma. Do **not** hand-roll forma's MCP protocol — forma already ships it. |
-| Node `>=18` (existing) | current | Runs toolkit, MCP server, forma WASM/CLI | forma's `engines.node` is `>=18`; matches the existing toolkit runtime. No version bump needed. |
+| OpenFreeMap planet vector tiles (OpenMapTiles schema) | TileJSON `version` pinned at bake time (probed `20261122_124456_pt`, 2026-12-06); z14 only | Bake-time data source: `building` + `transportation` layers for the 2400×2000 m window | No API key, no account, global coverage (the future import-a-location tool needs arbitrary bboxes — a per-region PBF enum does not generalize). At 2.93°N a z14 tile spans ~2,443 m, so the window + buffer is a 2×2-to-3×3 tile fetch (~4–9 tiles, ~0.1 MB each — live probe: 108,391 bytes). Far inside OpenFreeMap's published offline allowance (≤3,000 tiles / 50 MB per download, ≤4 parallel requests, unique User-Agent). Data is OSM (ODbL) — attribution recorded in the extract manifest. **Trap found by probe:** tile URLs are versioned (`https://tiles.openfreemap.org/planet/<version>/14/{x}/{y}.pbf`, taken from the TileJSON `tiles` array); the unversioned path returns HTTP 200 with content-length 0. The bake verb must read the template from the fetched TileJSON, never hardcode it. |
+| `@mapbox/vector-tile` | `^3.0.0` (BSD-3-Clause, ESM) | Decode MVT/protobuf tiles in Node; `feature.toGeoJSON(x, y, z)` gives lon/lat geometry + properties | The canonical MVT reader (the same package MapLibre GL JS v6 itself depends on). Probe-verified against the live Putrajaya tile: layers `building` (with `render_height`/`render_min_height`) and `transportation` (with `class`) decode as expected. ESM-only (`type: module`) — toolkit is CommonJS, so the bake verb uses dynamic `import()` inside an async verb function (works on the repo's Node 26; first dynamic-import precedent in `toolkit/lib/` — flag it in the plan). |
+| `pbf` | `^5.2.1` (BSD-3-Clause, ESM) | Low-level protobuf reader feeding `@mapbox/vector-tile` | Required companion of vector-tile v3. API note from probe: v5 exports a **named** `PbfReader` class (`new VectorTile(new PbfReader(buf))`) — the old default-export snippet in many blog posts no longer works. Declare it directly (not only transitively) so the named import is explicit. Guard with `node:zlib` gunzip try/catch — tiles may arrive gzip-encoded depending on fetch path. |
+| `earcut` | `^3.2.4` (ISC, ESM, zero deps) | Triangulate building footprint top faces (holes supported via hole indices) | The standard JS polygon triangulator (Mapbox GL / Three.js lineage; also a MapLibre v6 dependency). ~4 KB gz. Building tops are planar polygons — exactly earcut's job. Everything else (walls, ribbons, clipping) is hand-rolled below; no other geometry library is needed. |
+| `maplibre-gl` | `^6.21.0` (BSD-3-Clause, ESM; latest published 2026-12-04) | Standalone viewer: dark inline style, road line layers + `fill-extrusion` building boxes | Current MapLibre GL JS. v6 dist ships `maplibre-gl.mjs` + separate `maplibre-gl-worker.mjs` + CSS — an unbundled viewer must call `setWorkerUrl()` pointing at the worker file. BSD-3, no key, no telemetry. Pin `^6.21.0`; if a v6 API surprise appears in phase work, `5.24.1` (`latest-5` dist-tag) is the fallback — the fill-extrusion pattern used here is identical across v4/v5/v6. |
+| `@gltf-transform/core` (existing) | `^4.5.1` (already a devDep) | Emit the putrajaya kit GLB (per-building prism primitives) | Already in the repo and already the path `tools/merge-into-kit.js` uses to enforce the kit contract (one primitive per kit node, shared material, `_MATID` VEC4, meshopt). **No new GLB library.** The generator builds prism geometry in Node arrays and hands it to the existing transform/merge path; `toolkit lintglb` remains the convention gate. |
 
-### Dev / Build Tooling (authoring pipeline, replaces Blender)
+### Supporting — hand-rolled in the toolkit (zero new deps)
 
-| Tool | Purpose | Notes |
+These follow the existing zero-dependency precedent (the hand-rolled PNG encoder in `toolkit/lib/pixels.js`):
+
+| Piece | Implementation | Why hand-rolled |
 |---|---|---|
-| `forma-3d` CLI (`forma eval --strict --out <glb>`) | Deterministic GLB build from `Forma-Pipe` scripts | `--strict` auto-rolls back non-manifold results; prints a ~100-token spatial diff (`WT`, `NM`, `g`, `vol`, `bbox`) — parse that for the verified-watertight gate. **Emits unit `FORMAT`** of whatever the script says (Z-up meters in-pipe, exported as `glTF Y-up` with `extras.forma_yup: true`). |
-| `forma-3d` WASM lib (`import { evalPipe, exportMesh } from 'forma-3d'`) | Programmatic build inside toolkit verbs (e.g. a `toolkit forma-build` verb) | Use only if you want forma embedded in Node code rather than shelling to the CLI. The CLI is enough for v2.0; prefer it (matches the repo's "spawn/exec, no in-process library" convention in `mcp/server.js` / `runCli`). |
-| `forma-3d-mcp` | Agent-facing MCP server: `eval` / `inspect` / `tx` / `export` | Register as its own server (see integration below). Tools let the agent iterate: build → inspect bbox/manifold → export GLB → optionally render a 4-view PNG. |
-| `@gltf-transform/core` + `/extensions` + `/functions` | **Post-process** forma GLBs into the kit merge contract | Already present (`^4.5.1`, used by `tools/merge-into-kit.js`). This is the critical bridge: forma's GLB has node `forma_mesh` — the kit loader matches geometry by **kit.json tower names**, so a rename + LOD-node + shared-material + `_MATID` pass is mandatory before merge. |
-| `@gltf-transform/cli` (`^4.5.1`) | Optional one-shot CLI for quantize/optimize/meshopt on authored GLBs | Only if you want a shell step without writing a toolkit verb. `merge-into-kit.js` already does `weld → quantize → dedup` + meshopt in code; reuse that path rather than adding a second optimizer. |
-| `gltf-validator` (`^2.0.0-dev.3.10`) | Spec conformance (glTF 2.0) validation of forma output and the final kit | **Authoritative** Khronos validator. Caveat: last publish 2024-10-22, still `dev` tag — acceptable as a conformance check, **not** as our kit-convention check. Pair with our `toolkit lintglb` (`toolkit/lib/lintglb.js`) which enforces the project rules (naming `bld_/twr_/sign_`, ≤3 LODs non-increasing, 1 material, `EXT_meshopt_compression` + `KHR_mesh_quantization`). |
-| `trimesh` (Python) | Optional geometric checks (watertight, Hausdorff, IoU) during authoring | **Recommended skip for v2.0** — forma's `eval --strict` already returns `WT=ok NM=0` and genus, and Python adds a second runtime to the repo. Use only if you need closed-mesh verification beyond forma's own report. |
+| Lon/lat → local meters | Equirectangular tangent plane at the pinned center: `x = R·cos(lat0)·Δlon_rad`, `z = −R·Δlat_rad`, `R = 6378137`. At 2.4 km extent the error vs. geodesic is <0.1%. Output space is the game's existing `[x,z]` with `BOUNDS ±1200/±1000` — same contract as `tools/generate-map.js`. | ~5 lines; a projection library (proj4) solves a problem this window doesn't have. |
+| Polygon clip to bbox | Sutherland–Hodgman per ring (buildings/polygons). | The clip region is an axis-aligned rectangle — the one clip case that needs no boolean-geometry library. `polygon-clipping@0.15.7` (last publish 2023) is unnecessary weight/risk. |
+| Polyline clip to bbox | Per-segment Liang–Barsky, stitching inside runs. | Roads crossing the window edge must terminate at the bounds, not overshoot into negative space outside `BOUNDS`. |
+| Building extrusion | Top face = earcut triangulation at `height`; walls = one quad per outer/hole edge from `base` (= `render_min_height`, usually 0) to `height`; no bottom face. Normals computed per face (flat shading matches the kit look). | ~40 lines; this is the same prism the viewer draws with fill-extrusion, so preview and game geometry stay conceptually identical. |
+| Road handling | **No ribbon geometry is emitted.** Roads become `map.json` `roads[]` entries `{points, width, type}` exactly like the Ampang generator — the captured game builds the drivable surface from points+width (kit.glb contains no roads: its keys are `palette/buildings/towers/props/signs`). Width = per-class constant (below). | Reuses the proven Ampang contract instead of inventing a ribbon mesh the bundle never asked for. |
+| Deterministic decode → GeoJSON | Sort features by `(layer, osm_id)`, round coordinates to a fixed precision, preserve raw tile bytes + SHA-256 per tile in the manifest (the repo's existing byte-identity convention). | Reproducibility gate: re-decoding `raw/` must reproduce `features.geojson` byte-identically (hash-checked in the verify gate extension). |
 
-### Verification (existing, extended)
+### Pinned extract artifact (new, in-repo)
 
-| Tool | Purpose | Notes |
-|---|---|---|
-| `playwright-core` `^1.65.1` + `toolkit verify` | Prove title-first boot and in-place selection | `toolkit/lib/verify.js` currently waits for `button.intro-button[data-world="<w>"]` and asserts the URL gains `?map=`. Title-first boot must update that scenario: assert **title renders with no `map.json` fetch**, and after click **no navigation** (URL unchanged) but gameplay markers present. |
-| `toolkit lintglb` (existing) | Kit-convention gate | Run after every forma-authored GLB *before* `merge-into-kit.js`. Currently rejects `forma_mesh` naming (foreign-name rule) — that's the intended signal that a rename pass is needed. |
-
-## Integration Points (concrete)
-
-### (1) Forma — repo + OpenCode MCP
-
-**OpenCode MCP config** (project-local; create `opencode.jsonc` at repo root — none exists today):
-
-```jsonc
-{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "forma": {
-      "type": "local",
-      "command": ["npx", "-y", "-p", "forma-3d", "forma-3d-mcp"],
-      "enabled": true
-    }
-  }
-}
 ```
-Alternative if you want it pinned to the repo install (no `npx` network at runtime): after `npm i -D forma-3d`, use `"command": ["./node_modules/.bin/forma-3d-mcp"]` (Windows: `node_modules\\.bin\\forma-3d-mcp.cmd`; running via `node node_modules/forma-3d/bin/forma-mcp.mjs` is the portable form).
-
-**package.json additions**
-```jsonc
-"devDependencies": { "forma-3d": "^0.4.2" },
-"scripts": {
-  "forma:build": "node toolkit/index.js forma-build",
-  "forma:mcp": "forma-3d-mcp"
-}
+mods/putrajaya_test/extract/
+  manifest.json      # {source: OpenFreeMap, tilejsonUrl, tilejsonVersion, tileUrlTemplate,
+                     #  fetchedAt, center:{lat,lon} (phase-pinned), bboxM, zoom:14,
+                     #  tiles:[{x,y,sha256,bytes}], counts:{building,transportation},
+                     #  attribution:"© OpenStreetMap contributors (ODbL)"}
+  tiles.json         # captured TileJSON verbatim (provenance for the version pin)
+  raw/14/{x}/{y}.pbf # raw tile bytes exactly as fetched — the reproducibility root
+  features.geojson   # normalized: buildings {osm_id,height,min_height} Polygon/MultiPolygon;
+                     # roads {class,subclass,oneway,brunnel,layer} LineString/MultiLineString,
+                     # clipped to bbox, in lon/lat (viewer-ready) — generator reprojects to meters
 ```
-Do **not** add forma to `dependencies` (it is a build/authoring tool, never referenced at serve time), and keep `mcp/server.js` (our server) unchanged in shape — forma is a *sibling* server, not a tool inside `mcp/server.js`.
 
-### (2) Forma output → kit merge contract (the gap that must be closed)
+Viewer and generator both consume `features.geojson` — one source of truth, so the preview cannot drift from the game world. Refetching happens only through an explicit re-bake (new TileJSON version → new manifest); the generator and viewer never touch the network.
 
-Probed output of `forma eval --strict --out x.glb <<'tower = box(20,20,60) | mat(...)'`:
-- `asset.generator: "forma-core 0.4"`, `extras.forma_yup: true`
-- one node + one mesh named **`forma_mesh`**, one material (`steel`)
-- attributes `POSITION, NORMAL, TEXCOORD_0` — no `_MATID`, no `EXT_meshopt_compression`
+**Height rule (generator, mirrors upstream OMT SQL):** `height = render_height` when finite and >0 (upstream computes `ceil(coalesce(height, levels*3.66, 5))` — so OSM `height`, else `building:levels`×3.66, else 5 m is already baked into the tile attribute). Final generator fallback for missing/invalid values: **9 m** (≈3 levels, documented constant `PUTRAJAYA_DEFAULT_HEIGHT_M`), clamped to `[3, 300]`. `render_min_height` becomes the extrusion base in the viewer only; in-game buildings sit at base 0 on the flat world.
 
-`tools/merge-into-kit.js` requires (Phase 5 contract): named nodes matching `twr_*/bld_*` (+ `_lod1/_lod2`), a single shared kit material, `_MATID` SCALAR attribute, meshopt extension, one buffer. Therefore the forma pipeline is:
+**Road class → width (m) table (generator constant):** `motorway 18, trunk 16, primary 14, secondary 11, tertiary 9, minor 7, service 4`. Keep-classes are exactly those seven (links are already folded into the base class upstream). Drop: `path, track, raceway, ferry, pier, transit, rail`, all `*_construction`, `subclass=rail/light_rail/subway/...`, `brunnel=tunnel`; keep `brunnel=bridge` (rendered flat). Drop `service=parking_aisle` (probe tile had 342 `service` segments — most are drives/aisles; keep driveway/alley/spur at width 4). Ignore `layer` (everything flat; elevated segments collapse to grade — accepted v2.1 simplification, noted for the future tool).
 
-1. `forma eval --strict` → authored `<landmark>.glb` under `assets-src/<landmark>/`.
-2. **Rename pass** (new small toolkit verb or extension to `merge-into-kit.js`): rename `forma_mesh` → `twr_<id>` (and duplicate/decimate for `_lod1`, `_lod2` — forma supports `| decimate(0.5)`; do LOD emission in the forma script or a second eval pass).
-3. `toolkit lintglb` — must pass.
-4. `node tools/merge-into-kit.js --mod mods/ampang --src ... --entries ...` — applies shared material, `_MATID`, meshopt, writes `kit.glb` + `kit.json` overlay.
-5. `gltf-validator` on the final `kit.glb` (conformance) + `toolkit verify` (boot + serve).
+## The Viewer (standalone, offline)
 
-This rename/LOD step is the single highest-risk integration item — plan an explicit phase task for it, not an implicit assumption.
+Serve shape: a static `viewer/` directory (generated/copied at bake time, like other overlay artifacts) containing `index.html`, the app script, `features.geojson`, and a `vendor/` copy of `maplibre-gl/dist/{maplibre-gl.mjs,maplibre-gl-worker.mjs,maplibre-gl.css}` (+ BSD-3 notice) taken from `node_modules` — no bundler, no runtime `node_modules` resolution, zero network. The existing stateless `toolkit serve` can serve it as plain static files.
 
-### (3) Title-first boot — options within "no bundle-logic patch"
+Style pattern (inline style JSON — **no basemap source at all**):
 
-Hard constraint from evidence (`docs/engine/map-city-kit.md`, grep of the overlay bundle):
-- `index.html` has exactly one body script: `<script type="module" src="/assets/index-BF0aHqAk.js">` (overlay `index.html:134`).
-- The bundle, at module init, reads `?map=` and sizes the renderer, then (async) runs `mJ` → `zX` → fetches `/maps/metro/map.json` + kit + landuse + billboards, **before** the intro overlay. The intro is the loader's exit path, not a gate.
-- `Xi.intro = !kp.has("nointro")` and `?alley` are the only pre-existing URL branches — precedent, not an extension point.
-- The overlay already ships a **patched `chooseWorld`** (overlay bundle lines ~1483) that does `location.href = ...map=<w>` when the world differs. That reload is the current "wrong content after reload" source, compounded by the module-level `activeMap` in `toolkit/lib/serve.js:40`.
+```js
+import { Map, setWorkerUrl } from 'maplibre-gl';
+setWorkerUrl('./vendor/maplibre-gl-worker.mjs');
 
-| Option | What it is | Pros | Cons / risk | Verdict |
-|---|---|---|---|---|
-| **A. Static title shell in overlay `index.html`** | Overlay-only HTML/CSS: paint the CYBER_AMPUNK title in plain DOM **before** the module script; keep the module script but `defer` it (still a separate file, not edited) until the player picks a world by injecting it via a tiny inline `<script type="module">` that `import()`s `/assets/index-...js` on click with the chosen `?map=` | Truly **no WebGPU, no map.json fetch** before the pick; title is the first paint; no bundle edit; no reload (the import happens once) | Requires the inline loader glue in `index.html` (overlay-owned, not bundle), and the bundle's own internal intro must be suppressed for the chosen world — use `?nointro` in the injected import URL, or the existing intro just becomes a redundant second screen. Must keep the bundle's `?map=` contract intact. | **RECOMMENDED.** This is the only option that satisfies "title renders with no 3D and no map fetch" *and* "no bundle patch". |
-| **B. Conditional bundle entry in HTML** | Overlay `index.html` ships **two** script tags (title first, bundle second) with the bundle's `src` set by a pre-script that reads `?map=` | Minimal | Still loads the bundle module immediately → renderer sizing + map fetch happen even before a pick, unless the bundle is gated (same as A). No added value over A for the boot-order requirement. | Redundant with A; use A. |
-| **C. Overlay script guard (intercept `fetch` / `location`)** | A pre-bundle script that monkeypatches `window.fetch` to hold `/maps/metro/*` until a pick and stubs the title | Smallest diff | Fragile: the bundle captures references at module-eval; the intro overlay is bundled, not DOM-injectable; renderer sizing already ran. High chance of breaking the `?map=` renderer-sizing path. | **Reject** — violates the "keep the build byte-identical where possible" spirit with invisible coupling. |
-| **D. Patch the existing overlay bundle's `chooseWorld` (current path)** | Edit `overlay/assets/index-BF0aHqAk.js` to not `location.href` on world change | Already present | Is a *bundle logic edit* (the project explicitly lists this out of scope), and cannot defer map fetch (fetch runs at init). | **Do not extend.** A supersedes it: with A, no reload path exists to fix because the import happens once with the chosen `?map=`. |
+const style = {
+  version: 8,
+  sources: { putrajaya: { type: 'geojson', data: './features.geojson' } },
+  layers: [
+    { id: 'bg', type: 'background', paint: { 'background-color': '#070510' } },
+    // road casing + surface, width by class-interpolated property, cyberpunk palette
+    { id: 'roads', type: 'line', source: 'putrajaya',
+      filter: ['==', ['get', 'kind'], 'road'],
+      paint: { 'line-color': '#22d3ee', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1, 16, ['get', 'width']] } },
+    // 3D building boxes from the same pinned polygons
+    { id: 'bld-3d', type: 'fill-extrusion', source: 'putrajaya',
+      filter: ['==', ['get', 'kind'], 'building'],
+      paint: {
+        'fill-extrusion-height': ['get', 'height'],
+        'fill-extrusion-base': ['get', 'min_height'],
+        'fill-extrusion-color': ['interpolate', ['linear'], ['get', 'height'], 5, '#312e81', 60, '#7c3aed', 200, '#f472b6'],
+        'fill-extrusion-opacity': 0.9 } },
+  ] };
+new Map({ container: 'map', style, center: [101.68, 2.93 /* phase-pinned */], zoom: 14.5, pitch: 60, maxPitch: 75 });
+```
 
-**Selected approach: A.** Concretely:
-- Overlay `index.html` gets a title `<div id="ampunk-title">` + inline styles + two buttons (`data-world="metro"`, `data-world="ampang"` labelled **ENTER AMPUNK** for `ampang`).
-- Replace the single body script with an inline `<script type="module">` that, on click, does `import('/assets/index-BF0aHqAk.js?map=' + id + '&nointro')` after removing the title DOM. (The query string on the module specifier is fine for the browser and lets the bundle's `URLSearchParams(location.search)` — which reads `location.search`, **not** the module URL — still work only if you also `history.replaceState` the search before import. **Verify this:** the bundle reads `location.search`, so the chosen map must be written to `location.search` *before* the import, e.g. `history.replaceState(null,'', '?map='+id+'&nointro'); import('/assets/index-BF0aHqAk.js')`. This is an HTML-level navigation state change, not a reload.)
-- Determinism: set `?map=` **and** `?nointro` in `location.search` before the single import, so the bundle sees one world and one intro flag for its whole lifetime.
-
-**Serve router (`toolkit/lib/serve.js`) must also change** (still not a game-bundle change): the module-level `activeMap` global is a race source. Replace with a **stateless** rule: resolve map from the request's `?map=`/`Referer`-derived map per request (or per-session cookie), and default to `metro`. This is the toolkit's own code (allowed), and removes the "wrong content after reload" class of bug regardless of boot flow.
-
-### Suggested new toolkit verbs (no bundler)
-- `toolkit/index.js forma-build <script.forma> --name twr_<id> --lods 0.5,0.2` → eval strict, rename, LOD emit, lintglb, writes `assets-src/<id>/*.glb`.
-- `toolkit verify` gains `--scenario title` asserting: title visible **before** any `/maps/*` or `/models/game/city/*` request, zero `navigator.gpu` pipeline creation before click, then in-place boot with gameplay markers and **unchanged URL path**.
+Why GeoJSON source rather than vector tiles in the viewer: the pinned window is small (probe tile: 108 KB; full extract expected low-single-digit MB GeoJSON — LOW-confidence estimate until bake). A GeoJSON source needs no tile protocol plugin, no z/x/y URL scheme, and is byte-identical input to the generator. If a future imported location makes the extract large, the same layers switch to a vector source (`source-layer: building`, `['get','render_height']`) — the pattern from MapLibre's official 3D-buildings example — without changing the generator.
 
 ## Installation
 
 ```bash
-# Forma as repo dev dependency + CLI/MCP binaries
-npm install -D forma-3d@^0.4.2
-
-# Already present (no change): @gltf-transform/{core,extensions,functions}, meshoptimizer, ktx2tools, playwright-core
-# Add only if you take the conformance gate:
-npm install -D gltf-validator@^2.0.0-dev.3.10
-
-# Only if opting into single-endpoint MCP (Option B for MCP shape):
-npm install @modelcontextprotocol/sdk@^1.32.2
+# v2.1 additions — all devDependencies (author-time/bake-time only; nothing ships
+# in the game build except derived GLB/JSON data). Matches the forma-3d /
+# @gltf-transform precedent. Pixel/serve runtime stays dependency-light.
+npm install -D @mapbox/vector-tile@^3.0.0 pbf@^5.2.1 earcut@^3.2.4 maplibre-gl@^6.21.0
 ```
 
-```bash
-# OpenCode: create repo-local opencode.jsonc (see Integration Points)
-# Smoke test forma without touching the repo:
-npx -y -p forma-3d forma spec           # ~355-token language reference
-npx -y -p forma-3d forma eval --strict --out out.glb <<< 't = box(20,20,60)'
+```jsonc
+// package.json additions (scripts follow the existing check:* convention)
+"scripts": {
+  "bake:putrajaya": "node toolkit/index.js bake-extract --center <lon,lat> --out mods/putrajaya_test/extract",
+  "generate:putrajaya": "node toolkit/index.js generate-putrajaya --extract mods/putrajaya_test/extract --out mods/putrajaya_test"
+}
 ```
+
+New toolkit surface (all following existing conventions — one JSON envelope `{ok, verb, ...}` on stdout, `node:` imports, value-flags registered in `FLAGS_WITH_VALUE` in `toolkit/index.js`, zod schemas like the existing validate path):
+
+- `bake-extract` (the **only** network verb): resolve TileJSON → versioned tile template → fetch the z14 tiles covering bbox+buffer (sequential or ≤4 parallel, unique UA) → store `raw/` + `manifest.json` (SHA-256 per tile) → decode → clip → write `features.geojson`.
+- `generate-putrajaya`: `features.geojson` → `mods/putrajaya_test/overlay/maps/putrajaya_test/map.json` (bounds/spawn-on-road/nodes/roads/buildings placements in the exact Ampang shapes), minimap/landuse PNGs via the existing zero-dep encoder (`toolkit/lib/pixels.js`), and per-building prism assets into the kit GLB/JSON through the existing `@gltf-transform` merge path + `lintglb` gate. Parameterized by `--center`/`--bbox` so the future import-a-location tool reuses it unchanged.
+
+## Integration Points (concrete)
+
+1. **Building geometry shape (the one real design fork).** Map placements are stride-6 `[assetIdx, x, yOff, z, rotY, scale]` — a *uniform* scale — so exact footprints/height cannot be placements of a generic box. Therefore each building becomes its **own kit asset**: prism geometry in local coords (centroid origin), placement `scale=1, rotY=0`, and a `kit.json` `buildings[]` entry whose `hull` slabs are the footprint AABB slices (the existing collision representation). Loader tolerance for hundreds of small assets is unproven — **spike in the first phase** (bake → generate → boot → drive into a building) before writing the full generator. Fallback if the loader balks: one merged buildings node + per-building hull entries decoupled from nodes (needs a bundle-behavior probe; do not assume).
+2. **Roads** need no geometry work: emit `map.json` `roads[]` with the width table above; `spawn.road` = index of a real kept-class road nearest the pinned center; `nodes[]` from polyline endpoints (dedupe by rounded coordinate). The existing map-bounds/serve validators apply unchanged. One probe remains: which `type` strings the bundle accepts for `roads[]` (Ampang uses e.g. `boulevard`) — reuse the Ampang vocabulary in the spike, don't invent new strings blindly.
+3. **Serve/deploy allowlists:** `toolkit/lib/deploy.js` currently rejects maps outside `metro|ampang`; extending it (and the title shell's world list, display `PUTRAJAYA_TEST` over internal id `putrajaya_test`) is a small code change in our own toolkit/overlay — explicitly not a bundle change. `?map=putrajaya_test` then flows through the existing stateless path-only serve.
+4. **Verify gate:** extend the 11-row gate with putrajaya_test rows (title/select/boot/walk/drive + screenshots, same fail-closed probe pattern), **plus** two v2.1-specific rows: (a) extract reproducibility — re-decode `raw/` and hash-compare against `features.geojson`; (b) viewer smoke — Playwright loads the viewer offline, asserts the `fill-extrusion` layer renders and **zero** requests leave for tile/style hosts (guards against accidentally shipping a live-basemap style).
+5. **Licenses:** OSM data ODbL — keep `© OpenStreetMap contributors` attribution in `manifest.json` and the viewer footer; project remains personal-use/no public redistribution (PROJECT.md constraint), so no share-alike distribution concern arises. Libraries are BSD-3 (maplibre-gl, @mapbox/vector-tile, pbf) and ISC (earcut) — permissive, keep notices with the vendored viewer copy. OpenFreeMap tile fetching respects its allowance (unique UA string identifying the bake verb, ≤4 parallel) — bake-time only, never at serve/runtime.
 
 ## Alternatives Considered
 
-| Recommended | Alternative | When to Use Alternative |
+| Recommended | Alternative | Why Not (for v2.1) / When to Use |
 |---|---|---|
-| `forma-3d` (CLI + MCP) | Headless Blender (`tools/blender-export.py`, existing) | Only if a model needs features forma lacks (texture baking, UV unwrap beyond LSCM/triplanar, NURBS/STEP export with analytic cylinders, skeletal animation). Architectural kit + landmarks do not. |
-| `forma-3d-mcp` as a separate MCP server | Embed forma calls into `mcp/server.js` | If the product decision is "one MCP server for everything". Costs an SDK dependency and duplicating forma's tool schemas. |
-| `toolkit lintglb` for kit-convention gate | `@gltf-transform` custom script | Never — `lintglb` already encodes this project's exact rules and selftests greedily. |
-| `gltf-validator` (spec) + `lintglb` (project) | `trimesh` (Python) | Only if you want independent closed-mesh/distance math; adds a Python runtime. |
+| OpenFreeMap z14 vector tiles (bake once, pin bytes) | Geofabrik Malaysia-Singapore-Brunei `.osm.pbf` (254,374,271 bytes, refreshed 2026-12-05 — probe-verified) parsed in Node | Raw OSM gives exact footprints and untouched `height`/`building:levels`/`building:part` relations — the fidelity ceiling. But: 254 MB download per re-bake; the npm parser `osm-pbf-parser@^2.3.0` is unmaintained since 2022-11 (deps `protocol-buffers@3`, old readable-stream); way→polygon assembly, node resolution, and multipolygon relation stitching would all be hand-rolled on a stale base. **Use as the documented fallback** if the phase spike finds z14 generalization too coarse — prefer a one-off `osmium` CLI bbox extract over the stale npm parser, feeding the same `features.geojson` schema. |
+| OpenFreeMap z14 tiles | PMTiles archive (single-file) as the extract/viewer format | PMTiles is a *distribution* format, not a data source — something still has to build it (tippecanoe / planetiler / Go `pmtiles` CLI; none are Node, all contradict the zero-binary toolkit shape). The npm `pmtiles@^4.5.0` package is a **decoder only** ("PMTiles archive decoder for browsers"). Reading a remotely hosted planet PMTiles by range request is possible but swaps in a different schema (Protomaps layers ≠ OMT `render_height`/`class`) and a hosted-build dependency, to save nothing at 4-tile scale. Revisit only if extracts grow past ~50 MB or need single-file hosting. |
+| OpenFreeMap z14 tiles | Self-hosted OpenMapTiles (PostGIS + imposm3 + tile server) | Correct schema at arbitrary zooms, but it is database/server infrastructure to produce 4 tiles once. Absurd weight for a personal-use baked extract. |
+| GeoJSON viewer source | XYZ vector-tile viewer (serve `raw/` tiles by path) | Works (`raw/` already is a tile tree) and matches the reference example's shape, but splits buildings at tile seams in the preview, adds a tile-URL scheme to maintain in the static viewer, and duplicates the generator's decode. GeoJSON keeps preview ≡ game. Switch later only for large extracts (see Viewer section). |
+| Hand-rolled clip/extrude/ribbon logic + `earcut` | `@turf/turf` modular (`@turf/simplify@^7.5.1` etc.) / `polygon-clipping@^0.15.7` | Turf is healthy and current, but the needed operations collapse to rectangle clipping + segment clipping + earcut — hand-rolled versions are shorter than the dependency surface and byte-deterministic. Add `@turf/simplify` only if z14 road polylines prove too dense for the `roads[]` budget in the spike (its Douglas–Peucker is the one genuinely reusable piece). |
+| z14 bake | Overpass API bbox query (GeoJSON) as bake source | Convenient for arbitrary bboxes and raw tags, but it's a live query service (rate limits, no byte-level pinning story, results change silently between runs). The future import tool *may* offer it as a fetch convenience, but the pinned-bytes-from-tiles path is strictly more reproducible for v2.1. Not adopted. |
 
 ## What NOT to Use
 
 | Avoid | Why | Use Instead |
 |---|---|---|
-| Bundler (Vite/esbuild/rollup) for the overlay | Overlay is a plain file-mirror applied at deploy; adding a build step breaks "captured build stays byte-identical" and the serve contract | Plain KB-sized Node scripts + `@gltf-transform` in code, invoked from `toolkit` |
-| Blender import into the new pipeline | 953 MB install, brittle `bpy`, contradicts v2.0 decision; forma output already validates | `forma-3d` + `merge-into-kit.js` |
-| `trimesh` npm (`0.0.8`) | Deprecated since 2018, dead | Python `trimesh` only if truly needed; otherwise forma's `WT/NM` + `lintglb` |
-| Editing `overlay/assets/index-BF0aHqAk.js` for boot flow | Is a bundle logic patch — explicitly out of scope; fetch-at-init cannot be deferred by editing `chooseWorld` alone | Static title shell in `index.html` (Option A) |
-| `npx` at serve/runtime for forma | `npx` may fetch from the network; the project is offline-first | `npm i -D` then invoke `node_modules/forma-3d/bin/...` |
+| Live MapTiler Cloud TileJSON + API key (from the reference 3D-buildings/contours example) | Requires an account/key at runtime — violates offline + no-key constraints outright; the example's `contours` layer (DEM-derived) is explicitly out of scope for v2.1 (flat roads + buildings only). Keyed TileJSON also can't be pinned byte-for-byte. | Inline dark style + local `features.geojson` (above). |
+| DEM / contour lines / hillshade (any source) | Explicitly excluded by the user and by PROJECT.md Out of Scope; the game world is flat (`groundY` plane). Terrain would also drag in raster-tile serving. | Nothing. Flat only. |
+| Runtime tile server (`tileserver-gl`, `martin`, planetiler serve, OpenFreeMap style URLs at runtime) | The capture must run with zero network; serve stays stateless static path-only. A tile server is a second long-lived process with its own failure modes for a 4-tile problem. | Baked `features.geojson` + generated GLB/JSON, served as static files. |
+| PMTiles writer toolchain (tippecanoe / planetiler / Go pmtiles CLI) and the `pmtiles` npm reader | Reader-only npm package; writers are non-Node binaries/jars outside the toolkit's shape. Single-file archive benefit is nil at this scale. | Raw `.pbf` per-tile files in `raw/` (already hash-pinned). |
+| Bright/full basemap styles (OpenFreeMap `liberty`/`bright` style JSON, Natural-Earth raster underlay) | User explicitly wants cyberpunk colours on plain polygons, no bright basemap; also network-fetched styles break offline pinning. | Own inline style: dark background + road lines + extrusions only. |
+| `osm-pbf-parser@^2.3.0` as the primary PBF path | Unmaintained since 2022; old protobuf/stream deps; still leaves polygon assembly to us. | OpenFreeMap tiles primary; osmium CLI one-off if the Geofabrik fallback ever triggers. |
+| GDAL / PostGIS / DuckDB-Spatial / Python shapely | Binary/infra weight (hundreds of MB, second runtimes) to decode 4 tiles and clip rectangles. | Node builtins (`node:zlib`, `node:crypto` SHA-256) + the three small deps above. |
+| A bundler (Vite/esbuild) for the viewer | Repeats the v2.0 rejection: the repo has no build step; overlay/serve is a file mirror. MapLibre v6 ships ready ESM dist files. | Copy `dist/` files into `viewer/vendor/`, plain `<script type="module">`. |
+| Fetching tiles inside the generator, viewer, or serve path | Any implicit network breaks offline reproducibility and the byte-pristine capture contract. | Network confined to the explicit `bake-extract` verb; everything downstream reads pinned files. |
 
 ## Stack Patterns by Variant
 
-**If you only need a handful of landmarks:**
-- Use `forma eval --strict --out` via a toolkit verb; skip the MCP server. forma's CLI is sufficient; MCP is a convenience for iterative agent loops.
+**If the spike shows z14 footprints too coarse** (generalized polygons, merged neighbors):
+- Trigger the Geofabrik fallback for this window only: one-off `osmium extract` bbox from `malaysia-singapore-brunei-latest.osm.pbf` → hand-rolled way assembly (or osmium→GeoJSON) → same `features.geojson` schema with raw `height`/`building:levels` (levels×3.66, default 9 m). Generator/viewer unchanged. Revisit only if it happens twice — then reconsider a z15-capable tile source for the future tool.
 
-**If landmarks need many booleans/subsurf and LODs:**
-- Use forma's `tx checkpoint/rollback`, `| decimate(0.5)` for LOD1, `| decimate(0.2)` for LOD2, `subsurf(1, crease=true)` for curvature; then the rename+merge pass.
+**If per-building kit assets break the loader** (node-count or hull-format limits):
+- Probe whether hulls can be decoupled from GLB nodes (merged buildings mesh + many hull entries). Do not patch bundle logic to find out — HTML/serve-level probes and `lintglb` first; a loader limit is a hard constraint to design around, per the no-bundle-patch rule (D-16 splice is the sole exception and is unrelated).
 
-**If title-first boot must keep the bundle literally unmodified *including* query params:**
-- Have the inline HTML loader write `location.search` via `history.replaceState` and call `import('/assets/index-BF0aHqAk.js')` with **no** module-specifier query — this is the closest to "unmodified entry".
+**If the extract grows** (future import-a-location with larger windows):
+- Viewer: switch the GeoJSON source to a vector source over the same baked tiles (MapLibre 3D-buildings pattern: `source-layer: building`, `fill-extrusion-height: ['get','render_height']`); generator unchanged. Consider PMTiles *then* — at that point the reader (`pmtiles@^4.5.0`) earns its dep if a single-file artifact is actually needed.
 
-**If the deployment needs two maps simultaneously with no shared server state:**
-- Serve router resolves per-request map (stateless). No change to bundle.
+**If road polylines bloat `map.json`:**
+- Add `@turf/simplify@^7.5.1` (single modular package, MIT) for Douglas–Peucker on road points only, with a fixed tolerance recorded in the manifest. Buildings stay unsimplified (footprint fidelity is the point).
 
 ## Version Compatibility
 
 | Package A | Compatible With | Notes |
 |---|---|---|
-| `forma-3d@0.4.2` | Node `>=18` | Zero npm dependencies; WASM + native CLI. `engines.node: >=18.0.0`. |
-| `forma-3d@0.4.2` | `@gltf-transform/core@4.5.1` | Verified: produced GLB parses in `NodeIO` (one mesh, `POSITION/NORMAL/TEXCOORD_0`). Rename/LOD required before merge. |
-| `@gltf-transform/cli@4.5.1` | `@gltf-transform/core@4.5.1` | Same minor — use together or not at all. |
-| `gltf-validator@2.0.0-dev.3.10` | any glTF 2.0 input | `dev.x` tag; last publish 2024-10-22. Treat as conformance-only. |
-| `@modelcontextprotocol/sdk@1.32.2` | Node `>=18`, existing `mcp/server.js` shape (if adopted) | Only for Option B; keep stdout JSON-only (matches `mcp/server.js` rule). |
+| `maplibre-gl@6.21.0` | Browsers with WebGL2; ESM hosts | Ships `dist/maplibre-gl.mjs` + `maplibre-gl-worker.mjs`; unbundled use needs `setWorkerUrl`. Its own deps already include `@mapbox/vector-tile@3`, `pbf@5`, `earcut@3` — the bake stack and viewer stack share one decoding lineage, which lowers drift risk. |
+| `@mapbox/vector-tile@3.0.0` | `pbf@^5.0.0` (declare `^5.2.1` directly), Node ≥16-class ESM | v3 is ESM-only, named-export `PbfReader` in pbf v5 (probe-verified). Toolkit CJS verbs reach it via dynamic `import()`. |
+| `earcut@3.2.4` | Node/browser ESM, zero deps | Default export function; hole indices are the sorted hole-start offsets. |
+| (existing) `@gltf-transform/*@4.5.1`, `zod@^4.6.7`, Node 26 | all of the above | No existing pin changes. Bake libs are devDependencies — serve/runtime paths import none of them. |
 
 ## Sources
 
-- npm registry (`npm view forma-3d …`) — version `0.4.2` (latest, modified 2026-12-03), license `GPL-3.0-or-later`, bins `forma` / `forma-3d` / `forma-mcp` / `forma-3d-mcp`, `engines.node >=18`, `dependencies: {}`, `dist.unpackedSize: 855514` — **HIGH**
-- forma repo README/AGENTS.md (`github.com/wrong-nebula/forma`) — MCP config, CLI (`eval --strict --out`), tool list, `Forma-Pipe`, rename-not-applied behavior — **HIGH**
-- Live CLI probe on this machine — box → valid 2.3 KB GLB (2.3 KB), node `forma_mesh`, material `steel`, glTF 2.0 Y-up, ~100 ms, no GPU — **HIGH**
-- `mods/ampang/overlay/index.html` (single body module script, line 134); overlay bundle `chooseWorld` (`location.href=…`) and `Xi.intro = !kp.has("nointro")` — **HIGH**
-- `docs/engine/map-city-kit.md`, `docs/engine/map-discovery-verdict.md`, `docs/modding-guide.md`, `toolkit/lib/serve.js:40`, `toolkit/lib/verify.js:48-79`, `tools/merge-into-kit.js`, `toolkit/lib/lintglb.js` — boot-order and kit-merge constraints — **HIGH**
-- npm registry `gltf-validator@2.0.0-dev.3.10`, `@gltf-transform/cli@4.5.1`, `trimesh@0.0.8` (deprecated) — **MEDIUM/HIGH**
+- npm registry (live `npm view`, 2026-12-06): `maplibre-gl@6.21.0` (BSD-3, latest dist-tag; `latest-5` = 5.24.1), `@mapbox/vector-tile@3.0.0` (BSD-3, ESM), `pbf@5.2.1` (BSD-3, ESM, named `PbfReader`), `earcut@3.2.4` (ISC), `pmtiles@4.5.0` (BSD-3, "PMTiles archive decoder"), `osm-pbf-parser@2.3.0` (modified 2022-11-08), `@turf/simplify@7.5.1`, `polygon-clipping@0.15.7` — **HIGH**
+- Live decode probe (this machine, 2026-12-06): fetched `https://tiles.openfreemap.org/planet/20261122_124456_pt/14/12819/8058.pbf` (108,391 bytes, Putrajaya z14 tile) and decoded in Node with `@mapbox/vector-tile` + `pbf`: `building` layer present with `render_height` values; `transportation` layer with `class` histogram (motorway/trunk/primary/secondary/tertiary/minor/service/path/… ). Also probed: unversioned tile path returns 200/0 bytes; versioned template comes from TileJSON `tiles` array; TileJSON `maxzoom: 14`, `building` layer zooms 13–14 — **HIGH**
+- OpenFreeMap Quick Start (https://openfreemap.org/quick_start/): no-key tiles, offline-download allowance (3,000 tiles/50 MB, ≤4 parallel, unique UA), style/source URLs — **HIGH**
+- OpenMapTiles upstream (`layers/building/building.sql`, `building.yaml`, `layers/transportation/transportation.yaml`): `render_height = ceil(coalesce(height, levels*3.66, 5))`, `render_min_height` formula, transportation `class` mapping (links folded into base class, `brunnel`, `oneway`, `layer`), building relation/outline handling — **HIGH**
+- Geofabrik download server HEAD probe (2026-12-06): `malaysia-singapore-brunei-latest.osm.pbf`, 254,374,271 bytes, `Last-Modified: 2026-12-05` — **HIGH** (fallback source only)
+- MapLibre GL JS official 3D-buildings example (https://maplibre.org/maplibre-gl-js/docs/examples/3d-buildings): fill-extrusion pattern (`render_height` interpolation, `hide_3d` filter) adapted in the Viewer section — **HIGH**
+- Repo evidence: `captures/live/models/game/city/kit.json` keys (palette/buildings/towers/props/signs — no roads), `mods/ampang/overlay/maps/ampang/map.json` shapes (`roads[] {points,width,type}`, stride-5 building placements), `tools/generate-map.js` BOUNDS/flow, `toolkit/index.js` verb/flag conventions, `package.json` (zod runtime dep; forma/@gltf-transform devDeps) — **HIGH**
 
 ---
-*Stack research for: Forma authoring adoption + title-first boot overlay, Milestone v2.0*
-*Researched: 2026-12-03*
+*Stack research for: v2.1 Putrajaya tile-built test world (baked extract + MapLibre viewer + generator verb)*
+*Researched: 2026-12-06*
