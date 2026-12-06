@@ -11,6 +11,7 @@
     "check:landmarks": "node tools/check-landmarks.js --mod mods/ampang --all --build builds/ampang --strict-ground",
     "check:landmark-pack": "node tools/check-landmark-pack.js",
     "check:minimap-landmarks": "node tools/check-minimap-landmarks.js",
+    "check:putrajaya-world": "node tools/check-putrajaya-world.js",
     "check:geo": "node tools/check-geo-module.js",
     "check:bake": "node tools/check-bake-extract.js --final-pin",
     "check:viewer": "node tools/check-viewer.js",
@@ -63,6 +64,7 @@
     "ktx2tools": "^1.1.0",
     "meshoptimizer": "^1.3.0",
     "pbf": "5.2.1",
-    "playwright-core": "^1.65.1"
+    "playwright-core": "^1.65.1",
+    "sharp": "0.35.5"
   }
 }
