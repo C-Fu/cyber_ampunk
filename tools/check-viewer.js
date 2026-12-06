@@ -771,6 +771,10 @@ async function main() {
         'style-expressions', 'honestyPct denominator guard (total===0) missing');
       expect(appText.includes('/^[\\w.-]+$/'), 'style-expressions', 'pin validation regex missing');
       expect(appText.includes("includes('..')"), 'style-expressions', 'pin dot-dot rejection missing');
+      expect(appText.includes('Array.isArray(data.features)'), 'style-expressions',
+        'features-envelope validation (Array.isArray(data.features)) missing (WR-03)');
+      expect(appText.includes('features.geojson is missing or malformed at'), 'style-expressions',
+        'malformed-extract error copy with the attempted URL missing (WR-03)');
       const bboxVals = {};
       for (const [constName, key] of [['BBOX_WEST', 'west'], ['BBOX_SOUTH', 'south'], ['BBOX_EAST', 'east'], ['BBOX_NORTH', 'north']]) {
         const bm = appText.match(new RegExp(constName + '\\s*=\\s*([0-9.]+)'));

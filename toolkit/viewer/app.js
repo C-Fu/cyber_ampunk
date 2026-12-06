@@ -231,10 +231,17 @@ async function main() {
     return;
   }
 
+  // A valid-JSON but shape-malformed payload (missing or non-array
+  // features) is an unreadable extract, not an empty pin (WR-03).
+  if (!data || !Array.isArray(data.features)) {
+    showOverlay('Extract data could not be read', `The active pin's features.geojson is missing or malformed at ${FEATURES_URL}. Re-bake the pin, then reload.`);
+    return;
+  }
+
   // Split once by frozen kind; tag each road with its display width metres
   // (class stays verbatim, _w is a viewer-only display property).
   const byKind = { building: [], road: [], water: [] };
-  const allFeatures = data && Array.isArray(data.features) ? data.features : [];
+  const allFeatures = data.features;
   for (const f of allFeatures) {
     const kind = f && f.properties ? f.properties.kind : undefined;
     if (Object.prototype.hasOwnProperty.call(byKind, kind)) byKind[kind].push(f);
