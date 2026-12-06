@@ -1,0 +1,624 @@
+// Parameterized world generator core: snapped roads graph + deterministic
+// spawn pick from pinned GeoJSON features. Named-field reads only for
+// feature properties (osm_id/class/oneway/brunnel/layer/kind) and geometry
+// (type/coordinates) — feature objects are never spread or merged, so
+// externally sourced tags cannot pollute prototypes. No timestamps, no RNG,
+// no network, no eval: projection is the shared geo transform only, output
+// rounding is r2 for game-space coordinates.
+const fs = require('node:fs');
+const path = require('node:path');
+const { toGame } = require('./geo/project.js');
+const { WIDTH_TABLE, widthForClass } = require('./geo/widths.js');
+
+const SNAP_TOL = 2.0;
+const REPO = path.join(__dirname, '..', '..');
+const ACTIVE_JSON_REL = 'mods/putrajaya_test/extract/active.json';
+
+function r2(v) {
+  const r = Math.round(v * 100) / 100;
+  return r === 0 ? 0 : r;
+}
+function r6(v) {
+  const r = Math.round(v * 1e6) / 1e6;
+  return r === 0 ? 0 : r;
+}
+function relPosix(absPath) {
+  return path.relative(REPO, absPath).split(path.sep).join('/');
+}
+function isDrivableClass(cls) {
+  let key = typeof cls === 'string' ? cls : '';
+  if (key.endsWith('_link')) key = key.slice(0, -'_link'.length);
+  return Object.prototype.hasOwnProperty.call(WIDTH_TABLE, key);
+}
+function numOr(v, fallback) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+// Default pin provenance (the single pin-path literal in this file): the
+// active pointer names the pin whose manifest carries the origin. Used when
+// buildGraph is called without an explicit origin, and by the verb wiring.
+function loadActivePin() {
+  const activePath = path.join(REPO, ACTIVE_JSON_REL);
+  const active = JSON.parse(fs.readFileSync(activePath, 'utf8'));
+  const pinName = active && typeof active.pin === 'string' ? active.pin : '';
+  if (!pinName) throw new Error('active pin pointer has no pin name');
+  const pinDirAbs = path.join(path.dirname(activePath), pinName);
+  const manifest = JSON.parse(fs.readFileSync(path.join(pinDirAbs, 'manifest.json'), 'utf8'));
+  return {
+    activeJsonPath: ACTIVE_JSON_REL,
+    pinDir: relPosix(pinDirAbs),
+    pinDirAbs,
+    manifest,
+  };
+}
+function originOfManifest(manifest) {
+  const o = manifest && manifest.origin ? manifest.origin : {};
+  const lat0 = Number(o.lat0);
+  const lon0 = Number(o.lon0);
+  if (!Number.isFinite(lat0) || !Number.isFinite(lon0)) {
+    throw new Error('pin manifest origin {lat0, lon0} missing or non-finite');
+  }
+  return { lat0, lon0 };
+}
+
+// Union-find over endpoint indices / graph nodes.
+function makeDSU(n) {
+  const parent = new Array(n);
+  for (let i = 0; i < n; i++) parent[i] = i;
+  function find(a) {
+    let r = a;
+    while (parent[r] !== r) r = parent[r];
+    while (parent[a] !== r) { const nxt = parent[a]; parent[a] = r; a = nxt; }
+    return r;
+  }
+  function union(a, b) {
+    const ra = find(a), rb = find(b);
+    if (ra !== rb) parent[rb] = ra;
+  }
+  return { find, union, parent };
+}
+
+function distToSegment(px, pz, x0, z0, x1, z1) {
+  const dx = x1 - x0, dz = z1 - z0;
+  const l2 = dx * dx + dz * dz;
+  if (l2 === 0) return { d: Math.hypot(px - x0, pz - z0), t: 0 };
+  const t = Math.max(0, Math.min(1, ((px - x0) * dx + (pz - z0) * dz) / l2));
+  return { d: Math.hypot(px - (x0 + t * dx), pz - (z0 + t * dz)), t };
+}
+
+function polylineLength(points) {
+  let len = 0;
+  for (let i = 0; i + 1 < points.length; i++) {
+    len += Math.hypot(points[i + 1][0] - points[i][0], points[i + 1][1] - points[i][1]);
+  }
+  return len;
+}
+
+function buildGraph(features, originOpt) {
+  let featureList = features;
+  if (featureList && !Array.isArray(featureList) && Array.isArray(featureList.features)) {
+    featureList = featureList.features;
+  }
+  if (!Array.isArray(featureList)) throw new TypeError('buildGraph: features must be an array');
+  let origin = originOpt;
+  if (!origin || !Number.isFinite(Number(origin.lat0)) || !Number.isFinite(Number(origin.lon0))) {
+    origin = originOfManifest(loadActivePin().manifest);
+  }
+  origin = { lat0: Number(origin.lat0), lon0: Number(origin.lon0) };
+
+  let roadFeatures = 0;
+  let drivableFeatures = 0;
+  let tunnelFeaturesDropped = 0;
+  let tunnelDrivablePartsDropped = 0;
+  let bridgeFeatures = 0;
+  let layerNegKeptFeatures = 0;
+  let closedParts = 0;
+
+  const parts = [];
+  for (const feature of featureList) {
+    if (!feature || typeof feature !== 'object') continue;
+    const geom = feature.geometry;
+    if (!geom || typeof geom !== 'object') continue;
+    const props = feature.properties && typeof feature.properties === 'object' ? feature.properties : {};
+    const kind = props.kind;
+    if (kind !== undefined && kind !== null && kind !== 'road') continue;
+    if (geom.type !== 'LineString' && geom.type !== 'MultiLineString') continue;
+    roadFeatures++;
+
+    const cls = typeof props.class === 'string' ? props.class : '';
+    const drivable = isDrivableClass(cls);
+    if (drivable) drivableFeatures++;
+    const brunnelRaw = props.brunnel;
+    const brunnel = brunnelRaw === 'bridge' || brunnelRaw === 'tunnel' ? brunnelRaw : null;
+    const layer = numOr(props.layer, 0);
+    const onewayRaw = numOr(props.oneway, 0);
+    const oneway = onewayRaw < 0 ? -1 : onewayRaw > 0 ? 1 : 0;
+    const osmId = numOr(props.osm_id, 0);
+
+    let partCoords = [];
+    if (geom.type === 'LineString') partCoords = [geom.coordinates];
+    else if (Array.isArray(geom.coordinates)) partCoords = geom.coordinates;
+
+    if (brunnel === 'tunnel') {
+      // A2 LOCK: tunnel exclusion is by brunnel==='tunnel' ONLY. Drivable
+      // layer<0 ways with brunnel null are kept at grade (see below).
+      tunnelFeaturesDropped++;
+      if (drivable) tunnelDrivablePartsDropped += partCoords.length;
+      continue;
+    }
+    if (brunnel === 'bridge') bridgeFeatures++;
+    if (!drivable) continue;
+    if (layer < 0 && brunnel === null) layerNegKeptFeatures++;
+
+    const wt = widthForClass(cls);
+    for (let partIdx = 0; partIdx < partCoords.length; partIdx++) {
+      const coords = partCoords[partIdx];
+      if (!Array.isArray(coords)) continue;
+      const pts = [];
+      for (const c of coords) {
+        if (!Array.isArray(c) || c.length < 2 || !Number.isFinite(Number(c[0])) || !Number.isFinite(Number(c[1]))) continue;
+        const g = toGame(Number(c[0]), Number(c[1]), origin);
+        const p = [r2(g[0]), r2(g[1])];
+        if (!pts.length || pts[pts.length - 1][0] !== p[0] || pts[pts.length - 1][1] !== p[1]) pts.push(p);
+      }
+      if (pts.length < 2) continue;
+      const closed = pts.length > 2 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1];
+      if (closed) closedParts++;
+      // oneway=-1 digitised backwards is reversed to travel direction;
+      // closed rings are never flipped.
+      const points = (oneway === -1 && !closed) ? pts.slice().reverse() : pts;
+      parts.push({
+        osm_id: osmId, partIdx, points, closed,
+        width: wt.width, type: wt.type, oneway, brunnel, layer,
+      });
+    }
+  }
+  parts.sort((a, b) => (a.osm_id - b.osm_id) || (a.partIdx - b.partIdx));
+
+  // Vertex clusters: union-find over ALL part vertices within SNAP_TOL
+  // (grid broadphase). A cluster becomes a node event when it spans >=2
+  // parts or contains a part endpoint; singleton interior vertices stay
+  // shape points. This welds through-roads at junctions where the junction
+  // sits at an interior vertex of the through part (endpoint clusters alone
+  // would leave those parts unsplit and disconnected).
+  const vertexInstances = [];
+  const partVertexOffset = [];
+  for (let pi = 0; pi < parts.length; pi++) {
+    partVertexOffset.push(vertexInstances.length);
+    const pts = parts[pi].points;
+    for (let vi = 0; vi < pts.length; vi++) {
+      vertexInstances.push({ part: pi, vi, x: pts[vi][0], z: pts[vi][1], isEndpoint: vi === 0 || vi === pts.length - 1 });
+    }
+  }
+  const vertexCount = vertexInstances.length;
+  const vDSU = makeDSU(vertexCount);
+  const vCoord = (idx) => [vertexInstances[idx].x, vertexInstances[idx].z];
+  {
+    const cell = SNAP_TOL;
+    const grid = new Map();
+    for (let i = 0; i < vertexCount; i++) {
+      const p = vCoord(i);
+      const key = `${Math.floor(p[0] / cell)},${Math.floor(p[1] / cell)}`;
+      if (!grid.has(key)) grid.set(key, []);
+      grid.get(key).push(i);
+    }
+    const tol2 = SNAP_TOL * SNAP_TOL;
+    for (let i = 0; i < vertexCount; i++) {
+      const p = vCoord(i);
+      const cx = Math.floor(p[0] / cell), cz = Math.floor(p[1] / cell);
+      for (let gx = cx - 1; gx <= cx + 1; gx++) {
+        for (let gz = cz - 1; gz <= cz + 1; gz++) {
+          const bucket = grid.get(`${gx},${gz}`);
+          if (!bucket) continue;
+          for (const j of bucket) {
+            if (j <= i) continue;
+            const q = vCoord(j);
+            const dx = q[0] - p[0], dz = q[1] - p[1];
+            if (dx * dx + dz * dz <= tol2) vDSU.union(i, j);
+          }
+        }
+      }
+    }
+  }
+
+  const events = []; // {coord:[x,z], kind}
+  const vertexEvent = new Array(vertexCount).fill(-1); // instance -> event id or -1
+  {
+    const clusters = new Map();
+    for (let i = 0; i < vertexCount; i++) {
+      const root = vDSU.find(i);
+      if (!clusters.has(root)) clusters.set(root, []);
+      clusters.get(root).push(i);
+    }
+    for (const members of clusters.values()) {
+      const distinctParts = new Set();
+      let hasEndpoint = false;
+      for (const m of members) {
+        distinctParts.add(vertexInstances[m].part);
+        if (vertexInstances[m].isEndpoint) hasEndpoint = true;
+      }
+      if (!(distinctParts.size >= 2 || hasEndpoint)) continue;
+      let sx = 0, sz = 0;
+      for (const m of members) { sx += vertexInstances[m].x; sz += vertexInstances[m].z; }
+      const id = events.length;
+      events.push({ coord: [r2(sx / members.length), r2(sz / members.length)], kind: 'vertex' });
+      for (const m of members) vertexEvent[m] = id;
+    }
+  }
+  function instanceEvent(pi, vi) {
+    return vertexEvent[partVertexOffset[pi] + vi];
+  }
+
+  // Segment grid (broadphase for T-touches and proper crossings).
+  const segments = [];
+  for (let pi = 0; pi < parts.length; pi++) {
+    const pts = parts[pi].points;
+    for (let si = 0; si + 1 < pts.length; si++) {
+      segments.push({ part: pi, seg: si, x0: pts[si][0], z0: pts[si][1], x1: pts[si + 1][0], z1: pts[si + 1][1] });
+    }
+  }
+  const CELL = 20;
+  const segGrid = new Map();
+  const cellKey = (x, z) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+  function gridAdd(idx, seg, pad) {
+    const x0 = Math.min(seg.x0, seg.x1) - pad, x1 = Math.max(seg.x0, seg.x1) + pad;
+    const z0 = Math.min(seg.z0, seg.z1) - pad, z1 = Math.max(seg.z0, seg.z1) + pad;
+    for (let gx = Math.floor(x0 / CELL); gx <= Math.floor(x1 / CELL); gx++) {
+      for (let gz = Math.floor(z0 / CELL); gz <= Math.floor(z1 / CELL); gz++) {
+        const key = `${gx},${gz}`;
+        if (!segGrid.has(key)) segGrid.set(key, []);
+        segGrid.get(key).push(idx);
+      }
+    }
+  }
+  for (let i = 0; i < segments.length; i++) gridAdd(i, segments[i], SNAP_TOL);
+
+  const breakpoints = parts.map((part, pi) => {
+    const list = [];
+    const lastSeg = part.points.length - 2;
+    for (let vi = 0; vi < part.points.length; vi++) {
+      const ev = instanceEvent(pi, vi);
+      if (ev < 0) continue;
+      if (vi === 0) list.push({ event: ev, seg: 0, t: 0 });
+      else if (vi === part.points.length - 1) list.push({ event: ev, seg: lastSeg, t: 1 });
+      else list.push({ event: ev, seg: vi, t: 0 });
+    }
+    return list;
+  });
+
+  let sameLayerCrossingsSplit = 0;
+  let gradeSeparatedCrossingsNotSplit = 0;
+  let tTouchesSplit = 0;
+
+  // Proper segment crossings (different parts): split same-layer only.
+  {
+    const pairKeys = new Set();
+    const pairs = [];
+    for (const bucket of segGrid.values()) {
+      for (let a = 0; a < bucket.length; a++) {
+        for (let b = a + 1; b < bucket.length; b++) {
+          let i = bucket[a], j = bucket[b];
+          if (i === j) continue;
+          if (i > j) { const t = i; i = j; j = t; }
+          const key = `${i}_${j}`;
+          if (pairKeys.has(key)) continue;
+          pairKeys.add(key);
+          pairs.push([i, j]);
+        }
+      }
+    }
+    pairs.sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]));
+    const EPS = 1e-9;
+    for (const [i, j] of pairs) {
+      const A = segments[i], B = segments[j];
+      if (A.part === B.part) continue;
+      // Expanded bbox rejection (grid already padded, keep cheap guard).
+      if (Math.max(A.x0, A.x1) < Math.min(B.x0, B.x1) || Math.max(B.x0, B.x1) < Math.min(A.x0, A.x1) ||
+          Math.max(A.z0, A.z1) < Math.min(B.z0, B.z1) || Math.max(B.z0, B.z1) < Math.min(A.z0, A.z1)) continue;
+      const rx = A.x1 - A.x0, rz = A.z1 - A.z0;
+      const sx = B.x1 - B.x0, sz = B.z1 - B.z0;
+      const denom = rx * sz - rz * sx;
+      if (Math.abs(denom) < 1e-12) continue;
+      const qpx = B.x0 - A.x0, qpz = B.z0 - A.z0;
+      const t = (qpx * sz - qpz * sx) / denom;
+      const u = (qpx * rz - qpz * rx) / denom;
+      if (!(t > EPS && t < 1 - EPS && u > EPS && u < 1 - EPS)) continue;
+      const partA = parts[A.part], partB = parts[B.part];
+      if (partA.layer !== partB.layer) {
+        gradeSeparatedCrossingsNotSplit++;
+        continue;
+      }
+      const ix = A.x0 + t * rx, iz = A.z0 + t * rz;
+      const eventId = events.length;
+      events.push({ coord: [r2(ix), r2(iz)], kind: 'crossing' });
+      breakpoints[A.part].push({ event: eventId, seg: A.seg, t });
+      breakpoints[B.part].push({ event: eventId, seg: B.seg, t: u });
+      sameLayerCrossingsSplit++;
+    }
+  }
+
+  // Vertex-on-segment T-touches, same-layer only, strict segment interior:
+  // a vertex event (or a singleton interior vertex lying on another part)
+  // becomes a breakpoint on the touched part. Touches at segment vertices
+  // are already welded by the vertex clusters above.
+  {
+    const seenT = new Set();
+    for (let inst = 0; inst < vertexInstances.length; inst++) {
+      const vtx = vertexInstances[inst];
+      const part = parts[vtx.part];
+      const bucket = segGrid.get(cellKey(vtx.x, vtx.z)) || [];
+      for (const si of bucket) {
+        const seg = segments[si];
+        if (seg.part === vtx.part) continue;
+        const segPart = parts[seg.part];
+        if (segPart.layer !== part.layer) continue;
+        const { d, t } = distToSegment(vtx.x, vtx.z, seg.x0, seg.z0, seg.x1, seg.z1);
+        if (d > SNAP_TOL) continue;
+        if (!(t > 1e-9 && t < 1 - 1e-9)) continue;
+        let eventId = vertexEvent[inst];
+        if (eventId >= 0) {
+          const key = `${seg.part}|${seg.seg}|${eventId}|${Math.round(t * 1e7)}`;
+          if (seenT.has(key)) continue;
+          seenT.add(key);
+          breakpoints[seg.part].push({ event: eventId, seg: seg.seg, t });
+          tTouchesSplit++;
+        } else {
+          // Singleton interior vertex on another part: mint a shared event
+          // at the projected point, splitting both parts there.
+          const key = `${inst}|${seg.part}|${seg.seg}`;
+          if (seenT.has(key)) continue;
+          seenT.add(key);
+          eventId = events.length;
+          events.push({
+            coord: [r2(seg.x0 + (seg.x1 - seg.x0) * t), r2(seg.z0 + (seg.z1 - seg.z0) * t)],
+            kind: 'vertex-on-segment',
+          });
+          vertexEvent[inst] = eventId;
+          breakpoints[seg.part].push({ event: eventId, seg: seg.seg, t });
+          const lastSegIdx = part.points.length - 2;
+          if (vtx.vi === 0) breakpoints[vtx.part].push({ event: eventId, seg: 0, t: 0 });
+          else if (vtx.vi === part.points.length - 1) breakpoints[vtx.part].push({ event: eventId, seg: lastSegIdx, t: 1 });
+          else breakpoints[vtx.part].push({ event: eventId, seg: vtx.vi, t: 0 });
+          tTouchesSplit++;
+        }
+      }
+    }
+  }
+
+  // Node assignment (deterministic first-seen over sorted parts) + edges.
+  const nodes = [];
+  const nodeIndexOfEvent = new Array(events.length).fill(-1);
+  const edges = [];
+
+  function sortedBreakpoints(pi) {
+    const list = breakpoints[pi].slice();
+    list.sort((a, b) => (a.seg - b.seg) || (a.t - b.t));
+    const out = [];
+    const seen = new Set();
+    for (const bp of list) {
+      const key = `${bp.event}|${bp.seg}|${bp.t}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(bp);
+    }
+    return out;
+  }
+  function assignNode(eventId, width) {
+    if (nodeIndexOfEvent[eventId] >= 0) return nodeIndexOfEvent[eventId];
+    const c = events[eventId].coord;
+    const idx = nodes.length;
+    nodes.push([c[0], c[1], width >= 14 ? 2 : 1]);
+    nodeIndexOfEvent[eventId] = idx;
+    return idx;
+  }
+  function pointsBetween(part, bpA, bpB, aIdx, bIdx) {
+    const pts = [[nodes[aIdx][0], nodes[aIdx][1]]];
+    if (bpA.seg !== bpB.seg) {
+      for (let v = bpA.seg + 1; v <= bpB.seg; v++) {
+        pts.push([part.points[v][0], part.points[v][1]]);
+      }
+    }
+    pts.push([nodes[bIdx][0], nodes[bIdx][1]]);
+    const out = [];
+    for (const p of pts) {
+      if (!out.length || out[out.length - 1][0] !== p[0] || out[out.length - 1][1] !== p[1]) out.push(p);
+    }
+    return out;
+  }
+
+  for (let pi = 0; pi < parts.length; pi++) {
+    const part = parts[pi];
+    const bps = sortedBreakpoints(pi);
+    for (const bp of bps) assignNode(bp.event, part.width);
+    for (let k = 0; k + 1 < bps.length; k++) {
+      const bpA = bps[k], bpB = bps[k + 1];
+      const a = nodeIndexOfEvent[bpA.event];
+      const b = nodeIndexOfEvent[bpB.event];
+      // Same-event consecutive breakpoints (cluster spread along one part)
+      // emit no edge, except a single-node closed ring whose one a==b edge
+      // carries the whole ring.
+      if (a === b && !(part.closed && bps.length === 2)) continue;
+      const points = pointsBetween(part, bpA, bpB, a, b);
+      if (points.length < 2) continue;
+      if (polylineLength(points) < 0.01) continue;
+      edges.push({
+        points, width: part.width, type: part.type, a, b,
+        osm_id: part.osm_id, oneway: part.oneway, brunnel: part.brunnel, closed: part.closed,
+      });
+    }
+  }
+
+  // Graph statistics over emitted nodes/edges.
+  const degree = new Array(nodes.length).fill(0);
+  const compDSU = makeDSU(nodes.length);
+  let selfLoops = 0;
+  let onewayEdges = 0;
+  let bridgeEdges = 0;
+  for (const e of edges) {
+    degree[e.a]++;
+    degree[e.b]++;
+    if (e.a === e.b) selfLoops++;
+    else compDSU.union(e.a, e.b);
+    if (e.oneway !== 0) onewayEdges++;
+    if (e.brunnel === 'bridge') bridgeEdges++;
+  }
+  const compSizes = new Map();
+  for (let i = 0; i < nodes.length; i++) {
+    const root = compDSU.find(i);
+    compSizes.set(root, (compSizes.get(root) || 0) + 1);
+  }
+  let largestComponentNodes = 0;
+  for (const size of compSizes.values()) if (size > largestComponentNodes) largestComponentNodes = size;
+  let degree0Nodes = 0;
+  for (const d of degree) if (d === 0) degree0Nodes++;
+
+  const stats = {
+    nodes: nodes.length,
+    edges: edges.length,
+    components: compSizes.size,
+    largestComponentNodes,
+    degree0Nodes,
+    selfLoops,
+    onewayEdges,
+    roadFeatures,
+    drivableFeatures,
+    tunnelFeaturesDropped,
+    tunnelDrivablePartsDropped,
+    bridgeFeatures,
+    bridgeEdges,
+    layerNegKeptFeatures,
+    closedParts,
+    sameLayerCrossingsSplit,
+    gradeSeparatedCrossingsNotSplit,
+    tTouchesSplit,
+  };
+  return { nodes, edges, stats };
+}
+
+function pointInRing(x, z, ring) {
+  if (!Array.isArray(ring) || ring.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0], zi = ring[i][1];
+    const xj = ring[j][0], zj = ring[j][1];
+    if (!Number.isFinite(xi) || !Number.isFinite(zi) || !Number.isFinite(xj) || !Number.isFinite(zj)) continue;
+    const bd = distToSegment(x, z, xi, zi, xj, zj);
+    if (bd.d < 1e-9) return true;
+    if ((zi > z) !== (zj > z)) {
+      const xAt = (xj - xi) * (z - zi) / (zj - zi) + xi;
+      if (x < xAt) inside = !inside;
+    }
+  }
+  return inside;
+}
+function inAnyWater(x, z, waterPolys) {
+  for (const ring of waterPolys) if (pointInRing(x, z, ring)) return true;
+  return false;
+}
+
+function largestComponentSet(graphNodes, graphEdges) {
+  const dsu = makeDSU(graphNodes.length);
+  for (const e of graphEdges) {
+    if (Number.isInteger(e.a) && Number.isInteger(e.b) && e.a !== e.b &&
+        e.a >= 0 && e.b >= 0 && e.a < graphNodes.length && e.b < graphNodes.length) dsu.union(e.a, e.b);
+  }
+  const sizes = new Map();
+  for (let i = 0; i < graphNodes.length; i++) {
+    const r = dsu.find(i);
+    sizes.set(r, (sizes.get(r) || 0) + 1);
+  }
+  let bestRoot = -1, bestSize = -1;
+  for (let i = 0; i < graphNodes.length; i++) {
+    const r = dsu.find(i);
+    const size = sizes.get(r);
+    if (size > bestSize) { bestSize = size; bestRoot = r; }
+  }
+  const set = new Set();
+  if (bestRoot >= 0) for (let i = 0; i < graphNodes.length; i++) if (dsu.find(i) === bestRoot) set.add(i);
+  return set;
+}
+
+function pickSpawn(graph, world) {
+  if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) return null;
+  const w = world && typeof world === 'object' ? world : {};
+  const bounds = w.bounds && typeof w.bounds === 'object' ? w.bounds : null;
+  const waterPolys = Array.isArray(w.waterPolys) ? w.waterPolys : [];
+  const centre = Array.isArray(w.centre) && w.centre.length >= 2 && Number.isFinite(Number(w.centre[0])) && Number.isFinite(Number(w.centre[1]))
+    ? [Number(w.centre[0]), Number(w.centre[1])] : [0, 0];
+  const largest = largestComponentSet(graph.nodes, graph.edges);
+
+  let best = null;
+  for (let idx = 0; idx < graph.edges.length; idx++) {
+    const e = graph.edges[idx];
+    if (!e || !Array.isArray(e.points) || e.points.length < 2) continue;
+    if (e.closed) continue;
+    if (e.brunnel === 'bridge' || e.brunnel === 'tunnel') continue;
+    if (!largest.has(e.a) || !largest.has(e.b)) continue;
+    const length = polylineLength(e.points);
+    if (!(length >= 60)) continue;
+    const first = e.points[0], last = e.points[e.points.length - 1];
+    const chord = Math.hypot(last[0] - first[0], last[1] - first[1]);
+    const straightness = chord / length;
+    if (!(straightness >= 0.98)) continue;
+    if (bounds && Number.isFinite(bounds.minX) && Number.isFinite(bounds.maxX) && Number.isFinite(bounds.minZ) && Number.isFinite(bounds.maxZ)) {
+      let out = false;
+      for (const p of e.points) {
+        if (p[0] < bounds.minX || p[0] > bounds.maxX || p[1] < bounds.minZ || p[1] > bounds.maxZ) { out = true; break; }
+      }
+      if (out) continue;
+    }
+    // Arc-length midpoint + containing sub-segment direction.
+    const target = length / 2;
+    let acc = 0, mid = null, segDir = null;
+    for (let i = 0; i + 1 < e.points.length; i++) {
+      const p0 = e.points[i], p1 = e.points[i + 1];
+      const segLen = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+      if (segLen === 0) continue;
+      if (acc + segLen >= target) {
+        const t = segLen === 0 ? 0 : (target - acc) / segLen;
+        mid = [p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t];
+        segDir = [p1[0] - p0[0], p1[1] - p0[1]];
+        break;
+      }
+      acc += segLen;
+    }
+    if (!mid) continue;
+    const distCentreM = Math.hypot(mid[0] - centre[0], mid[1] - centre[1]);
+    if (!(distCentreM <= 600)) continue;
+    let wet = inAnyWater(mid[0], mid[1], waterPolys);
+    if (!wet) {
+      for (const p of e.points) if (inAnyWater(p[0], p[1], waterPolys)) { wet = true; break; }
+    }
+    if (wet) continue;
+    const yaw = r6(Math.atan2(segDir[0], segDir[1]));
+    const cand = {
+      osm_id: Number.isFinite(Number(e.osm_id)) ? Number(e.osm_id) : null,
+      position: [r2(mid[0]), r2(mid[1])],
+      yaw,
+      road: idx,
+      lengthM: r2(length),
+      straightness: r6(straightness),
+      distCentreM: r2(distCentreM),
+      _score: length * straightness,
+    };
+    if (!best) { best = cand; continue; }
+    let better = false;
+    if (cand._score > best._score) better = true;
+    else if (cand._score === best._score) {
+      if (cand.distCentreM < best.distCentreM) better = true;
+      else if (cand.distCentreM === best.distCentreM) {
+        const co = cand.osm_id === null ? Infinity : cand.osm_id;
+        const bo = best.osm_id === null ? Infinity : best.osm_id;
+        if (co < bo) better = true;
+        else if (co === bo && cand.road < best.road) better = true;
+      }
+    }
+    if (better) best = cand;
+  }
+  if (!best) return null;
+  const { _score, ...spawn } = best;
+  return spawn;
+}
+
+module.exports = { SNAP_TOL, buildGraph, pickSpawn };
