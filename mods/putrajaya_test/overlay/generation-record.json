@@ -78,6 +78,6 @@
   },
   "still": {
     "file": "title/putrajaya_test-still.webp",
-    "source": "solid-fallback"
+    "source": "game-camera"
   }
 }

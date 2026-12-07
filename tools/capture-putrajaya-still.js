@@ -1,11 +1,11 @@
 // Capture the PUTRAJAYA_TEST title-card still through the game's own camera.
-// Boots builds/putrajaya_test via the verify harness recipe (fresh-profile system
-// Chrome, loopback ports, CDP only - never a hand-launched :9222), settles at the
-// spawn, screenshots with the settle -> shoot -> flush -> shoot discipline, and
-// encodes 1280x720 WebP via sharp into the overlay title dir.
-// Fallback (UI-SPEC-defined, recorded never silent): if capture or boot fails,
-// write a solid #0d131a 1280x720 WebP and report source solid-fallback (exit 0).
-// Only a sharp/write failure exits 2.
+// Uses the verify harness's probe seam (serve --probe + announce hash) to pin an
+// oblique QA camera over the generated world, then screenshots with the
+// settle -> shoot -> flush -> shoot discipline and encodes 1280x720 WebP via sharp
+// into the overlay title dir.
+// Fallback (UI-SPEC-defined, recorded never silent): if the frame is unusably dark
+// or boot fails, write a solid #0d131a 1280x720 WebP and report solid-fallback
+// (exit 0). Only a sharp/write failure exits 2.
 // Usage: node tools/capture-putrajaya-still.js [--build builds/putrajaya_test]
 // Exit codes: 0 ok (game-camera or recorded solid-fallback), 2 harness error.
 const fs = require('node:fs');
@@ -17,6 +17,10 @@ const REPO = path.resolve(__dirname, '..');
 const OUT_REL = 'mods/ampang/overlay/title/putrajaya_test-still.webp';
 const OUT = path.join(REPO, OUT_REL);
 const SIDECAR = path.join(REPO, 'mods/putrajaya_test/overlay/generation-record.json');
+const ANNOUNCE = '#pt-still-probe';
+// Oblique QA pose over the lake-facing side of the Putra Mosque core: high enough
+// to read the road network, angled to show the water edge and the street grid.
+const POSE = { from: [-450, 200, 420], look: [-80, 0, -60] };
 
 function argValue(flag, dflt) {
   const i = process.argv.indexOf(flag);
@@ -26,17 +30,14 @@ function argValue(flag, dflt) {
   return v;
 }
 
-function writeSolidFallback(sharp) {
-  // UI-SPEC fallback rendering: solid #0d131a card placeholder at the locked size.
-  const [r, g, b] = [0x0d, 0x13, 0x1a];
+async function writeSolidFallback(sharp) {
   const raw = Buffer.alloc(1280 * 720 * 4);
-  for (let i = 0; i < raw.length; i += 4) { raw[i] = r; raw[i + 1] = g; raw[i + 2] = b; raw[i + 3] = 255; }
-  return sharp(raw, { raw: { width: 1280, height: 720, channels: 4 } })
-    .webp({ quality: 80 }).toFile(OUT)
-    .then((info) => ({ ok: true, source: 'solid-fallback', file: OUT_REL, bytes: info.size }));
+  for (let i = 0; i < raw.length; i += 4) { raw[i] = 0x0d; raw[i + 1] = 0x13; raw[i + 2] = 0x1a; raw[i + 3] = 255; }
+  const info = await sharp(raw, { raw: { width: 1280, height: 720, channels: 4 } }).webp({ quality: 80 }).toFile(OUT);
+  return { ok: true, source: 'solid-fallback', file: OUT_REL, bytes: info.size };
 }
 
-async function captureGameCamera(build) {
+async function captureGameCamera(build, sharp) {
   const { chromium } = require('playwright-core');
   const VERIFY = require(path.join(REPO, 'toolkit', 'lib', 'verify.js'));
   const browserExe = VERIFY.findBrowser();
@@ -49,15 +50,12 @@ async function captureGameCamera(build) {
     serveProc = spawn(process.execPath, ['toolkit/index.js', 'serve', build, '--port', String(servePort), '--probe'], { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'] });
     const up = await new Promise((resolve) => {
       let buf = '';
-      const finish = (v) => { resolve(v); };
+      const finish = (v) => resolve(v);
       serveProc.stdout.on('data', (d) => {
         buf += d;
         const nl = buf.indexOf('\n');
         if (nl < 0) return;
-        try {
-          const info = JSON.parse(buf.slice(0, nl));
-          finish(info.ok ? info : null);
-        } catch { finish(null); }
+        try { const info = JSON.parse(buf.slice(0, nl)); finish(info.ok ? info : null); } catch { finish(null); }
       });
       serveProc.on('error', () => finish(null));
       setTimeout(() => finish(null), 15000);
@@ -84,24 +82,35 @@ async function captureGameCamera(build) {
         const id = 'pt-game-style';
         if (document.getElementById(id)) return;
         const l = document.createElement('link');
-        l.id = id;
-        l.rel = 'stylesheet';
-        l.crossOrigin = '';
+        l.id = id; l.rel = 'stylesheet'; l.crossOrigin = '';
         l.href = '/assets/index-EZerhYt4.css';
         document.head.appendChild(l);
       });
     });
     await page.addInitScript(VERIFY.gpuInitScript);
     await page.addInitScript(VERIFY.baseInitScript);
+    // Probe seam: the served probe entry re-exports the boot main and binds the
+    // camera factory to __lmHook; inject only when the announce hash matches.
+    await page.addInitScript(({ src, announce }) => {
+      if (location.hash !== announce) return;
+      window.__lmHook = window.__lmHook || { camera: null, scene: null, renderer: null, loops: 0, armed: false };
+      (0, eval)('(function(){\n' + src + '\n})();');
+    }, { src: up.probe.init, announce: ANNOUNCE });
 
-    await page.goto(`http://localhost:${servePort}/?map=putrajaya_test&nointro`, { waitUntil: 'domcontentloaded', timeout: 60000 });
-    // Boot, mirroring the proven verify.js sequence: wait out the intro glass,
-    // then dismiss any story screen (button first, Enter as backup).
-    for (let i = 0; i < 20; i++) {
+    await page.goto(`http://localhost:${servePort}/?map=putrajaya_test&nointro${ANNOUNCE}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    // Boot: the hook goes live only at the boot main's final statement.
+    const deadline = Date.now() + 240000;
+    let live = false;
+    while (Date.now() < deadline) {
       await page.waitForTimeout(2000);
-      const t = await page.locator('body').innerText().catch(() => '');
-      if (!/THROUGH THE GLASS/.test(t)) break;
+      const st = await page.evaluate(() => {
+        const H = window.__lmHook;
+        return H ? { live: !!H.live, camera: !!H.camera } : null;
+      }).catch(() => null);
+      if (st && st.live && st.camera) { live = true; break; }
     }
+    if (!live) throw new Error('probe hook never went live');
+    // Dismiss story if it opened, then pin the QA camera through the game loop.
     for (let i = 0; i < 15; i++) {
       const t = await page.locator('body').innerText().catch(() => '');
       if (!/INCOMING MESSAGE|LET'S RIDE/.test(t)) break;
@@ -109,21 +118,25 @@ async function captureGameCamera(build) {
       await page.keyboard.press('Enter').catch(() => {});
       await page.waitForTimeout(2000);
     }
-    // Settle at spawn, then roll forward briefly so the chase camera shows the
-    // road network instead of the stationary near-black spawn frame.
-    await page.waitForTimeout(3000);
-    await page.keyboard.down('w').catch(() => {});
-    await page.waitForTimeout(2500);
-    await page.keyboard.up('w').catch(() => {});
+    await page.evaluate(({ from, look }) => {
+      const H = window.__lmHook;
+      H.pinCam = H.camera;
+      H.pin = [from[0], from[1], from[2], look[0], look[1], look[2]];
+      H.rendered = false;
+    }, POSE);
     await page.waitForTimeout(1500);
     await page.screenshot({ animations: 'disabled' }); // settle shot (discarded)
     const first = await page.screenshot({ animations: 'disabled' });
     await page.waitForTimeout(900);
     const second = await page.screenshot({ animations: 'disabled' });
     const png = second.length >= first.length ? second : first;
-    const sharp = require(path.join(REPO, 'node_modules', 'sharp'));
+    // Judge the frame before accepting it: a near-black shot is not a still.
+    const meta = await sharp(png).metadata();
+    const stats = await sharp(png).stats();
+    const maxCh = Math.max(...stats.channels.map((c) => c.max));
+    if (maxCh < 30) throw new Error(`frame unusably dark (max channel ${maxCh}) - not a still`);
     const info = await sharp(png).resize(1280, 720).webp({ quality: 80 }).toFile(OUT);
-    return { ok: true, source: 'game-camera', file: OUT_REL, bytes: info.size };
+    return { ok: true, source: 'game-camera', file: OUT_REL, bytes: info.size, pngSize: [meta.width, meta.height], maxChannel: maxCh };
   } finally {
     try { if (browser) await browser.close(); } catch { /* already gone */ }
     try { if (chromeProc) chromeProc.kill(); } catch { /* already gone */ }
@@ -138,12 +151,11 @@ async function captureGameCamera(build) {
   const sharp = require(path.join(REPO, 'node_modules', 'sharp'));
   let verdict;
   try {
-    verdict = await captureGameCamera(build);
+    verdict = await captureGameCamera(build, sharp);
   } catch (e) {
     console.error(`capture failed (${e.message}) - writing recorded solid fallback`);
     verdict = await writeSolidFallback(sharp);
   }
-  // Record provenance in the sidecar (preserve field order, 2-space JSON + trailing newline).
   const sc = JSON.parse(fs.readFileSync(SIDECAR, 'utf8'));
   sc.still.source = verdict.source;
   fs.writeFileSync(SIDECAR, JSON.stringify(sc, null, 2) + '\n');
