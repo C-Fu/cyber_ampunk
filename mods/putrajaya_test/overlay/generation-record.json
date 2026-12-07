@@ -69,7 +69,7 @@
   "buildings": {
     "footprints": 485,
     "rects": 1028,
-    "coveragePct": 96.78,
+    "coveragePct": 96.77,
     "overfillPct": 9.62,
     "lowCoverage": 14,
     "holesExcluded": 0,
@@ -106,7 +106,7 @@
     }
   },
   "outputsSha256": {
-    "map.json": "a709e7e1bd15a62c304c528992f55aed8f624961290615de1ece92fd7256f5d1",
+    "map.json": "85b6924c5f52cda843b0b38d7025f55a4464f2e4ccc7907f049e57e591f8e10d",
     "landuse.png": "d2cf2f9f1352d938477fbf0d8542e2cddee993b0506e9ffd737b278ac8f4a693",
     "minimap.png": "62e54a2731d89765bd1fa3104e44b699e5753113bc664073eac0cee3371750ca"
   },

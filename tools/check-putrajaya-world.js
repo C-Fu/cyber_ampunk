@@ -88,7 +88,7 @@ const EXPECTED = {
 // minimap.png are the invariance assertion -- they must stay byte-identical
 // under filler addition, so these two constants are never re-locked.
 const EXPECTED_OUTPUTS = {
-  'map.json': 'a709e7e1bd15a62c304c528992f55aed8f624961290615de1ece92fd7256f5d1',
+  'map.json': '85b6924c5f52cda843b0b38d7025f55a4464f2e4ccc7907f049e57e591f8e10d',
   'landuse.png': 'd2cf2f9f1352d938477fbf0d8542e2cddee993b0506e9ffd737b278ac8f4a693',
   'minimap.png': '62e54a2731d89765bd1fa3104e44b699e5753113bc664073eac0cee3371750ca',
 };
@@ -123,6 +123,15 @@ const SPLICE = {
   worlds: '34237762a12b9ef0f1969cc1cf39c7a30e405fc06946e9b180c85b6f1e0c47e4',
   current: '6f54f7d8a5f6ed1868e15c612578e775fc47d91d325c414421187763ec47516c',
 };
+
+// Phase 17 building-filler contract: the stride-7 carrier, the shape record and
+// the locked clearance margin. FILLER_FIELDS names the seven floats so a failed
+// exact-row comparison says WHICH field drifted (x, z, yaw, width, depth,
+// height, seed).
+const FILLER_STRIDE = 7;
+const FILLER_FIELDS = ['x', 'z', 'yaw', 'width', 'depth', 'height', 'seed'];
+const SHAPE_DECISION = path.join(REPO, '.planning', 'phases', '17-building-fillers-parameterization', '17-SHAPE-DECISION.md');
+const EXPECTED_BUILDINGS = { footprints: 485, clearanceMarginM: 0.6, clearanceEpsilonM: 0.02 };
 
 // The seven allowlist touchpoints (16-01): worlds.js is the single source; the
 // other six must not carry their own two-world array literal.
@@ -229,6 +238,160 @@ function largestComponentSet(nodes, roads) {
   for (let i = 0; i < nodes.length; i++) if (find(i) === best) set.add(i);
   return set;
 }
+
+// ------------------------------------------------- building-filler helpers --
+// Local copies of the two smallest projection primitives so the checker never
+// imports the generator's private helpers (projectRing/ringArea are not
+// exported; the shared transform is).
+function projectRingLocal(ring, origin) {
+  const { toGame } = require('../toolkit/lib/geo/project.js');
+  if (!Array.isArray(ring)) return [];
+  const pts = [];
+  for (const c of ring) {
+    if (!Array.isArray(c) || c.length < 2 || !Number.isFinite(Number(c[0])) || !Number.isFinite(Number(c[1]))) return [];
+    const g = toGame(Number(c[0]), Number(c[1]), origin);
+    const p = [g[0], g[1]];
+    const last = pts[pts.length - 1];
+    if (last && last[0] === p[0] && last[1] === p[1]) continue;
+    pts.push(p);
+  }
+  if (pts.length > 1) {
+    const first = pts[0], last = pts[pts.length - 1];
+    if (first[0] === last[0] && first[1] === last[1]) pts.pop();
+  }
+  return pts;
+}
+function ringAreaLocal(ring) {
+  if (!Array.isArray(ring) || ring.length < 3) return 0;
+  let sum = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i], b = ring[(i + 1) % ring.length];
+    sum += a[0] * b[1] - b[0] * a[1];
+  }
+  return Math.abs(sum) / 2;
+}
+
+// Emitted stride-7 row -> corner ring. Independent of the generator's
+// rectRing: yaw is the Three.js Y-rotation, so the box +X axis is
+// u = (cos yaw, -sin yaw) and v is u rotated +90 degrees.
+function fillerRing(x, z, yaw, w, d) {
+  const ux = Math.cos(yaw), uz = -Math.sin(yaw);
+  const vx = -uz, vz = ux;
+  const hw = w / 2, hd = d / 2;
+  return [
+    [x - hw * ux - hd * vx, z - hw * uz - hd * vz],
+    [x + hw * ux - hd * vx, z + hw * uz - hd * vz],
+    [x + hw * ux + hd * vx, z + hw * uz + hd * vz],
+    [x - hw * ux + hd * vx, z - hw * uz + hd * vz],
+  ];
+}
+
+// Segment-segment minimum distance built on the existing distToSegment.
+function segSegDist(a, b, c, d) {
+  const o = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  const o1 = o(a, b, c), o2 = o(a, b, d), o3 = o(c, d, a), o4 = o(c, d, b);
+  if (((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))) return 0;
+  return Math.min(
+    distToSegment(a[0], a[1], c[0], c[1], d[0], d[1]).d,
+    distToSegment(b[0], b[1], c[0], c[1], d[0], d[1]).d,
+    distToSegment(c[0], c[1], a[0], a[1], b[0], b[1]).d,
+    distToSegment(d[0], d[1], a[0], a[1], b[0], b[1]).d,
+  );
+}
+
+// Decode a stride-7 carrier back to per-building rect groups: each seed is
+// fnv1a32(`${osm_id}:${rectIndex}`), so the (osm_id, rectIndex) pair is
+// recoverable by hashing every pin building id for rectIndex 0..63. Also
+// reports seeds that decode to nothing and the first osm_id order violation.
+function fillerDecode(map, features) {
+  const { fnv1a32 } = require('../toolkit/lib/geo/rectify.js');
+  const ids = [];
+  const seen = new Set();
+  for (const f of features) {
+    const p = f && f.properties;
+    if (!p || p.kind !== 'building') continue;
+    const id = Number.isFinite(Number(p.osm_id)) ? Number(p.osm_id) : 0;
+    if (!seen.has(id)) { seen.add(id); ids.push(id); }
+  }
+  const seedMap = new Map();
+  for (const id of ids) {
+    for (let k = 0; k < 64; k++) {
+      const s = fnv1a32(`${id}:${k}`);
+      if (!seedMap.has(s)) seedMap.set(s, { osmId: id, rectIndex: k });
+    }
+  }
+  const rows = Array.isArray(map.fillers) ? map.fillers : [];
+  const count = Math.floor(rows.length / FILLER_STRIDE);
+  const groups = new Map();
+  const unknown = [];
+  let orderViolation = null;
+  let lastId = -Infinity;
+  for (let i = 0; i < count; i++) {
+    const seed = rows[i * FILLER_STRIDE + 6];
+    const dec = seedMap.get(seed);
+    if (!dec) { unknown.push({ row: i, seed }); continue; }
+    if (dec.osmId < lastId && !orderViolation) orderViolation = { row: i, osmId: dec.osmId, previous: lastId };
+    lastId = dec.osmId;
+    let g = groups.get(dec.osmId);
+    if (!g) { g = { rects: new Map() }; groups.set(dec.osmId, g); }
+    let idxs = g.rects.get(dec.rectIndex);
+    if (!idxs) { idxs = []; g.rects.set(dec.rectIndex, idxs); }
+    idxs.push(i);
+  }
+  return { groups, unknown, orderViolation, count };
+}
+
+// Per-building post-clearance union coverage recomputed from the pin rings and
+// the EMITTED rows (never the generator's report): pieces are grouped back to
+// their building by seed, and each polygon part evaluates unionCoverageGrid
+// with that building's pieces (parts are disjoint, so a piece from another
+// part can never cover this part's cells). Area-weighted per building, exactly
+// the 0.5 m union-grid definition.
+function buildingCoverage(map, features, origin) {
+  const { unionCoverageGrid } = require('../toolkit/lib/geo/rectify.js');
+  const { repairBuilding } = require('../toolkit/lib/geo/validity.js');
+  const dec = fillerDecode(map, features);
+  const rows = Array.isArray(map.fillers) ? map.fillers : [];
+  const out = new Map();
+  for (const f of features) {
+    const p = f && f.properties;
+    if (!p || p.kind !== 'building') continue;
+    const id = Number.isFinite(Number(p.osm_id)) ? Number(p.osm_id) : 0;
+    const pieces = [];
+    const g = dec.groups.get(id);
+    if (g) {
+      for (const idxs of g.rects.values()) {
+        for (const ri of idxs) {
+          pieces.push({ x: rows[ri * FILLER_STRIDE], z: rows[ri * FILLER_STRIDE + 1], yaw: rows[ri * FILLER_STRIDE + 2], w: rows[ri * FILLER_STRIDE + 3], d: rows[ri * FILLER_STRIDE + 4] });
+        }
+      }
+    }
+    const repaired = repairBuilding(f);
+    const geom = repaired && repaired.feature ? repaired.feature.geometry : null;
+    if (!geom || !Array.isArray(geom.coordinates)) continue;
+    const rawParts = geom.type === 'MultiPolygon' ? geom.coordinates : [geom.coordinates];
+    let area = 0;
+    let covered = 0;
+    for (const polygon of rawParts) {
+      if (!Array.isArray(polygon) || !polygon.length) continue;
+      const outer = projectRingLocal(polygon[0], origin);
+      if (outer.length < 3) continue;
+      const holes = [];
+      for (let hi = 1; hi < polygon.length; hi++) {
+        const h = projectRingLocal(polygon[hi], origin);
+        if (h.length >= 3) holes.push(h);
+      }
+      let a = ringAreaLocal(outer);
+      for (const h of holes) a -= ringAreaLocal(h);
+      a = Math.max(0, a);
+      area += a;
+      if (a > 0) covered += unionCoverageGrid(pieces, outer, holes, 0.5) * a;
+    }
+    out.set(id, { area, covered, pct: area > 0 ? (covered / area) * 100 : 0, rows: pieces.length });
+  }
+  return out;
+}
+
 
 // ------------------------------------------------------------------ PNG read --
 // PNG -> {w, h, rgb}: 8-bit RGB/RGBA, non-interlaced (encodePNG output after the
@@ -499,6 +662,253 @@ function gen01LiteralErrors(src) {
   return errs;
 }
 
+// -------------------------------------------------- Phase 17 section predicates --
+
+// Coverage sub-predicate (also fed directly by the --self-check coverage
+// mutation): aggregate post-clearance union coverage recomputed from the pin
+// rings and the emitted rows. `lowCoverage` is an allowance, not a bar -- the
+// aggregate 95% is the bar, so the two are reported with distinct prefixes.
+function coverageErrors(map, sidecar, features, origin) {
+  const errs = [];
+  const cov = buildingCoverage(map, features, origin);
+  let area = 0;
+  let covered = 0;
+  for (const v of cov.values()) { area += v.area; covered += v.covered; }
+  const agg = area > 0 ? Math.round(10000 * covered / area) / 100 : 0;
+  const b = sidecar.buildings || {};
+  if (!(agg >= 95)) errs.push(`coverage aggregate ${agg}% < 95%`);
+  if (!(Number.isFinite(b.coveragePct) && Math.abs(agg - b.coveragePct) <= 0.05)) errs.push(`coverage aggregate ${agg}% != sidecar ${b.coveragePct}% (tolerance 0.05)`);
+  let low = 0;
+  for (const v of cov.values()) {
+    if (!(v.area > 0) || !((v.covered / v.area) * 100 < 85)) continue;
+    low++;
+  }
+  // Counted, never silently dropped: 2 of the 14 ship zero rows because
+  // clearance dropped all their rects (recorded in 17-02), so the count
+  // agreement -- not row presence -- is the honesty contract.
+  if (low !== b.lowCoverage) errs.push(`coverage lowCoverage ${low} != sidecar ${b.lowCoverage}`);
+  return errs;
+}
+
+function buildingsErrors(map, sidecar, graph, features, origin) {
+  const errs = [];
+  const { buildBuildings } = require('../toolkit/lib/generate-world.js');
+  const rec = buildBuildings(features, graph, origin);
+  const rec2 = buildBuildings(features, graph, origin);
+  if (JSON.stringify(rec) !== JSON.stringify(rec2)) errs.push('buildings: buildBuildings is non-deterministic (two recomputations differ)');
+  const rows = Array.isArray(map.fillers) ? map.fillers : [];
+  if (rows.length % FILLER_STRIDE !== 0) errs.push(`buildings: fillers length ${rows.length} is not a multiple of ${FILLER_STRIDE}`);
+  const n = Math.floor(rows.length / FILLER_STRIDE);
+  for (let i = 0; i < n * FILLER_STRIDE; i++) {
+    if (!Number.isFinite(rows[i])) { errs.push(`buildings: fillers[${i}] (row ${Math.floor(i / FILLER_STRIDE)} ${FILLER_FIELDS[i % FILLER_STRIDE]}) is not finite`); break; }
+  }
+  // Exact row equality: the single assertion covering x, z, yaw, width, depth,
+  // height and seed. The recomputed rows are emitted sorted by
+  // (osm_id, polygonIndex, rectIndex), so exact sequence equality covers the
+  // emitted order too (and the osm_id order re-check below re-proves it).
+  if (rec.rows.length !== n * FILLER_STRIDE) errs.push(`buildings: emitted ${n} filler rows != recomputed ${rec.rows.length / FILLER_STRIDE}`);
+  const m = Math.min(rows.length, rec.rows.length);
+  let mismatches = 0;
+  for (let i = 0; i < m; i++) {
+    if (rows[i] === rec.rows[i]) continue;
+    if (mismatches < 10) errs.push(`buildings: fillers row ${Math.floor(i / FILLER_STRIDE)} field ${FILLER_FIELDS[i % FILLER_STRIDE]} emitted ${rows[i]} != recomputed ${rec.rows[i]}`);
+    mismatches++;
+  }
+  if (mismatches > 10) errs.push(`buildings: ${mismatches} total float mismatches (first 10 listed)`);
+  if (!Array.isArray(map.buildings) || map.buildings.length !== 0) errs.push('buildings: map.buildings must stay [] (the stride-5 kit path is untouched)');
+  // Per-building caps decoded from the seeds: the decomposition cap is 8 rects
+  // per building; clearance may split one rect into at most 8 pieces (17-02's
+  // recorded deviation: 8 buildings emit more than 8 rows, max 17).
+  const dec = fillerDecode(map, features);
+  for (const u of dec.unknown.slice(0, 5)) errs.push(`buildings: filler row ${u.row} seed ${u.seed} matches no (osm_id, rectIndex)`);
+  if (dec.orderViolation) errs.push(`buildings: filler rows are not sorted by osm_id (row ${dec.orderViolation.row} osm_id ${dec.orderViolation.osmId} after ${dec.orderViolation.previous})`);
+  for (const [id, g] of dec.groups) {
+    if (g.rects.size > 8) errs.push(`buildings: building ${id} decomposed into ${g.rects.size} rects (> 8 cap)`);
+    for (const [ri, idxs] of g.rects) if (idxs.length > 8) errs.push(`buildings: building ${id} rect ${ri} emitted ${idxs.length} clearance pieces (> 8 cap)`);
+  }
+  const b = sidecar.buildings;
+  if (!b || typeof b !== 'object') { errs.push('buildings: sidecar has no buildings object'); return errs; }
+  for (const k of ['footprints', 'rects', 'coveragePct', 'overfillPct', 'lowCoverage', 'holesExcluded', 'clippedRects', 'droppedRects', 'multiPolygons', 'capDroppedParts', 'guardTripped']) {
+    if (!(k in b)) errs.push(`buildings: sidecar.buildings.${k} missing`);
+  }
+  const cl = b.clearance && typeof b.clearance === 'object' ? b.clearance : {};
+  for (const k of ['marginM', 'bridgesExemptEdges', 'violatingRects', 'droppedPieces', 'droppedByCause', 'keptPieces', 'byRoadType']) {
+    if (!(k in cl)) errs.push(`buildings: sidecar.buildings.clearance.${k} missing`);
+  }
+  for (const k of ['area', 'fraction', 'cap']) if (!(cl.droppedByCause && k in cl.droppedByCause)) errs.push(`buildings: sidecar.buildings.clearance.droppedByCause.${k} missing`);
+  let docRects = null;
+  try {
+    const mm = /Measured rects:\s*(\d+)/.exec(fs.readFileSync(SHAPE_DECISION, 'utf8'));
+    if (mm) docRects = Number(mm[1]);
+  } catch { /* the decisionRecord section reports the missing file */ }
+  if (docRects === null) errs.push('buildings: 17-SHAPE-DECISION.md has no "Measured rects: <n>" line');
+  else if (b.rects !== docRects) errs.push(`buildings: sidecar rects ${b.rects} != 17-SHAPE-DECISION.md ${docRects}`);
+  if (b.rects !== n) errs.push(`buildings: sidecar rects ${b.rects} != emitted rows ${n}`);
+  if (b.rects !== rec.buildings.rects) errs.push(`buildings: sidecar rects ${b.rects} != recomputed ${rec.buildings.rects}`);
+  if (b.footprints !== EXPECTED_BUILDINGS.footprints) errs.push(`buildings: sidecar footprints ${b.footprints} != ${EXPECTED_BUILDINGS.footprints}`);
+  if (b.footprints !== rec.buildings.footprints) errs.push(`buildings: sidecar footprints ${b.footprints} != recomputed ${rec.buildings.footprints}`);
+  if (!(Number.isFinite(b.overfillPct) && Math.abs(b.overfillPct - rec.buildings.overfillPct) <= 0.05)) errs.push(`buildings: sidecar overfillPct ${b.overfillPct} != recomputed ${rec.buildings.overfillPct} (tolerance 0.05)`);
+  if (!(b.overfillPct <= 15)) errs.push(`buildings: sidecar overfillPct ${b.overfillPct} > 15`);
+  // Pin-derived counts, recomputed from the repaired geometry (not read back).
+  const { repairBuilding } = require('../toolkit/lib/geo/validity.js');
+  let holes = 0;
+  let multi = 0;
+  for (const f of features) {
+    const p = f && f.properties;
+    if (!p || p.kind !== 'building') continue;
+    const repaired = repairBuilding(f);
+    const geom = repaired && repaired.feature ? repaired.feature.geometry : null;
+    if (!geom) continue;
+    const parts = geom.type === 'MultiPolygon' ? geom.coordinates : [geom.coordinates];
+    if (geom.type === 'MultiPolygon') multi++;
+    for (const poly of parts) if (Array.isArray(poly)) holes += Math.max(0, poly.length - 1);
+  }
+  if (b.holesExcluded !== holes) errs.push(`buildings: sidecar holesExcluded ${b.holesExcluded} != pin-derived ${holes}`);
+  if (b.multiPolygons !== multi) errs.push(`buildings: sidecar multiPolygons ${b.multiPolygons} != pin-derived ${multi}`);
+  // Counter agreement with the independent recomputation.
+  for (const k of ['holesExcluded', 'multiPolygons', 'clippedRects', 'droppedRects', 'capDroppedParts', 'guardTripped', 'lowCoverage']) {
+    if (b[k] !== rec.buildings[k]) errs.push(`buildings: sidecar ${k} ${b[k]} != recomputed ${rec.buildings[k]}`);
+  }
+  for (const k of ['marginM', 'bridgesExemptEdges', 'violatingRects', 'droppedPieces', 'keptPieces']) {
+    if (cl[k] !== rec.buildings.clearance[k]) errs.push(`buildings: sidecar clearance.${k} ${cl[k]} != recomputed ${rec.buildings.clearance[k]}`);
+  }
+  for (const k of ['area', 'fraction', 'cap']) {
+    const got = cl.droppedByCause ? cl.droppedByCause[k] : undefined;
+    if (got !== rec.buildings.clearance.droppedByCause[k]) errs.push(`buildings: sidecar clearance.droppedByCause.${k} ${got} != recomputed ${rec.buildings.clearance.droppedByCause[k]}`);
+  }
+  if (JSON.stringify(cl.byRoadType) !== JSON.stringify(rec.buildings.clearance.byRoadType)) errs.push('buildings: sidecar clearance.byRoadType != recomputed');
+  // Structural identities.
+  if (cl.marginM !== EXPECTED_BUILDINGS.clearanceMarginM) errs.push(`buildings: clearance.marginM ${cl.marginM} != ${EXPECTED_BUILDINGS.clearanceMarginM}`);
+  if (cl.keptPieces !== n) errs.push(`buildings: clearance.keptPieces ${cl.keptPieces} != emitted rows ${n}`);
+  // violatingRects and clippedRects both count violating rects (17-02's
+  // measured 102/102); droppedRects is a subset of those.
+  if (cl.violatingRects !== b.clippedRects) errs.push(`buildings: clearance.violatingRects ${cl.violatingRects} != clippedRects ${b.clippedRects} (both count violating rects)`);
+  if (!(b.droppedRects <= b.clippedRects)) errs.push(`buildings: droppedRects ${b.droppedRects} > clippedRects ${b.clippedRects} (a dropped rect must have violated)`);
+  if (cl.droppedByCause) {
+    const sum = cl.droppedByCause.area + cl.droppedByCause.fraction + cl.droppedByCause.cap;
+    if (sum !== cl.droppedPieces) errs.push(`buildings: droppedByCause sum ${sum} != droppedPieces ${cl.droppedPieces}`);
+  }
+  if (cl.byRoadType && typeof cl.byRoadType === 'object') {
+    let vr = 0;
+    let dp = 0;
+    for (const stat of Object.values(cl.byRoadType)) { vr += stat.violatingRects; dp += stat.droppedPieces; }
+    if (vr !== cl.violatingRects) errs.push(`buildings: byRoadType violatingRects sum ${vr} != ${cl.violatingRects}`);
+    // byRoadType attributes only drops with a known road type; cap drops of
+    // unviolating pieces carry none (17-02 measured 49 of 65 attributed).
+    if (dp > cl.droppedPieces) errs.push(`buildings: byRoadType droppedPieces sum ${dp} > ${cl.droppedPieces}`);
+  }
+  errs.push(...coverageErrors(map, sidecar, features, origin));
+  return errs;
+}
+
+// Independent clearance test: every emitted rect is re-tested geometrically
+// against every non-bridge road segment (segment-segment distance, never the
+// generator's verdict). The piece -> OBB contract is enforced upstream (17-01
+// T3 re-checks each returned OBB against its corridor), so a row only has to
+// clear the corridor by half-width + margin - epsilon; the 0.02 m epsilon
+// absorbs r2/r6 emission rounding. Bridge edges are exempt and their near
+// count is recomputed against the sidecar.
+function clearanceErrors(map, graph, sidecar) {
+  const errs = [];
+  const { widthForClass } = require('../toolkit/lib/geo/widths.js');
+  const rows = Array.isArray(map.fillers) ? map.fillers : [];
+  const n = Math.floor(rows.length / FILLER_STRIDE);
+  const margin = EXPECTED_BUILDINGS.clearanceMarginM;
+  const eps = EXPECTED_BUILDINGS.clearanceEpsilonM;
+  const rects = [];
+  for (let i = 0; i < n; i++) {
+    const x = rows[i * FILLER_STRIDE], z = rows[i * FILLER_STRIDE + 1], yaw = rows[i * FILLER_STRIDE + 2], w = rows[i * FILLER_STRIDE + 3], d = rows[i * FILLER_STRIDE + 4];
+    if (![x, z, yaw, w, d].every(Number.isFinite) || !(w > 0) || !(d > 0)) { errs.push(`clearance: rect ${i} has non-finite or non-positive dims`); continue; }
+    const ring = fillerRing(x, z, yaw, w, d);
+    // Yaw consistency: rotating (w/2, d/2) by the row yaw must reproduce the
+    // corners (each corner's local coords are exactly (+-w/2, +-d/2)).
+    const ux = Math.cos(yaw), uz = -Math.sin(yaw), vx = -uz, vz = ux;
+    const seen = new Set();
+    for (const c of ring) {
+      const lu = (c[0] - x) * ux + (c[1] - z) * uz;
+      const lv = (c[0] - x) * vx + (c[1] - z) * vz;
+      if (Math.abs(Math.abs(lu) - w / 2) > 1e-9 || Math.abs(Math.abs(lv) - d / 2) > 1e-9) errs.push(`clearance: rect ${i} corner does not rotate back to (+-w/2, +-d/2) (local ${lu.toFixed(6)},${lv.toFixed(6)})`);
+      if (Math.abs(Math.hypot(c[0] - x, c[1] - z) - Math.hypot(w / 2, d / 2)) > 1e-9) errs.push(`clearance: rect ${i} corner diagonal != hypot(w/2,d/2)`);
+      seen.add(`${lu > 0 ? '+' : '-'}${lv > 0 ? '+' : '-'}`);
+    }
+    if (seen.size !== 4) errs.push(`clearance: rect ${i} corners do not cover the four (+-w/2, +-d/2) combinations`);
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const c of ring) { minX = Math.min(minX, c[0]); maxX = Math.max(maxX, c[0]); minZ = Math.min(minZ, c[1]); maxZ = Math.max(maxZ, c[1]); }
+    rects.push({ i, ring, minX, maxX, minZ, maxZ });
+  }
+  let bridgeEdges = 0;
+  let bridgeExempt = 0;
+  for (let e = 0; e < graph.edges.length; e++) {
+    const edge = graph.edges[e];
+    if (!edge || !Array.isArray(edge.points)) continue;
+    const width = Number.isFinite(edge.width) && edge.width > 0 ? edge.width : widthForClass(edge.type).width;
+    const pad = width / 2 + margin;
+    const isBridge = edge.brunnel === 'bridge';
+    if (isBridge) bridgeEdges++;
+    let nearBridge = false;
+    for (let s = 0; s + 1 < edge.points.length; s++) {
+      const p0 = edge.points[s], p1 = edge.points[s + 1];
+      const segMinX = Math.min(p0[0], p1[0]) - pad, segMaxX = Math.max(p0[0], p1[0]) + pad;
+      const segMinZ = Math.min(p0[1], p1[1]) - pad, segMaxZ = Math.max(p0[1], p1[1]) + pad;
+      for (const r of rects) {
+        if (r.maxX < segMinX || r.minX > segMaxX || r.maxZ < segMinZ || r.minZ > segMaxZ) continue;
+        let dmin = Infinity;
+        for (let k = 0; k < r.ring.length; k++) {
+          const dseg = segSegDist(r.ring[k], r.ring[(k + 1) % r.ring.length], p0, p1);
+          if (dseg < dmin) dmin = dseg;
+        }
+        if (isBridge) {
+          if (dmin <= pad + 1e-9) nearBridge = true;
+        } else if (dmin < pad - eps) {
+          errs.push(`clearance: rect ${r.i} is ${dmin.toFixed(3)} m from a ${edge.type || 'unknown'} road segment (edge ${e}:${s}) < required ${pad.toFixed(3)} - ${eps} m`);
+        }
+      }
+    }
+    if (nearBridge) bridgeExempt++;
+  }
+  if (bridgeEdges !== EXPECTED_COUNTS.bridgeEdges) errs.push(`clearance: bridge edges ${bridgeEdges} != ${EXPECTED_COUNTS.bridgeEdges}`);
+  const side = sidecar && sidecar.buildings && sidecar.buildings.clearance ? sidecar.buildings.clearance : {};
+  if (side.bridgesExemptEdges !== bridgeExempt) errs.push(`clearance: bridgesExemptEdges ${side.bridgesExemptEdges} != independently counted ${bridgeExempt}`);
+  return errs;
+}
+
+function decisionRecordErrors(docText, sidecar) {
+  const errs = [];
+  if (typeof docText !== 'string') return ['decisionRecord: 17-SHAPE-DECISION.md is missing'];
+  const b = sidecar.buildings || {};
+  if (!docText.includes('Chosen shape: fillers')) errs.push('decisionRecord: missing "Chosen shape: fillers"');
+  if (!docText.includes(`Measured rects: ${b.rects}`)) errs.push(`decisionRecord: missing "Measured rects: ${b.rects}"`);
+  if (!docText.includes('Budget (2x): 6296')) errs.push('decisionRecord: missing "Budget (2x): 6296"');
+  const cov = /Aggregate coverage:\s*([\d.]+)%/.exec(docText);
+  if (!cov) errs.push('decisionRecord: missing "Aggregate coverage: <n>%"');
+  else if (!(Number.isFinite(Number(b.coveragePct)) && Math.abs(Number(cov[1]) - b.coveragePct) <= 0.05)) errs.push(`decisionRecord: Aggregate coverage ${cov[1]}% != sidecar ${b.coveragePct}% (tolerance 0.05)`);
+  if (!/^- Budget: PASS/m.test(docText)) errs.push('decisionRecord: no "- Budget: PASS" line');
+  const criteriaStart = docText.indexOf('## Criteria');
+  const criteriaEnd = criteriaStart < 0 ? -1 : docText.indexOf('\n## ', criteriaStart + 1);
+  const section = criteriaStart < 0 ? '' : docText.slice(criteriaStart, criteriaEnd < 0 ? undefined : criteriaEnd);
+  const rows = [];
+  for (const line of section.split(/\r?\n/)) {
+    if (!line.startsWith('- ')) continue;
+    const m = /^- ([^:\n]+): (PASS|FAIL|PENDING-EVIDENCE)\b/.exec(line);
+    if (!m) { errs.push(`decisionRecord: criterion row without PASS/FAIL/PENDING-EVIDENCE: ${line.slice(0, 100)}`); continue; }
+    rows.push({ name: m[1], status: m[2] });
+  }
+  if (!rows.length) errs.push('decisionRecord: no criterion rows found');
+  // PENDING-EVIDENCE is allowed only for Visual/Perf, and only while the
+  // runtime verdicts have not been recorded yet (17-04 owns them).
+  const pendingLocked = docText.includes('Lock: pending runtime evidence (17-04)');
+  let anyFail = false;
+  for (const r of rows) {
+    if (r.status === 'FAIL') anyFail = true;
+    if (r.status !== 'PENDING-EVIDENCE') continue;
+    if (!(r.name === 'Visual' || r.name === 'Perf')) errs.push(`decisionRecord: ${r.name} is PENDING-EVIDENCE (only Visual/Perf may pend)`);
+    else if (!pendingLocked) errs.push(`decisionRecord: ${r.name} still PENDING-EVIDENCE after the runtime verdicts were recorded`);
+  }
+  if (anyFail && /Merged-prism spike: NOT RUN/.test(docText)) errs.push('decisionRecord: a criterion FAILed but "Merged-prism spike: NOT RUN"');
+  return errs;
+}
+
+
 // ------------------------------------------------------------------- main ----
 async function main() {
   const mapSchema = require('./schemas/map-schema.js').mapSchema;
@@ -712,6 +1122,31 @@ async function main() {
     const before = failures.length;
     expectErr(gen01LiteralErrors(fs.readFileSync(GENERATE_WORLD_JS, 'utf8')), 'gen01Literals');
     mark('gen01Literals', before);
+  }
+
+  // Section: buildings -- the emitted carrier equals the pin-recomputed
+  // decomposition, and the sidecar's buildings report agrees arithmetically.
+  {
+    const before = failures.length;
+    expectErr(buildingsErrors(map, sidecar, graph, pin.features, pin.origin), 'buildings');
+    mark('buildings', before);
+  }
+
+  // Section: clearance -- every emitted rect re-tested against the road graph
+  // with an independent segment-distance helper (never the generator's verdict).
+  {
+    const before = failures.length;
+    expectErr(clearanceErrors(map, graph, sidecar), 'clearance');
+    mark('clearance', before);
+  }
+
+  // Section: decisionRecord -- the shape record agrees with the emitted world.
+  {
+    const before = failures.length;
+    let doc = null;
+    try { doc = fs.readFileSync(SHAPE_DECISION, 'utf8'); } catch { /* reported below */ }
+    expectErr(decisionRecordErrors(doc, sidecar), 'decisionRecord');
+    mark('decisionRecord', before);
   }
 
   const ok = failures.length === 0;

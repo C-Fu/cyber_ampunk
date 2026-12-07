@@ -723,16 +723,22 @@ function clearancePieces(poly, roads, opts = {}) {
     }
     // Final OBB conversion, re-checked: the OBB can overhang the corridor
     // even when the clipped polygon does not. Shrink it outside the corridor
-    // (guaranteed termination) or drop it.
+    // (guaranteed termination) or drop it. One corridor is cleared per
+    // attempt and a corner can sit in several corridors at once, so the loop
+    // is bounded but not a fixed small try count -- a fixed 4-try cap could
+    // emit a still-violating OBB (found by 17-03's independent checker: one
+    // emitted row sat 0.52 m inside a service-road corridor).
     let obb = minAreaOBB(piece);
     if (!obb) continue;
-    for (let tries = 0; tries < 4 && obb; tries++) {
+    let resizeGuard = 64;
+    while (obb && resizeGuard-- > 0) {
       const ovs = violationsOf(obbPoly(obb));
       if (!ovs.length) break;
       const ov = ovs[0];
       const quad = corridorQuadExtended(ov.p0, ov.p1, ov.road.half + margin);
       obb = quad ? shrinkRectOutside(obb, quad, minArea) : null;
     }
+    if (obb && violationsOf(obbPoly(obb)).length) obb = null;
     if (!obb) {
       result.dropped++;
       result.droppedByCause.recheck++;
