@@ -43,7 +43,7 @@ list → validate → pack → deploy → verify:
 | serve | `node toolkit/index.js serve <build> --port 8899 [--host 0.0.0.0]` — stateless; document requests with an unknown `?map=` return 400 | (manual) |
 | verify | `node toolkit/index.js verify <build> --scenario boot\|walk\|drive\|title\|select [--map-name metro\|ampang] [--direct-url] [--settle <ms>] [--num <name>]` | `verify_boot` (optional `scenario`, default `boot`) |
 | serve contract | `node toolkit/index.js serve-contract <build>` (browser-free; the same checks the gate's last row runs) | — |
-| gate | `npm run verify:gate` — the whole two-world matrix in one command (`node tools/run-verify-gate.js`) | — |
+| gate | `npm run verify:gate` — the whole three-world matrix (metro, Ampang, putrajaya_test) plus the offline check chain in one command (`node tools/run-verify-gate.js`) | — |
 
 Notes on deploy:
 
@@ -259,7 +259,12 @@ re-record on a browser that reports device/description.
 Re-baselining on a new machine is an explicit recorded action
 (`npm run perf:baseline`) that upserts only that adapter's entry and preserves
 the others — never delete an adapter entry or compare across GPUs (frame
-pacing is machine-bound). `npm run verify:gate -- --skip-perf` exists for
+pacing is machine-bound). The matrix also runs a pristine metro control: a
+ceiling-only perf FAIL is reclassified `BLOCKED-ENV` (gate verdict
+`PASS-WITH-BLOCKED-PERF`) only when that control also fails its own entry in
+the same session, while an adapter absent from the machine (for example
+`intel|gen-9|` on an NVIDIA-only host) is recorded `BLOCKED-ENV`, never
+measured as PASS. `npm run verify:gate -- --skip-perf` exists for
 diagnostics and can only ever report `PARTIAL`.
 
 Evidence views are catalogued in `tools/shots.js` (one pose list for landmark and
