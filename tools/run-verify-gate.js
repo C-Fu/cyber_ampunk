@@ -1,15 +1,20 @@
-// Two-world verification gate (Phase 11, VER-05; Phase 13 adds the perf row).
-// Runs the full matrix — builds/ampang through the static shell, builds/metro
-// on real captured content via the direct URL — in-process, prints one JSON
-// document with a row per (build, scenario), and exits 0 only when EVERY row
-// PASSes. Eleven rows: the ten Phase 11/12 rows plus ampang/perf against the
-// committed ceiling (assets-src/perf/perf-ceiling.json, D-15: a different GPU
-// than the ceiling's fails the row as `insufficient:`).
+// Three-world verification gate (Phase 11 VER-05, Phase 13 perf row, Phase 18
+// putrajaya group). Runs the full matrix in-process and prints one JSON document
+// with a row per contract: ampang/metro through the static shell, putrajaya_test
+// identity rows, and the serve contract. Exits 0 only when every gating row
+// PASSes (a BLOCKED-ENV row is recorded, never counted as PASS or as a FAIL).
+//
+// Every row has a stable id (`<build>/<label>` or `check/<name>`) which is the
+// --only match string and the audit contract:
 //
 //   node tools/run-verify-gate.js                 the gate (exit 0/1/2)
 //   node tools/run-verify-gate.js --only walk     diagnostics subset → verdict
-//                                                 "PARTIAL", never a gate
+//                                                 "PARTIAL"; exits 1 when a
+//                                                 gating row in the subset fails
 //   node tools/run-verify-gate.js --skip-perf     diagnostics only → "PARTIAL"
+//   node tools/run-verify-gate.js --list-rows     print the row-id contract
+//   node tools/run-verify-gate.js --out gate.json also write the JSON document
+//   node tools/run-verify-gate.js --self-check    prove the gating rule (no browser)
 //
 // A missing build is exit 2 with the deploy command that rebuilds it: a gate
 // that silently runs fewer rows than it promises is worse than no gate (T-11-01).
@@ -21,10 +26,13 @@ const { verify } = require('../toolkit/lib/verify.js');
 const BUILDS = {
   ampang: { dir: path.join('builds', 'ampang'), deploy: 'node toolkit/index.js deploy mods/ampang builds/ampang --map ampang' },
   metro: { dir: path.join('builds', 'metro'), deploy: 'node toolkit/index.js deploy --pristine --from captures/live builds/metro' },
+  putrajaya_test: { dir: path.join('builds', 'putrajaya_test'), deploy: 'node toolkit/index.js deploy mods/ampang builds/putrajaya_test --map putrajaya_test' },
 };
 
 // Order matters only for readability: the gate proves the contract in the order
-// a player meets it (title → pick → direct links → movement), then the server.
+// a player meets it (title → pick → direct links → movement), then the server,
+// then the putrajaya identity group. The legacy eleven rows keep their exact
+// ids and order (GATE-07: the pre-existing rows stay green and unchanged).
 const ROWS = [
   { build: 'ampang', label: 'title', opts: { scenario: 'title' } },
   { build: 'ampang', label: 'select', opts: { scenario: 'select', mapName: 'ampang' } },
@@ -37,11 +45,71 @@ const ROWS = [
   { build: 'metro', label: 'drive', opts: { scenario: 'drive', mapName: 'metro' } },
   { build: 'metro', label: 'direct-url', opts: { scenario: 'select', directUrl: true } },
   { build: 'serve-contract', label: 'serve-contract', serve: true },
+  // putrajaya identity group: the same rows Phase 16 proved as one-off
+  // commands, now contract rows. requireScreenshots asserts the artifacts
+  // exist AND are real PNGs, not merely that the scenario produced a path.
+  { build: 'putrajaya_test', label: 'title', opts: { scenario: 'title' }, requireScreenshots: true },
+  { build: 'putrajaya_test', label: 'select', opts: { scenario: 'select', mapName: 'putrajaya_test' }, requireScreenshots: true },
+  { build: 'putrajaya_test', label: 'direct-url', opts: { scenario: 'select', directUrl: true, worlds: ['putrajaya_test'] }, requireScreenshots: true },
+  { build: 'putrajaya_test', label: 'boot', opts: { scenario: 'boot', mapName: 'putrajaya_test' }, requireScreenshots: true },
+  { build: 'putrajaya_test', label: 'walk', opts: { scenario: 'walk', mapName: 'putrajaya_test' }, requireScreenshots: true },
+  { build: 'putrajaya_test', label: 'drive', opts: { scenario: 'drive', mapName: 'putrajaya_test' }, requireScreenshots: true },
 ];
 
-function onlyArg() {
-  const i = process.argv.indexOf('--only');
+// The stable row id: the audit contract and the --only match string. Check
+// rows carry an explicit id (`check/<name>`); CDP rows are `<build>/<label>`.
+const rowId = (r) => r.id || `${r.build}/${r.label}`;
+
+function argValue(flag) {
+  const i = process.argv.indexOf(flag);
   return i !== -1 && process.argv[i + 1] ? process.argv[i + 1] : null;
+}
+
+// ONE gating rule for the full gate and every subset: a row gates when it is
+// neither PASS nor a recorded BLOCKED-ENV, and it is not a control row. A
+// diagnostics subset must never pass silently over a failed row.
+const gatingFailures = (results) => results.filter((r) => r.verdict !== 'PASS' && r.verdict !== 'BLOCKED-ENV' && r.control !== true);
+
+// A screenshot artifact is evidence only if it is a real PNG of plausible size:
+// a zero-byte file or an HTML error page with a .png name is not a screenshot.
+function assertRowScreenshots(v) {
+  const list = Array.isArray(v.screenshots) ? v.screenshots : [];
+  const checked = [];
+  const problems = [];
+  for (const p of list) {
+    try {
+      const buf = fs.readFileSync(p);
+      const pngMagic = buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+      checked.push({ path: p, bytes: buf.length, pngMagic });
+      if (!pngMagic) problems.push(`${p}: not a PNG (first bytes ${buf.subarray(0, 4).toString('hex')})`);
+      if (buf.length < 5000) problems.push(`${p}: ${buf.length} bytes < 5000`);
+    } catch (e) {
+      checked.push({ path: p, bytes: 0, pngMagic: false });
+      problems.push(`${p}: ${e.code || e.message}`);
+    }
+  }
+  if (!list.length) problems.push('the row produced no screenshot');
+  return { ok: problems.length === 0, checked, problems };
+}
+
+// --self-check: the gating rule over synthetic result sets. No browser, no
+// builds: this proves the exit-code policy (failing subset exits 1 as PARTIAL,
+// a BLOCKED-ENV-only or control-only subset exits 0).
+function selfCheck() {
+  const cases = [
+    { name: 'all-pass', rows: [{ verdict: 'PASS' }], expect: { gating: 0, subsetExit: 0 } },
+    { name: 'failing-subset', rows: [{ verdict: 'PASS' }, { verdict: 'FAIL' }], expect: { gating: 1, subsetExit: 1 } },
+    { name: 'blocked-env-only', rows: [{ verdict: 'PASS' }, { verdict: 'BLOCKED-ENV' }], expect: { gating: 0, subsetExit: 0 } },
+    { name: 'control-only', rows: [{ verdict: 'PASS' }, { verdict: 'FAIL', control: true }], expect: { gating: 0, subsetExit: 0 } },
+    { name: 'mixed-gating', rows: [{ verdict: 'PASS' }, { verdict: 'BLOCKED-ENV' }, { verdict: 'FAIL' }], expect: { gating: 1, subsetExit: 1 } },
+  ];
+  const out = cases.map((c) => {
+    const gating = gatingFailures(c.rows).length;
+    return { name: c.name, gating, subsetExit: gating ? 1 : 0, verdict: 'PARTIAL' };
+  });
+  const ok = out.every((o, i) => o.gating === cases[i].expect.gating && o.subsetExit === cases[i].expect.subsetExit);
+  console.log(JSON.stringify({ ok, cases: out }));
+  return ok ? 0 : 1;
 }
 
 // The serve contract is a server-level proof (BOOT-05): no browser, just the
@@ -75,12 +143,24 @@ async function runServeContract(dir) {
 }
 
 (async () => {
-  const only = onlyArg();
+  // --list-rows is the row-id contract and must work with nothing deployed
+  // (it is read before the build-existence check on purpose).
+  if (process.argv.includes('--list-rows')) {
+    console.log(JSON.stringify({ ok: true, rows: ROWS.map((r) => rowId(r)) }));
+    return;
+  }
+  if (process.argv.includes('--self-check')) {
+    process.exitCode = selfCheck();
+    return;
+  }
+
+  const only = argValue('--only');
+  const outPath = argValue('--out');
   const skipPerf = process.argv.includes('--skip-perf');
-  const rows = (only ? ROWS.filter((r) => `${r.build}/${r.label}`.includes(only)) : ROWS)
-    .filter((r) => !(skipPerf && r.label === 'perf'));
+  const rows = (only ? ROWS.filter((r) => rowId(r).includes(only)) : ROWS)
+    .filter((r) => !(skipPerf && r.opts && r.opts.scenario === 'perf'));
   if (!rows.length) {
-    console.error(`HARNESS ERROR: --only ${JSON.stringify(only)} matched no row (rows: ${ROWS.map((r) => `${r.build}/${r.label}`).join(', ')})`);
+    console.error(`HARNESS ERROR: --only ${JSON.stringify(only)} matched no row (rows: ${ROWS.map(rowId).join(', ')})`);
     process.exit(2);
   }
 
@@ -96,14 +176,14 @@ async function runServeContract(dir) {
   const started = Date.now();
   const results = [];
   for (const row of rows) {
-    const dir = row.build === 'serve-contract' ? BUILDS.ampang.dir : BUILDS[row.build].dir;
-    console.error(`[gate] ${row.build}/${row.label} …`);
+    const id = rowId(row);
+    const dir = row.build === 'serve-contract' ? BUILDS.ampang.dir : row.build ? BUILDS[row.build].dir : null;
+    console.error(`[gate] ${id} …`);
     const t0 = Date.now();
     const r = row.serve
       ? await runServeContract(dir)
       : await (async () => {
           const v = await verify(dir, row.opts);
-          const markers = v.markers || {};
           // An `insufficient:` error counts as a failed marker for its row
           // (D-15: thin evidence fails the row, never silently passes).
           const insufficient = (v.errors || []).filter((e) => /^insufficient:/.test(String(e)));
@@ -113,35 +193,59 @@ async function runServeContract(dir) {
           if (insufficient.length && !failedMarkers.some((m) => /^insufficient/.test(m))) {
             failedMarkers.push(insufficient[0].slice(0, 80));
           }
-          if (!failedMarkers.length && v.verdict !== 'PASS') failedMarkers.push('(no marker named; see errors)');
-          return { verdict: v.verdict || (v.ok ? 'PASS' : 'FAIL'), failedMarkers, errors: (v.errors || []).slice(0, 5), durationMs: v.durationMs ?? Date.now() - t0 };
+          let verdict = v.verdict || (v.ok ? 'PASS' : 'FAIL');
+          const errors = (v.errors || []).slice(0, 5);
+          let screenshots;
+          if (row.requireScreenshots) {
+            const sc = assertRowScreenshots(v);
+            screenshots = sc.checked;
+            if (!sc.ok) {
+              failedMarkers.push('screenshotsOk');
+              verdict = 'FAIL';
+              errors.push(...sc.problems.slice(0, 3));
+            }
+          }
+          if (!failedMarkers.length && verdict !== 'PASS') failedMarkers.push('(no marker named; see errors)');
+          return { verdict, failedMarkers, errors, screenshots, durationMs: v.durationMs ?? Date.now() - t0 };
         })();
     results.push({
-      build: row.build,
-      scenario: row.label,
+      id,
+      ...(row.build ? { build: row.build, scenario: row.label } : {}),
       verdict: r.verdict,
       failedMarkers: r.failedMarkers,
       ...(r.errors && r.errors.length ? { errors: r.errors } : {}),
+      ...(r.screenshots ? { screenshots: r.screenshots } : {}),
+      ...(row.control ? { control: true } : {}),
       durationMs: r.durationMs,
     });
-    console.error(`[gate] ${row.build}/${row.label} → ${r.verdict}${r.failedMarkers.length ? ` (${r.failedMarkers.join(', ')})` : ''}`);
+    console.error(`[gate] ${id} → ${r.verdict}${r.failedMarkers.length ? ` (${r.failedMarkers.join(', ')})` : ''}`);
   }
 
-  const failedRows = results.filter((r) => r.verdict !== 'PASS');
-  const verdict = !only && !skipPerf ? (failedRows.length ? 'FAIL' : 'PASS') : 'PARTIAL';
+  const gating = gatingFailures(results);
+  const verdict = !only && !skipPerf ? (gating.length ? 'FAIL' : 'PASS') : 'PARTIAL';
   const out = {
-    gate: 'two-world',
+    gate: 'three-world',
     verdict,
     rows: results,
     durationMs: Date.now() - started,
   };
   console.log(JSON.stringify(out, null, 2));
-  if (only || skipPerf) return; // PARTIAL: diagnostics only, never a gate result
+  if (outPath) {
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, JSON.stringify(out, null, 2));
+  }
+  // Subset runs stay verdict PARTIAL (diagnostics, never a gate result) but
+  // still exit 1 over a gating failure: a subset that cannot fail is a rubber
+  // stamp. A control row or a recorded BLOCKED-ENV row never gates.
+  if (only || skipPerf) {
+    process.exitCode = gating.length ? 1 : 0;
+    return;
+  }
   // Node 26 on Windows: a bare `process.exit(0)` after this run aborts with 0xC0000409 (the
   // process tears down while the closed CDP sockets are still flushing). That reported a
   // green 10/10 gate as a failure. Set the code, and let the loop drain: if something
   // really is holding it open, the deadline timer forces the exit with the same code.
-  process.exitCode = failedRows.length ? 1 : 0;
+  process.exitCode = gating.length ? 1 : 0;
   const guard = setTimeout(() => process.exit(process.exitCode), 2000);
   guard.unref();
 })().catch((e) => {

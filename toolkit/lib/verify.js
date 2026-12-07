@@ -1900,6 +1900,9 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
     mapJsonFetches: pathHits.length === 1,
     mapPathMatches: pathHits.length === 1 && pathHits[0] === `/maps/${mapName}/map.json`,
     mapNameMatches: servedMapNameMatches(observedMapName, expected, opts.modDeclaredName === undefined ? null : opts.modDeclaredName, pathHits.length === 1 ? pathHits[0] : null),
+    // GATE-03 name==path==URL: the pick URL's ?map= is the world this row
+    // asserts. False (never undefined) when the pick never happened.
+    urlWorldMatches: pickUrl !== null && new URL(pickUrl).searchParams.get('map') === mapName,
     // One generic marker for every other world, PLUS the historic per-world
     // `zero<Cap>Fetches` keys for each other world in WORLDS (gate scripts
     // read those marker names).
@@ -2300,7 +2303,7 @@ async function verify(dir, opts = {}) {
       const result = scenario === 'title'
         ? await runPageProbe(ctx, (page, collector) => runTitleScenario(page, servePort, screenshotDir, { ...opts, entryPath: entryAttr }, collector), runId)
         : opts.directUrl
-          ? await runDirectUrlScenario(ctx, servePort, screenshotDir, { ...opts, entryPath: entryAttr, worlds: availableWorlds }, runId)
+          ? await runDirectUrlScenario(ctx, servePort, screenshotDir, { ...opts, entryPath: entryAttr, worlds: Array.isArray(opts.worlds) && opts.worlds.length ? opts.worlds : availableWorlds }, runId)
           : await runPageProbe(ctx, (page, collector) => runSelectScenario(page, servePort, screenshotDir, { ...opts, entryPath: entryAttr, buildDir: dir, modDeclaredName }, collector), runId);
       if (scenario === 'select' && !opts.directUrl) {
         // An error status is a fetch that resolved to the wrong resource; the
