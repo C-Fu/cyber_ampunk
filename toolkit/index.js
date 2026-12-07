@@ -90,7 +90,7 @@ verbs.lintglb = (args) => {
   const file = args.pos[0];
   return file ? lintGlb(file) : { ok: false, error: 'usage: lintglb <glb> [--selftest]' };
 };
-const VERIFY_USAGE = 'usage: verify <dir> [--scenario boot|walk|drive|title|select|serve|perf] [--map-name <w>] [--direct-url] [--settle <ms>] [--num <name>] [--headed] [--seconds <s>] [--ceiling <file>] [--out <file>] [--allow-software]';
+const VERIFY_USAGE = 'usage: verify <dir> [--scenario boot|walk|drive|title|select|serve|perf|drive-stop] [--map-name <w>] [--direct-url] [--settle <ms>] [--num <name>] [--headed] [--seconds <s>] [--ceiling <file>] [--out <file>] [--allow-software]';
 verbs.verify = async (args) => {
   const dir = args.pos[0];
   if (!dir) return { ok: false, error: VERIFY_USAGE };

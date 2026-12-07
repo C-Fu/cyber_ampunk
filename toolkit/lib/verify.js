@@ -428,7 +428,7 @@ function cameraInitScript() {
 // captured build. Fail-closed: unidentified/software adapter, missing ceiling,
 // GPU mismatch, short window, no drive or an unstable drawing buffer are all
 // `insufficient:` evidence failures, never a PASS.
-const SCENARIOS = ['boot', 'walk', 'drive', 'title', 'select', 'serve', 'perf'];
+const SCENARIOS = ['boot', 'walk', 'drive', 'title', 'select', 'serve', 'perf', 'drive-stop'];
 const PERF_DRIVE_SCRIPT = 'title settle -> dismiss story -> prove in-car by W-displacement (>15m/2s; metro spawns on foot so F enters, ampang spawns in-car so F is never pressed) -> hold w 5s -> hold w+a; whenever 2s displacement < 3m, reverse 1.5s and toggle steering (stuck recovery at the spawn connector end wall); camera breadcrumb each second';
 
 function isSoftwareAdapter(info) {
@@ -1034,6 +1034,444 @@ async function runPerfScenario(page, servePort, screenshotDir, opts, collector, 
   return { markers, errors, perf, comparison, screenshots: [shotPath] };
 }
 
+// --------------------------------------------------------------- drive-stop --
+// Phase 17 (GEN-05, 17-04): prove fillers are real engine colliders in the
+// running build. The probe drives toward the nearest filler row of the served
+// map, reads the NUMERIC `.drive-hud__speed` text node (never a text delta),
+// steers bang-bang on the bearing to the target centre with a 10 degree
+// deadband, and recovers from walls exactly like the perf script (reverse 1.5 s,
+// toggle steer, resume). F is never pressed once the in-car HUD is visible.
+//
+// In-car predicate: the drive HUD is appended to the DOM at world setup, so the
+// mere PRESENCE of `.drive-hud__speed` is not an in-car signal on this build
+// (the research's Pitfall 7 premise). The HUD object toggles `.is-visible` on
+// its root and `is-driving` on <body>; visibility is the honest signal.
+const DRIVE_STOP_SCRIPT = 'hold w toward the nearest filler row centre (bearing bang-bang, 10 deg deadband; stuck recovery: reverse 1.5 s + toggle steer when 2 s displacement < 3 m); numeric .drive-hud__speed only; F never pressed once the in-car HUD is visible';
+const APPROACH_KMH = 15;
+const STOP_KMH_FLOOR = 2;
+const STOP_FRACTION = 0.10;
+const TARGET_DISTANCE_M = 157;
+const TARGET_DISTANCE_TOL_M = 15;
+const STEER_DEADBAND_DEG = 10;
+const DRIVE_STOP_TIMEOUT_MS = 120000;
+const DRIVE_STOP_SAMPLE_MS = 500;
+const STOP_NEAR_TARGET_M = 40;
+
+function wrapDeg(a) {
+  return ((((a + 180) % 360) + 360) % 360) - 180;
+}
+
+// Stride-7 filler rows -> objects. The carrier is
+// [x, z, yaw, w, d, h, fnv1a32(osm_id:rectIndex)].
+function fillerRows(fillers) {
+  const rows = [];
+  if (!Array.isArray(fillers)) return rows;
+  for (let i = 0; i + 7 <= fillers.length; i += 7) {
+    rows.push({ row: i / 7, x: fillers[i], z: fillers[i + 1], yaw: fillers[i + 2], w: fillers[i + 3], d: fillers[i + 4], h: fillers[i + 5], hash: fillers[i + 6] });
+  }
+  return rows;
+}
+
+function nearestFillerRow(rows, spawn) {
+  let best = null;
+  for (const r of rows) {
+    const distanceM = Math.hypot(r.x - spawn[0], r.z - spawn[1]);
+    if (!best || distanceM < best.distanceM) best = { ...r, distanceM };
+  }
+  return best;
+}
+
+// The target is computed on the Node side from the map the build actually
+// serves (fillers chunked by 7, spawn.position). The overlay + generation
+// record the plan names are cross-checked as identity evidence when the world
+// is putrajaya_test: a stale deploy must not silently aim at the wrong row.
+function loadDriveStopTarget(dir, world) {
+  const mapPath = path.join(dir, 'maps', world, 'map.json');
+  let map;
+  try { map = JSON.parse(fs.readFileSync(mapPath, 'utf8')); } catch (e) { return { error: `cannot read served map ${mapPath}: ${e.message}` }; }
+  const rows = fillerRows(map.fillers);
+  if (!rows.length) return { error: `served map ${mapPath} has no fillers (stride-7 rows)` };
+  const spawn = map.spawn && Array.isArray(map.spawn.position) ? map.spawn.position.slice(0, 2) : null;
+  if (!spawn) return { error: `served map ${mapPath} has no spawn.position` };
+  const target = nearestFillerRow(rows, spawn);
+  const identity = {
+    source: mapPath,
+    rows: rows.length,
+    spawn,
+    row: target.row,
+    centre: [round2(target.x), round2(target.z)],
+    size: { w: target.w, d: target.d, h: target.h },
+    hash: target.hash,
+    yaw: target.yaw,
+    distanceM: round2(target.distanceM),
+  };
+  if (world === 'putrajaya_test') {
+    try {
+      const overlay = JSON.parse(fs.readFileSync(path.join('mods', 'putrajaya_test', 'overlay', 'maps', 'putrajaya_test', 'map.json'), 'utf8'));
+      const rec = JSON.parse(fs.readFileSync(path.join('mods', 'putrajaya_test', 'overlay', 'generation-record.json'), 'utf8'));
+      const oRows = fillerRows(overlay.fillers);
+      const oSpawn = rec.spawn && Array.isArray(rec.spawn.position) ? rec.spawn.position.slice(0, 2) : null;
+      const oTarget = oRows.length && oSpawn ? nearestFillerRow(oRows, oSpawn) : null;
+      identity.overlay = {
+        rows: oRows.length,
+        spawn: oSpawn,
+        row: oTarget ? oTarget.row : null,
+        centre: oTarget ? [round2(oTarget.x), round2(oTarget.z)] : null,
+        distanceM: oTarget ? round2(oTarget.distanceM) : null,
+        agrees: !!(oTarget && oTarget.row === target.row && oSpawn && Math.hypot(oSpawn[0] - spawn[0], oSpawn[1] - spawn[1]) < 0.01),
+      };
+    } catch (e) {
+      identity.overlay = { error: e.message };
+    }
+  }
+  return { identity, target };
+}
+
+async function runDriveStopScenario(page, servePort, dir, opts, collector, startup) {
+  const t0 = Date.now();
+  const world = opts.mapName || 'metro';
+  const outDir = path.join('builds', '17-drive-stop');
+  try { fs.mkdirSync(outDir, { recursive: true }); } catch {}
+  const errors = [];
+  const markers = {};
+  const screenshots = [];
+  const probe = {
+    scenario: 'drive-stop',
+    world,
+    dir,
+    script: DRIVE_STOP_SCRIPT,
+    startedAt: new Date().toISOString(),
+    target: null,
+    samples: [],
+    peakKmh: null,
+    peakAtMs: null,
+    stopKmh: null,
+    stopAtMs: null,
+    stopDistM: null,
+    minDistM: null,
+    finalSpeedKmh: null,
+    fPresses: 0,
+    fPressesAfterHud: 0,
+    steerSign: null,
+    steerCalibration: null,
+    steerDeadbandDeg: STEER_DEADBAND_DEG,
+    recoveries: 0,
+    hud: { existsAtEntry: null, visibleAtEntry: null, numericObserved: false },
+    thresholds: {
+      approachKmh: APPROACH_KMH,
+      stopKmhFloor: STOP_KMH_FLOOR,
+      stopFraction: STOP_FRACTION,
+      stopKmh: null,
+      targetDistanceM: TARGET_DISTANCE_M,
+      targetDistanceTolM: TARGET_DISTANCE_TOL_M,
+      stopNearTargetM: STOP_NEAR_TARGET_M,
+    },
+    durationMs: 0,
+    screenshots: {},
+    screenshot: null,
+  };
+  const fail = () => {
+    probe.durationMs = Date.now() - t0;
+    return { markers, errors, probe, screenshots, evidenceDir: outDir };
+  };
+
+  const loaded = loadDriveStopTarget(dir, world);
+  if (loaded.error) {
+    markers.targetLoaded = false;
+    probe.target = { error: loaded.error };
+    errors.push(`target: ${loaded.error}`);
+    return fail();
+  }
+  markers.targetLoaded = true;
+  probe.target = loaded.identity;
+  const T = loaded.target;
+  const envelopeOk = Math.abs(T.distanceM - TARGET_DISTANCE_M) <= TARGET_DISTANCE_TOL_M;
+  markers.targetDistanceEnvelope = envelopeOk;
+  if (!envelopeOk) {
+    errors.push(`target distance ${round2(T.distanceM)} m outside the recorded ${TARGET_DISTANCE_M}±${TARGET_DISTANCE_TOL_M} m envelope (row ${T.row} at ${round2(T.x)},${round2(T.z)} vs spawn ${loaded.identity.spawn})`);
+    return fail();
+  }
+
+  if (!startup || !startup.probe || !startup.probe.init) {
+    markers.probeSeam = false;
+    errors.push('probe missing: serve --probe startup object has no probe.init (renderer/camera seam unavailable)');
+    return fail();
+  }
+  markers.probeSeam = true;
+
+  let metroLog = false;
+  page.on('console', (m) => { if (m.text().includes('[metro]')) metroLog = true; });
+
+  await page.setViewportSize({ width: 1280, height: 720 }).catch(() => {});
+  await page.goto(`http://localhost:${servePort}/?map=${world}&nointro&quality=ultra&dpr=1#lm-probe`, { waitUntil: 'domcontentloaded' });
+
+  let hook = null;
+  const deadline = Date.now() + 240000;
+  while (Date.now() < deadline) {
+    await page.waitForTimeout(2000);
+    const body = await page.locator('body').innerText().catch(() => '');
+    if (/LINK FAILED|Failed to load/i.test(body)) break;
+    hook = await page.evaluate(() => {
+      const H = window.__lmHook;
+      return H ? { live: !!H.live, camera: !!H.camera, renderer: !!H.renderer } : null;
+    }).catch(() => null);
+    if (metroLog && hook && hook.live && hook.camera && hook.renderer) break;
+  }
+  markers.booted = metroLog && !!(hook && hook.live);
+  markers.cameraAvailable = !!(hook && hook.camera);
+  if (!markers.booted || !markers.cameraAvailable) {
+    errors.push(`boot: ${JSON.stringify({ metroLog, hook })}`);
+    return fail();
+  }
+
+  // Story dismissal: same sequence as the perf scenario.
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(2000);
+    const t = await page.locator('body').innerText().catch(() => '');
+    if (!/THROUGH THE GLASS/.test(t)) break;
+  }
+  for (let i = 0; i < 30; i++) {
+    const t = await page.locator('body').innerText().catch(() => '');
+    if (!/COMPILING SHADERS|STREAMING|LINKING|BOOTING/i.test(t)) break;
+    await page.waitForTimeout(2000);
+  }
+  for (let i = 0; i < 15; i++) {
+    const t = await page.locator('body').innerText().catch(() => '');
+    if (!/INCOMING MESSAGE|LET'S RIDE/.test(t)) break;
+    await page.locator('button.story-screen__go').first().click({ timeout: 3000 }).catch(() => {});
+    await page.keyboard.press('Enter').catch(() => {});
+    await page.waitForTimeout(2000);
+  }
+  await page.waitForTimeout(2000);
+
+  // In-car state: the HUD element exists from world setup; only its visibility
+  // is the in-car signal. Never press F while it is visible.
+  const inCarState = () => page.evaluate(() => {
+    const el = document.querySelector('.drive-hud__speed');
+    if (!el) return { exists: false, visible: false, speedText: null };
+    const root = el.closest('.drive-hud');
+    const visible = document.body.classList.contains('is-driving') || !!(root && root.classList.contains('is-visible'));
+    return { exists: true, visible, speedText: String(el.textContent || '') };
+  }).catch(() => ({ exists: false, visible: false, speedText: null }));
+  let hud = await inCarState();
+  probe.hud.existsAtEntry = hud.exists;
+  probe.hud.visibleAtEntry = hud.visible;
+  for (let i = 0; i < 10 && !hud.visible; i++) {
+    if (hud.exists && hud.visible) { probe.fPressesAfterHud += 1; break; }
+    await page.keyboard.press('f');
+    probe.fPresses += 1;
+    await page.waitForTimeout(1500);
+    hud = await inCarState();
+  }
+  markers.inCar = hud.visible === true;
+  if (!markers.inCar) {
+    errors.push(`car never entered: drive HUD never visible after ${probe.fPresses} F presses (element exists: ${hud.exists})`);
+    return fail();
+  }
+
+  // One sample of the page state the probe trusts: numeric HUD speed + camera pose.
+  const sample = () => page.evaluate(() => {
+    const H = window.__lmHook;
+    const cam = H && H.camera;
+    const el = document.querySelector('.drive-hud__speed');
+    const speedText = el ? String(el.textContent || '') : null;
+    const parsed = speedText === null ? NaN : parseFloat(speedText);
+    const e = cam && cam.matrixWorld ? cam.matrixWorld.elements : null;
+    return {
+      speedKmh: Number.isFinite(parsed) ? parsed : null,
+      speedText,
+      pos: e ? [e[12], e[14]] : null,
+      fwd: e ? [-e[8], -e[10]] : null,
+    };
+  }).catch(() => null);
+
+  const first = await sample();
+  if (!first || !first.pos || !first.fwd) {
+    errors.push('probe camera matrixWorld unavailable (no pixel guessing)');
+    return fail();
+  }
+  const headingDeg = (fwd) => (Math.atan2(fwd[0], fwd[1]) * 180) / Math.PI;
+  const bearingDeg = (pos) => (Math.atan2(T.x - pos[0], T.z - pos[1]) * 180) / Math.PI;
+  probe.start = { pos: [round2(first.pos[0]), round2(first.pos[1])], headingDeg: round2(headingDeg(first.fwd)), bearingDeg: round2(bearingDeg(first.pos)), distM: round2(Math.hypot(T.x - first.pos[0], T.z - first.pos[1])) };
+
+  await page.keyboard.down('w');
+  const driveStart = Date.now();
+
+  // Steer-sign calibration at speed: hold `a` for 1.2 s and read the heading delta.
+  await page.waitForTimeout(1500);
+  const cal1 = await sample();
+  await page.keyboard.down('a');
+  await page.waitForTimeout(1200);
+  const cal2 = await sample();
+  await page.keyboard.up('a').catch(() => {});
+  let steerSign = null;
+  if (cal1 && cal2 && cal1.fwd && cal2.fwd) {
+    const delta = wrapDeg(headingDeg(cal2.fwd) - headingDeg(cal1.fwd));
+    if (delta > 0.5) steerSign = 'a';
+    else if (delta < -0.5) steerSign = 'd';
+    probe.steerCalibration = { beforeDeg: round2(headingDeg(cal1.fwd)), afterDeg: round2(headingDeg(cal2.fwd)), deltaDeg: round2(delta), calibratedFrom: 'a' };
+  }
+  probe.steerSign = steerSign;
+  const posKey = steerSign === 'd' ? 'd' : 'a';
+  const negKey = posKey === 'a' ? 'd' : 'a';
+
+  let held = null;
+  const setSteer = async (key) => {
+    if (held === key) return;
+    if (held) await page.keyboard.up(held).catch(() => {});
+    held = key;
+    if (key) await page.keyboard.down(key).catch(() => {});
+  };
+
+  const posHist = [];
+  let lastRecoverAt = 0;
+  let peak = null;
+  let peakIdx = -1;
+  let stopDetected = false;
+  let boulevardCaptured = false;
+  let prevSpeed = null;
+  // Settle window after the collapse pair: the stop metric is calibrated from
+  // the recorded trace, not from the first noisy post-impact sample.
+  let settleUntil = 0;
+  const settleSpeeds = [];
+
+  while (Date.now() - driveStart < DRIVE_STOP_TIMEOUT_MS) {
+    const s = await sample();
+    if (!s || !s.pos || !s.fwd) { errors.push('probe camera lost during the drive'); break; }
+    const dist = Math.hypot(T.x - s.pos[0], T.z - s.pos[1]);
+    const hdg = headingDeg(s.fwd);
+    const brg = bearingDeg(s.pos);
+    const err = wrapDeg(brg - hdg);
+    const speed = s.speedKmh;
+    if (speed !== null) probe.hud.numericObserved = true;
+    const idx = probe.samples.length;
+    probe.samples.push({ tMs: Date.now() - driveStart, speedKmh: speed, distM: round2(dist), headingDeg: round2(hdg), bearingDeg: round2(brg), errorDeg: round2(err), steer: null });
+    if (speed !== null && (peak === null || speed > peak)) { peak = speed; peakIdx = idx; probe.peakAtMs = Date.now() - driveStart; }
+
+    const key = Math.abs(err) <= STEER_DEADBAND_DEG ? null : (err > 0 ? posKey : negKey);
+    await setSteer(key);
+    probe.samples[idx].steer = key;
+
+    // Boulevard evidence: once, at a steady approach (two samples >= 15 km/h, now >= 20),
+    // before contact.
+    if (!boulevardCaptured && speed !== null && prevSpeed !== null && speed >= 20 && prevSpeed >= 15 && dist > 50) {
+      const p = path.join(outDir, 'boulevard.png');
+      await page.screenshot({ path: p }).catch(() => {});
+      boulevardCaptured = true;
+      probe.screenshots.boulevard = p;
+      screenshots.push(p);
+    }
+    prevSpeed = speed;
+
+    // Speed collapse NEAR the target: two consecutive samples at/below
+    // max(2, 10% of peak) AFTER the peak (the peak itself must clear the
+    // approach floor). Checked before stuck recovery: once the car is pinned on
+    // the target building, recovery must not reverse it away from the proof. A
+    // collapse far from the target is recorded but does not end the run.
+    if (stopDetected) {
+      // Settle trace: steer neutral, throttle held, record what the speed does
+      // after the collapse pair (calibration evidence for the locked metric).
+      await setSteer(null);
+      settleSpeeds.push(speed);
+      if (Date.now() >= settleUntil) break;
+      await page.waitForTimeout(DRIVE_STOP_SAMPLE_MS);
+      continue;
+    }
+    if (peak !== null && peak >= APPROACH_KMH && idx > peakIdx) {
+      const stopLimit = Math.max(STOP_KMH_FLOOR, STOP_FRACTION * peak);
+      const tail = probe.samples.slice(-2);
+      if (tail.length === 2 && tail.every((x) => x.speedKmh !== null && x.speedKmh <= stopLimit) && probe.samples.indexOf(tail[0]) > peakIdx) {
+        if (dist <= STOP_NEAR_TARGET_M) {
+          stopDetected = true;
+          probe.stopPairKmh = [tail[0].speedKmh, tail[1].speedKmh];
+          probe.stopAtMs = tail[1].tMs;
+          probe.stopDistM = tail[1].distM;
+          settleUntil = Date.now() + 2500;
+          continue;
+        }
+        if (!probe.earlyCollapse) {
+          probe.earlyCollapse = { atMs: tail[1].tMs, distM: tail[1].distM, speedsKmh: [tail[0].speedKmh, tail[1].speedKmh] };
+        }
+      }
+    }
+
+    // Stuck recovery (perf pattern): 2 s of history moved < 3 m -> reverse 1.5 s,
+    // toggle steer, resume w.
+    const now = Date.now();
+    posHist.push({ t: now, x: s.pos[0], z: s.pos[1] });
+    while (posHist.length && now - posHist[0].t > 2600) posHist.shift();
+    const oldest = posHist[0];
+    if (oldest && now - oldest.t >= 1900 && now - lastRecoverAt > 5000) {
+      const moved = Math.hypot(s.pos[0] - oldest.x, s.pos[1] - oldest.z);
+      if (moved < 3) {
+        await page.keyboard.up('w').catch(() => {});
+        await setSteer(null);
+        await page.keyboard.down('s').catch(() => {});
+        await page.keyboard.down(negKey).catch(() => {});
+        await page.waitForTimeout(1500);
+        await page.keyboard.up('s').catch(() => {});
+        await page.keyboard.up(negKey).catch(() => {});
+        await page.keyboard.down('w').catch(() => {});
+        lastRecoverAt = Date.now();
+        posHist.length = 0;
+        probe.recoveries += 1;
+      }
+    }
+
+    await page.waitForTimeout(DRIVE_STOP_SAMPLE_MS);
+  }
+
+  await setSteer(null);
+  await page.keyboard.up('w').catch(() => {});
+
+  const settleClean = settleSpeeds.filter((v) => v !== null);
+  probe.settle = {
+    samples: settleSpeeds.length,
+    speeds: settleSpeeds,
+    min: settleClean.length ? Math.min(...settleClean) : null,
+    max: settleClean.length ? Math.max(...settleClean) : null,
+    median: settleClean.length ? [...settleClean].sort((a, b) => a - b)[Math.floor(settleClean.length / 2)] : null,
+    final: settleClean.length ? settleClean[settleClean.length - 1] : null,
+  };
+  // The locked stop reading: median of the post-collapse speeds (the 2 samples
+  // that triggered + the settle samples), throttle held. The triggering pair
+  // alone is a rebound transient (measured 0-10 km/h across runs); the median of
+  // the window is the settled speed (measured 0 in both calibration runs).
+  const stopWindow = [...(probe.stopPairKmh || []), ...settleClean];
+  probe.stopWindowKmh = stopWindow;
+  probe.stopKmh = stopWindow.length ? [...stopWindow].sort((a, b) => a - b)[Math.floor(stopWindow.length / 2)] : null;
+
+  const finalS = await sample();
+  probe.finalSpeedKmh = finalS && finalS.speedKmh !== null ? finalS.speedKmh : null;
+  const stopPath = path.join(outDir, 'stop.png');
+  await page.screenshot({ path: stopPath }).catch(() => {});
+  probe.screenshots.stop = stopPath;
+  probe.screenshot = stopPath;
+  screenshots.push(stopPath);
+
+  probe.peakKmh = peak;
+  probe.minDistM = probe.samples.length ? Math.min(...probe.samples.map((x) => x.distM)) : null;
+  probe.thresholds.stopKmh = peak !== null ? Math.max(STOP_KMH_FLOOR, round2(STOP_FRACTION * peak)) : null;
+  probe.driveMs = Date.now() - driveStart;
+  probe.durationMs = Date.now() - t0;
+
+  markers.hudNumericObserved = probe.hud.numericObserved === true;
+  markers.fPressesAfterHudZero = probe.fPressesAfterHud === 0;
+  markers.approached = peak !== null && peak >= APPROACH_KMH;
+  markers.closedDistance = probe.minDistM !== null && probe.minDistM <= 60;
+  markers.speedCollapsed = stopDetected;
+  markers.stoppedNearTarget = stopDetected && probe.stopDistM !== null && probe.stopDistM <= STOP_NEAR_TARGET_M;
+  markers.boulevardCaptured = boulevardCaptured;
+  markers.steerSignCalibrated = steerSign !== null;
+
+  for (const [name, ok] of Object.entries(markers)) {
+    if (ok !== true) errors.push(`marker failed: ${name}`);
+  }
+  return { markers, errors, probe, screenshots, evidenceDir: outDir };
+}
+
+
+
 // ------------------------------------------------------------------ scenario --
 
 // The pre-Phase-11 boot flow (unchanged semantics for shell builds), plus the
@@ -1635,7 +2073,7 @@ async function verify(dir, opts = {}) {
 
   try {
     // 1. Serve the deployed build (stdout piped, never forwarded — stdout purity).
-    serveProc = spawn(process.execPath, ['toolkit/index.js', 'serve', dir, '--port', String(servePort), ...(scenario === 'perf' ? ['--probe'] : [])], {
+    serveProc = spawn(process.execPath, ['toolkit/index.js', 'serve', dir, '--port', String(servePort), ...(scenario === 'perf' || scenario === 'drive-stop' ? ['--probe'] : [])], {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let serveUp = false;
@@ -1736,6 +2174,72 @@ async function verify(dir, opts = {}) {
         out.artifact = outPath;
       } catch (e) {
         out.errors.push(`could not write perf artifact: ${e.message}`);
+        out.ok = false;
+        out.verdict = 'FAIL';
+      }
+      return out;
+    }
+
+    if (scenario === 'drive-stop') {
+      const page = await ctx.newPage();
+      await page.addInitScript(gpuInitScript);
+      await page.addInitScript(baseInitScript);
+      // Same stylesheet seam capture-landmarks.js uses: a shell-less direct URL
+      // serves the document without its CSS link, leaving hidden HUD elements
+      // visible (unstyled page, polluted innerText).
+      try {
+        const html2 = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+        const cssMatch = html2.match(/\/assets\/index-[A-Za-z0-9_-]+\.css/);
+        if (cssMatch) {
+          await page.addInitScript((href) => {
+            document.addEventListener('DOMContentLoaded', () => {
+              if (document.getElementById('lm-perf-style')) return;
+              const l = document.createElement('link');
+              l.id = 'lm-perf-style';
+              l.rel = 'stylesheet';
+              l.href = href;
+              document.head.appendChild(l);
+            });
+          }, cssMatch[0]);
+        }
+      } catch {}
+      if (startupObj && startupObj.probe && startupObj.probe.init) {
+        await page.addInitScript(({ src, announce }) => {
+          if (location.hash !== announce) return;
+          window.__lmHook = window.__lmHook || { camera: null, scene: null, renderer: null, loops: 0, armed: false };
+          (0, eval)('(function(){\n' + src + '\n})();');
+        }, { src: startupObj.probe.init, announce: '#lm-probe' });
+      }
+      const collector = attachCollector(page);
+      const r = await runDriveStopScenario(page, servePort, dir, opts, collector, startupObj);
+      await page.close().catch(() => {});
+      const profileUsed = fs.existsSync(profileDir) && fs.readdirSync(profileDir).length > 0;
+      const freshProfile = profileExistedBefore === false && profileUsed;
+      const allTrue = Object.values(r.markers || {}).every((v) => v === true);
+      const verdict = !(r.errors || []).length && allTrue ? 'PASS' : 'FAIL';
+      const out = {
+        ok: verdict === 'PASS',
+        verb: 'verify',
+        scenario: 'drive-stop',
+        verdict,
+        dir,
+        buildShell: shellExpected,
+        shellExpected,
+        ...r.probe,
+        markers: r.markers,
+        errors: r.errors || [],
+        freshProfile,
+        profileUsed,
+        screenshots: r.screenshots || [],
+        durationMs: Date.now() - started,
+      };
+      const outPath = opts.outPath || path.join(r.evidenceDir || path.join('builds', '17-drive-stop'), 'probe.json');
+      try {
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        fs.writeFileSync(outPath, JSON.stringify(out, null, 2));
+        out.artifact = outPath;
+      } catch (e) {
+        out.errors.push(`could not write drive-stop artifact: ${e.message}`);
         out.ok = false;
         out.verdict = 'FAIL';
       }
