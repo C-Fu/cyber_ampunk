@@ -94,11 +94,11 @@ Research (`SUMMARY.md`) suggested four phases (14 bake+geo, 15 viewer, 16 genera
 **Plans**: 5 plans
 
 Plans:
-- [ ] 16-01-PLAN.md — Routing spike go/no-go (16-SPIKE-RECORD.md), guarded Rm splice tooling, single-sourced worlds allowlist
-- [ ] 16-02-PLAN.md — Rasteriser parameterisation with legacy-identical defaults, Ampang byte-stability scaffold check, sharp declaration
-- [ ] 16-03-PLAN.md — generate-world verb: roads graph (SNAP_TOL 2.0, same-layer splits), deterministic spawn, square bounds, frozen generation-record sidecar
-- [ ] 16-04-PLAN.md — deployThreeWorld (pristine-metro sourcing), third title card per UI-SPEC, game-camera still capture
-- [ ] 16-05-PLAN.md — Full check-putrajaya-world + --self-check negatives, title-layout backstops, CDP boot/walk/drive/select proof + regression
+- [x] 16-01-PLAN.md — Routing spike go/no-go (16-SPIKE-RECORD.md), guarded Rm splice tooling, single-sourced worlds allowlist
+- [x] 16-02-PLAN.md — Rasteriser parameterisation with legacy-identical defaults, Ampang byte-stability scaffold check, sharp declaration
+- [x] 16-03-PLAN.md — generate-world verb: roads graph (SNAP_TOL 2.0, same-layer splits), deterministic spawn, square bounds, frozen generation-record sidecar
+- [x] 16-04-PLAN.md — deployThreeWorld (pristine-metro sourcing), third title card per UI-SPEC, game-camera still capture
+- [x] 16-05-PLAN.md — Full check-putrajaya-world + --self-check negatives, title-layout backstops, CDP boot/walk/drive/select proof + regression
 
 ### Phase 17: Building Fillers & Parameterization Proof
 **Goal**: Player drives among collidable building boxes faithfully occupying the extracted footprints at resolved heights, and the maintainer has proof the pipeline is parameterized rather than Putrajaya-only
@@ -129,7 +129,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 14. Bake Spikes, Pinned Extract & Shared Geo Module | 5/5 | Complete   | 2026-12-06 |
 | 15. Offline MapLibre Viewer | 5/5 | Complete   | 2026-12-06 |
-| 16. Generator Roads, Spawn & Three-World Routing | 0/0 | Not started | - |
+| 16. Generator Roads, Spawn & Three-World Routing | 5/5 | Complete   | 2026-12-07 |
 | 17. Building Fillers & Parameterization Proof | 0/0 | Not started | - |
 | 18. Three-World Gate & Perf Proof | 0/0 | Not started | - |
 

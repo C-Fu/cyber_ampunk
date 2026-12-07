@@ -4,12 +4,12 @@ milestone: v2.1
 milestone_name: Putrajaya Test World
 status: executing
 last_updated: "2026-12-06T18:29:03.247Z"
-last_activity: 2026-12-06 -- Phase 16 planning complete
+last_activity: 2026-12-07 -- Phase 16 complete (verified; still re-captured; empty-collider splice accepted)
 progress:
   total_phases: 5
-  completed_phases: 2
+  completed_phases: 3
   total_plans: 15
-  completed_plans: 10
+  completed_plans: 15
   percent: 67
 ---
 
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-03)
 
 **Core value:** Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the captured game build — the map must load and be playable in the existing game without rebuilding it; map/content changes stay data-driven (exceptions are guarded, revertible overlay-entry splices only: the D-16 train animator and the v2.1 world-routing splice; the capture stays byte-pristine).
-**Current focus:** v2.1 "Putrajaya Test World" — Phase 15 complete (offline MapLibre viewer over the fresh pin; verified passed). Phase 16 (Generator Roads, Spawn & Three-World Routing) is next.
+**Current focus:** v2.1 "Putrajaya Test World" — Phase 16 complete (three-world routing, drivable Putrajaya roads, real spawn; verified passed, still re-captured). Phase 17 (Building Fillers & Parameterization Proof) is next.
 
 ## Current Position
 
-Phase: 16 — Generator Roads, Spawn & Three-World Routing (not started)
+Phase: 17 — Building Fillers & Parameterization Proof (not started)
 Plan: —
-Status: Ready to execute
-Last activity: 2026-12-06 -- Phase 16 planning complete
+Status: Ready to discuss
+Last activity: 2026-12-07 -- Phase 16 complete (verified; still re-captured; empty-collider splice accepted)
 
 ## Performance Metrics
 
@@ -124,3 +124,4 @@ Executed and verified Phase 12 (5 plans): `forma-3d@0.4.2` as an exact devDepend
 ### Next Steps
 
 1. `/gsd-plan-phase 14` — Bake Spikes, Pinned Extract & Shared Geo Module (v2.1 first phase). Plan the MVT boundary-artifact spike and census explicitly; exact-bbox numbers do not exist yet.
+
