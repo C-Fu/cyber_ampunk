@@ -15,8 +15,8 @@ Aggregate coverage: 96.78%
 Overfill: 9.62%
 Triangle/draw estimate: ~11.4k triangles, 1 instanced draw
 Colliders: engine-derived from the same stride-7 rows; one merged proxy mesh
-Merged-prism spike: NOT RUN (no criterion recorded FAIL)
-Lock: pending runtime evidence (17-04)
+Merged-prism spike: RUN (recorded FAIL: frame p95 within ceiling)
+Lock: none (Perf FAIL; the merged-prism spike is armed)
 
 ## Criteria
 
@@ -25,8 +25,8 @@ Lock: pending runtime evidence (17-04)
 - Overfill: PASS - 9.62% area-weighted rect overhang at decomposition, under the 15% cap.
 - Loader/kit: PASS - stride-7 fillers parse through the unchanged `tools/schemas/map-schema.js`; zero kit assets were added, so the kit singleton contract is untouched.
 - Collider: PASS - every emitted row carries finite positive width/depth/height and a yaw; the engine derives each collider from the same stride-7 row and merges them into one proxy mesh; the in-build drive-stop confirmation lands in 17-04.
-- Visual: PENDING-EVIDENCE - source: `17-DRIVE-STOP.md` boulevard chase-cam screenshot. 17-04 T3 replaces this with measured PASS or FAIL.
-- Perf: PENDING-EVIDENCE - source: `17-DRIVE-STOP.md` `verify --scenario perf` readings. 17-04 T3 replaces this with measured PASS or FAIL.
+- Visual: PASS - boulevard chase-cam screenshot (`builds/17-drive-stop/boulevard.png`, inspected via brightened crops): boxes read as buildings, tower heights vary, no floating/overlapping box across the roadway, boulevard not occluded.
+- Perf: FAIL - frame p95 within ceiling (intervalP95Ms 33.4 > 18.48 limit, ratio 1.81, adapter `nvidia|ampere|`); draw calls 29 <= 34 and stutters 0.39 <= 0.7 passed; verify exit 1, reproduced twice. Recorded in `17-DRIVE-STOP.md`.
 
 Sub-85% buildings: 14 (sidecar `buildings.lowCoverage`) - they ship their rects and are counted, honesty over silent drop.
 

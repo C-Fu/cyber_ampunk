@@ -67,8 +67,31 @@ If this probe fails, the recorded fallback is explicit hull boxes in the collide
 
 ## Boulevard visual
 
-_Pending: recorded by 17-04 task 3._
+Screenshot: `builds/17-drive-stop/boulevard.png` (chase cam at approach speed, taken once the drive held >= 20 km/h for two samples at > 50 m from the target). The night frame was also inspected through brightened crops (`builds/17-drive-stop/boulevard-bright*.png`, sharp brightness x3.2 + gamma 1.6; same pixels, no scene change).
+
+Rubric verdict: **PASS**.
+
+| Criterion | Verdict | Reason |
+|---|---|---|
+| Boxes read as buildings at 5 m | PASS | The filler rows are solid lit-faced masses along the roadside; the stop frame shows one flush wall with no gaps or seams. |
+| Tower heights visibly vary | PASS | The skyline silhouette has clearly different heights (tall lit towers vs low filler masses). |
+| No floating/overlapping box across the roadway | PASS | Nothing spans or hovers over the drivable lane in either frame. |
+| The boulevard itself is not occluded | PASS | The lane ahead is clear; the car never had to leave it to reach the target. |
+
+Limit: this is a night capture, so fine detail is low-contrast; the brightened crops are the inspection aid. No geometry artifact was observed.
 
 ## In-phase perf
 
-_Pending: recorded by 17-04 task 3._
+Command: `node toolkit/index.js verify builds/putrajaya_test --scenario perf --map-name putrajaya_test --ceiling assets-src/perf/perf-ceiling.json`
+Matched adapter key: **`nvidia|ampere|`** (exact key in the ceiling's `adapters` object; `gpuMatch: true`).
+Exit status: **1**. Verdict: **FAIL** (not BLOCKED-ENV: the GPU has a recorded ceiling entry).
+
+| Marker | Result |
+|---|---|
+| ceilingPresent / sameGpu | true / true |
+| drawCallsWithinCeiling | **true** (callsP95 29 <= 34, ratio 0.85) |
+| frameP95WithinCeiling | **false** (intervalP95Ms 33.4 > 18.48, ratio 1.81) |
+| stuttersWithinCeiling | true (0.39 and 0.63 <= 0.7) |
+| mean speed / travelled | 15.96 m/s / 695.9 m (run 1), 21.86 m/s / 970.9 m (run 2) |
+
+The leg was run twice: both runs measured the identical frame p95 33.4 ms against the 18.48 ms ceiling, so the FAIL is reproducible, not a single noisy window. Draw-call and stutter terms pass; only the frame-time term misses. The ceiling is per-adapter and was recorded on the pristine metro build, so this is a real in-phase regression signal on the filler world, not a cross-GPU comparison.
