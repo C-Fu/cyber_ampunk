@@ -1,0 +1,437 @@
+// Pure drive-route helpers for the Phase 18 bridge/roundabout drive proof:
+// target finders, directed routing and span/progress metrics over the
+// buildGraph road graph. No fs, no browser, no clock: every function is a pure
+// function of (graph, spawn, samples), so each marker can be proven able to
+// fail in tools/check-drive-route.js without burning a CDP run.
+//
+// Graph shape (toolkit/lib/generate-world.js buildGraph):
+//   nodes: [[x, z, type], ...]
+//   edges: [{ points: [[x,z],...], width, type, a, b, osm_id, oneway, brunnel, closed }]
+// `oneway` is ALREADY the travel direction: buildGraph reverses the points of a
+// oneway=-1 way, so the stored a -> b orientation is the legal direction for
+// both oneway=1 and oneway=-1; oneway=0 is two-way. routeTo never traverses
+// b -> a on a one-way edge.
+
+// ---------------------------------------------------------------- primitives --
+
+function distToSegment(px, pz, x0, z0, x1, z1) {
+  const dx = x1 - x0, dz = z1 - z0;
+  const l2 = dx * dx + dz * dz;
+  if (l2 === 0) return { d: Math.hypot(px - x0, pz - z0), t: 0 };
+  const t = Math.max(0, Math.min(1, ((px - x0) * dx + (pz - z0) * dz) / l2));
+  return { d: Math.hypot(px - (x0 + t * dx), pz - (z0 + t * dz)), t };
+}
+
+function polylineLength(points) {
+  let len = 0;
+  if (!Array.isArray(points)) return 0;
+  for (let i = 0; i + 1 < points.length; i++) {
+    len += Math.hypot(points[i + 1][0] - points[i][0], points[i + 1][1] - points[i][1]);
+  }
+  return len;
+}
+
+// Arc midpoint of a polyline (the point at half the arc length).
+function arcMidpoint(points) {
+  const total = polylineLength(points);
+  const target = total / 2;
+  let acc = 0;
+  for (let i = 0; i + 1 < points.length; i++) {
+    const p0 = points[i], p1 = points[i + 1];
+    const segLen = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+    if (segLen === 0) continue;
+    if (acc + segLen >= target) {
+      const f = (target - acc) / segLen;
+      return [p0[0] + (p1[0] - p0[0]) * f, p0[1] + (p1[1] - p0[1]) * f];
+    }
+    acc += segLen;
+  }
+  return points.length ? [points[points.length - 1][0], points[points.length - 1][1]] : [0, 0];
+}
+
+// Project a point onto a polyline: t is the arc-length fraction 0..1.
+function projectOnPolyline(point, points) {
+  if (!Array.isArray(point) || !Array.isArray(points) || points.length < 2) return { t: 0, distance: Infinity };
+  const total = polylineLength(points);
+  let acc = 0;
+  let best = { t: 0, distance: Infinity };
+  for (let i = 0; i + 1 < points.length; i++) {
+    const p0 = points[i], p1 = points[i + 1];
+    const segLen = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+    const { d, t } = distToSegment(point[0], point[1], p0[0], p0[1], p1[0], p1[1]);
+    if (d < best.distance) best = { t: total > 0 ? (acc + t * segLen) / total : 0, distance: d };
+    acc += segLen;
+  }
+  return best;
+}
+
+function validSpawn(spawn) {
+  return Array.isArray(spawn) && Number.isFinite(spawn[0]) && Number.isFinite(spawn[1]);
+}
+
+// ------------------------------------------------------------ target finders --
+
+// Nearest bridge edge (brunnel === 'bridge') by arc-midpoint distance to spawn.
+// Identity is data (edge index, osm id, polyline, midpoint, distance), never a
+// hard-coded osm id or coordinate.
+function findBridgeTarget(graph, spawn) {
+  const edges = graph && Array.isArray(graph.edges) ? graph.edges : [];
+  if (!edges.length) return { kind: 'bridge', target: null, reason: 'graph has no edges' };
+  if (!validSpawn(spawn)) return { kind: 'bridge', target: null, reason: 'spawn is not a finite [x,z] pair' };
+  let best = null;
+  for (let i = 0; i < edges.length; i++) {
+    const e = edges[i];
+    if (!e || e.brunnel !== 'bridge' || !Array.isArray(e.points) || e.points.length < 2) continue;
+    const midpoint = arcMidpoint(e.points);
+    const distanceM = Math.hypot(midpoint[0] - spawn[0], midpoint[1] - spawn[1]);
+    if (!best || distanceM < best.distanceM) {
+      best = { kind: 'bridge', edgeIndex: i, osm_id: e.osm_id, points: e.points, midpoint, distanceM };
+    }
+  }
+  return best || { kind: 'bridge', target: null, reason: 'no bridge edge in graph' };
+}
+
+// Ring geometry from a set of edge indexes: perimeter, centroid, mean radius
+// and circularity (rmin/rmax over points sampled every <= 2 m along the ring).
+function ringGeometry(edgeIndexes, edges) {
+  const pts = [];
+  const osm = new Set();
+  let perimeterM = 0;
+  for (const i of edgeIndexes) {
+    const e = edges[i];
+    if (!e || !Array.isArray(e.points) || e.points.length < 2) continue;
+    perimeterM += polylineLength(e.points);
+    if (e.osm_id !== undefined && e.osm_id !== null) osm.add(e.osm_id);
+    for (let k = 0; k + 1 < e.points.length; k++) {
+      const p0 = e.points[k], p1 = e.points[k + 1];
+      const segLen = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+      const steps = Math.max(1, Math.ceil(segLen / 2));
+      for (let s = 0; s < steps; s++) {
+        pts.push([p0[0] + (p1[0] - p0[0]) * (s / steps), p0[1] + (p1[1] - p0[1]) * (s / steps)]);
+      }
+    }
+    pts.push([e.points[e.points.length - 1][0], e.points[e.points.length - 1][1]]);
+  }
+  if (!pts.length) return { centre: [0, 0], radiusM: 0, rmin: 0, rmax: 0, circularity: 0, perimeterM, osm_ids: [...osm].sort((a, b) => a - b) };
+  let cx = 0, cz = 0;
+  for (const p of pts) { cx += p[0]; cz += p[1]; }
+  cx /= pts.length;
+  cz /= pts.length;
+  let rmin = Infinity, rmax = 0, rsum = 0;
+  for (const p of pts) {
+    const r = Math.hypot(p[0] - cx, p[1] - cz);
+    rmin = Math.min(rmin, r);
+    rmax = Math.max(rmax, r);
+    rsum += r;
+  }
+  return {
+    centre: [cx, cz],
+    radiusM: rsum / pts.length,
+    rmin,
+    rmax,
+    circularity: rmax > 0 ? rmin / rmax : 0,
+    perimeterM,
+    osm_ids: [...osm].sort((a, b) => a - b),
+  };
+}
+
+const RING_MIN_PERIMETER_M = 30;
+const RING_MAX_PERIMETER_M = 160;
+const RING_MIN_CIRCULARITY = 0.6;
+
+// Nearest closed ring: candidates are (a) closed self-loop edges and (b) cycles
+// formed by an edge plus an alternative path between its endpoints (BFS on the
+// graph without that edge). A candidate is a ring only when its perimeter is
+// 30-160 m and rmin/rmax >= 0.6; candidates are deduped by the canonical sorted
+// edge-index key and the nearest centroid wins.
+function findRoundaboutRing(graph, spawn) {
+  const edges = graph && Array.isArray(graph.edges) ? graph.edges : [];
+  const nodeCount = graph && Array.isArray(graph.nodes) ? graph.nodes.length : 0;
+  if (!edges.length) return { kind: 'roundabout', target: null, reason: 'graph has no edges' };
+  if (!validSpawn(spawn)) return { kind: 'roundabout', target: null, reason: 'spawn is not a finite [x,z] pair' };
+
+  const adj = Array.from({ length: nodeCount }, () => []);
+  for (let i = 0; i < edges.length; i++) {
+    const e = edges[i];
+    if (!e || !Array.isArray(e.points) || e.points.length < 2) continue;
+    if (e.a >= 0 && e.a < nodeCount) adj[e.a].push(i);
+    if (e.b >= 0 && e.b < nodeCount && e.b !== e.a) adj[e.b].push(i);
+  }
+
+  const candidates = new Map(); // canonical key -> sorted edge indexes
+  const add = (idxs) => {
+    const sorted = idxs.slice().sort((x, y) => x - y);
+    const key = sorted.join(',');
+    if (!candidates.has(key)) candidates.set(key, sorted);
+  };
+  for (let i = 0; i < edges.length; i++) {
+    const e = edges[i];
+    if (e && e.closed === true && e.a === e.b) add([i]);
+  }
+  // Alternative path between the endpoints of each edge, excluding the edge.
+  const pathBetween = (from, to, excluded) => {
+    if (from === to) return null;
+    const prevEdge = new Array(nodeCount).fill(-1);
+    const prevNode = new Array(nodeCount).fill(-1);
+    const seen = new Uint8Array(nodeCount);
+    const queue = [from];
+    seen[from] = 1;
+    for (let qi = 0; qi < queue.length; qi++) {
+      const u = queue[qi];
+      if (u === to) break;
+      for (const ei of adj[u]) {
+        if (ei === excluded) continue;
+        const e2 = edges[ei];
+        const v = e2.a === u ? e2.b : e2.a;
+        if (v < 0 || v >= nodeCount || seen[v]) continue;
+        seen[v] = 1;
+        prevEdge[v] = ei;
+        prevNode[v] = u;
+        queue.push(v);
+      }
+    }
+    if (!seen[to]) return null;
+    const path = [];
+    let cur = to;
+    while (cur !== from) {
+      path.push(prevEdge[cur]);
+      cur = prevNode[cur];
+    }
+    return path;
+  };
+  for (let i = 0; i < edges.length; i++) {
+    const e = edges[i];
+    if (!e || e.a === e.b) continue;
+    const alt = pathBetween(e.a, e.b, i);
+    if (alt && alt.length) add([i, ...alt]);
+  }
+
+  const rings = [];
+  for (const idxs of candidates.values()) {
+    const geo = ringGeometry(idxs, edges);
+    if (geo.perimeterM < RING_MIN_PERIMETER_M || geo.perimeterM > RING_MAX_PERIMETER_M) continue;
+    if (geo.circularity < RING_MIN_CIRCULARITY) continue;
+    rings.push({
+      kind: 'roundabout',
+      edgeIndexes: idxs,
+      osm_ids: geo.osm_ids,
+      centre: geo.centre,
+      radiusM: geo.radiusM,
+      perimeterM: geo.perimeterM,
+      circularity: geo.circularity,
+      distanceM: Math.hypot(geo.centre[0] - spawn[0], geo.centre[1] - spawn[1]),
+    });
+  }
+  if (!rings.length) {
+    return { kind: 'roundabout', target: null, reason: `no ring with perimeter ${RING_MIN_PERIMETER_M}-${RING_MAX_PERIMETER_M} m and circularity >= ${RING_MIN_CIRCULARITY} among ${candidates.size} candidates` };
+  }
+  rings.sort((a, b) => (a.distanceM - b.distanceM) || (a.perimeterM - b.perimeterM));
+  return rings[0];
+}
+
+// ---------------------------------------------------------------- routing --
+
+function nearestEndpoint(edge, point, nodes) {
+  if (edge.a === edge.b) return edge.a;
+  const pa = nodes[edge.a] || [0, 0];
+  const pb = nodes[edge.b] || [0, 0];
+  const da = Math.hypot(pa[0] - point[0], pa[1] - point[1]);
+  const db = Math.hypot(pb[0] - point[0], pb[1] - point[1]);
+  return da <= db ? edge.a : edge.b;
+}
+
+// Dijkstra over edges. `directed` honours oneway (a -> b only on a one-way
+// edge, both directions on oneway=0 and on the undirected fallback).
+function dijkstraRoute(edges, nodeCount, from, to, directed) {
+  const dist = new Array(nodeCount).fill(Infinity);
+  const prev = new Array(nodeCount).fill(null);
+  const done = new Uint8Array(nodeCount);
+  dist[from] = 0;
+  for (let iter = 0; iter < nodeCount; iter++) {
+    let u = -1;
+    let best = Infinity;
+    for (let i = 0; i < nodeCount; i++) {
+      if (!done[i] && dist[i] < best) { best = dist[i]; u = i; }
+    }
+    if (u < 0) break;
+    done[u] = 1;
+    if (u === to) break;
+    for (let ei = 0; ei < edges.length; ei++) {
+      const e = edges[ei];
+      if (!e || !Array.isArray(e.points) || e.points.length < 2 || e.a === e.b) continue;
+      if (e.a !== u && e.b !== u) continue;
+      const forward = e.a === u;
+      if (directed && e.oneway !== 0 && !forward) continue;
+      const v = forward ? e.b : e.a;
+      const w = polylineLength(e.points);
+      if (dist[u] + w < dist[v]) {
+        dist[v] = dist[u] + w;
+        prev[v] = { node: u, edgeIndex: ei, forward };
+      }
+    }
+  }
+  if (!Number.isFinite(dist[to])) return null;
+  const steps = [];
+  let cur = to;
+  while (cur !== from) {
+    const p = prev[cur];
+    if (!p) return null;
+    steps.push(p);
+    cur = p.node;
+  }
+  steps.reverse();
+  return { steps, lengthM: dist[to] };
+}
+
+function buildWaypoints(steps, fromNode, nodes, edges) {
+  const start = nodes[fromNode] || [0, 0];
+  const waypoints = [[start[0], start[1]]];
+  for (const st of steps) {
+    const e = edges[st.edgeIndex];
+    const pts = st.forward ? e.points : e.points.slice().reverse();
+    for (const p of pts) {
+      const last = waypoints[waypoints.length - 1];
+      if (last[0] !== p[0] || last[1] !== p[1]) waypoints.push([p[0], p[1]]);
+    }
+  }
+  return waypoints;
+}
+
+// Route from a graph node to the nearest endpoint of a target edge. Directed
+// first (oneway respected); the undirected search is used ONLY when no directed
+// path exists and that fallback is recorded (respectsOneway=false + reason),
+// never silently claimed as directed.
+function routeTo(graph, fromNode, toEdgeIndex) {
+  const edges = graph && Array.isArray(graph.edges) ? graph.edges : [];
+  const nodes = graph && Array.isArray(graph.nodes) ? graph.nodes : [];
+  const target = edges[toEdgeIndex];
+  if (!target) {
+    return { waypoints: [], lengthM: 0, respectsOneway: false, directedFound: false, fallbackReason: `unknown target edge index ${toEdgeIndex}`, destinationNode: null };
+  }
+  const start = nodes[fromNode];
+  if (!start) {
+    return { waypoints: [], lengthM: 0, respectsOneway: false, directedFound: false, fallbackReason: `unknown start node ${fromNode}`, destinationNode: null };
+  }
+  const dest = nearestEndpoint(target, start, nodes);
+  if (dest === fromNode) {
+    const p = [start[0], start[1]];
+    return { waypoints: [p], lengthM: 0, respectsOneway: true, directedFound: true, fallbackReason: null, destinationNode: dest };
+  }
+  const directed = dijkstraRoute(edges, nodes.length, fromNode, dest, true);
+  if (directed) {
+    return {
+      waypoints: buildWaypoints(directed.steps, fromNode, nodes, edges),
+      lengthM: directed.lengthM,
+      respectsOneway: true,
+      directedFound: true,
+      fallbackReason: null,
+      destinationNode: dest,
+    };
+  }
+  const undirected = dijkstraRoute(edges, nodes.length, fromNode, dest, false);
+  if (!undirected) {
+    return { waypoints: [], lengthM: 0, respectsOneway: false, directedFound: false, fallbackReason: `no path (directed or undirected) from node ${fromNode} to edge ${toEdgeIndex} (destination node ${dest})`, destinationNode: dest };
+  }
+  return {
+    waypoints: buildWaypoints(undirected.steps, fromNode, nodes, edges),
+    lengthM: undirected.lengthM,
+    respectsOneway: false,
+    directedFound: false,
+    fallbackReason: `no directed path to node ${dest}; undirected fallback traversed one-way edges against their travel direction`,
+    destinationNode: dest,
+  };
+}
+
+// Ordered loop points for a ring, starting at `startNode` and walking unused
+// ring edges by adjacency until the ring closes. Deterministic for a canonical
+// (sorted) edge-index list. Used by the drive follower to circle the ring.
+function ringLoopPoints(graph, edgeIndexes, startNode) {
+  const edges = graph && Array.isArray(graph.edges) ? graph.edges : [];
+  const used = new Set();
+  const points = [];
+  let node = startNode;
+  for (let guard = 0; guard <= edgeIndexes.length; guard++) {
+    let chose = -1;
+    for (const i of edgeIndexes) {
+      if (used.has(i)) continue;
+      const e = edges[i];
+      if (e && (e.a === node || e.b === node)) { chose = i; break; }
+    }
+    if (chose < 0) break;
+    const e = edges[chose];
+    used.add(chose);
+    const pts = e.a === node ? e.points : e.points.slice().reverse();
+    for (const p of pts) {
+      const last = points[points.length - 1];
+      if (!last || last[0] !== p[0] || last[1] !== p[1]) points.push([p[0], p[1]]);
+    }
+    node = e.a === node ? e.b : e.a;
+  }
+  if (points.length) {
+    const first = points[0], last = points[points.length - 1];
+    if (first[0] !== last[0] || first[1] !== last[1]) points.push([first[0], first[1]]);
+  }
+  return { points, edgeCount: used.size, complete: used.size === edgeIndexes.length };
+}
+
+// ---------------------------------------------------------------- metrics --
+
+// Arc-fraction span covered by samples near a polyline. `samples` are [x,z]
+// positions (the caller passes probe sample positions); a sample counts when it
+// is within nearM of the polyline, and its projection t is the arc fraction.
+function bridgeSpan(samples, points, nearM = 30) {
+  const ts = [];
+  for (const s of samples) {
+    const p = Array.isArray(s) ? s : (s && Array.isArray(s.pos) ? s.pos : null);
+    if (!p) continue;
+    const pr = projectOnPolyline(p, points);
+    if (pr.distance <= nearM) ts.push(pr.t);
+  }
+  if (!ts.length) return { minT: null, maxT: null, span: 0, onBridgeSamples: 0 };
+  const minT = Math.min(...ts);
+  const maxT = Math.max(...ts);
+  return { minT, maxT, span: maxT - minT, onBridgeSamples: ts.length };
+}
+
+// Accumulated signed angle around a centre while samples stay in the band
+// [0.3r, 2.5r]; consecutive in-band samples are unwrapped to (-180, 180].
+function ringProgress(samples, centre, radiusM) {
+  const lo = 0.3 * radiusM;
+  const hi = 2.5 * radiusM;
+  let degrees = 0;
+  let samplesInBand = 0;
+  let prev = null;
+  for (const s of samples) {
+    const p = Array.isArray(s) ? s : (s && Array.isArray(s.pos) ? s.pos : null);
+    if (!p) { prev = null; continue; }
+    const dx = p[0] - centre[0], dz = p[1] - centre[1];
+    const r = Math.hypot(dx, dz);
+    if (r < lo || r > hi) { prev = null; continue; }
+    samplesInBand += 1;
+    const ang = (Math.atan2(dz, dx) * 180) / Math.PI;
+    if (prev !== null) {
+      let d = ang - prev;
+      while (d > 180) d -= 360;
+      while (d <= -180) d += 360;
+      degrees += d;
+    }
+    prev = ang;
+  }
+  return {
+    degrees,
+    laps: Math.abs(degrees) / 360,
+    direction: degrees > 0 ? 'positive' : degrees < 0 ? 'negative' : null,
+    samplesInBand,
+  };
+}
+
+module.exports = {
+  polylineLength,
+  projectOnPolyline,
+  findBridgeTarget,
+  findRoundaboutRing,
+  routeTo,
+  bridgeSpan,
+  ringProgress,
+  ringLoopPoints,
+};

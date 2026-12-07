@@ -1,0 +1,187 @@
+// Pure self-check for the drive-route helpers (Phase 18, GATE-01): every
+// control (a real crossing/circling/route must be recognized) AND every mutant
+// (half span, oscillation, half circle, straight pass-by, non-circular ring,
+// oversized ring, empty graph, oneway=-1 traversed backwards claimed as
+// directed, undirected fallback claimed as directed) must behave.
+// Usage: node tools/check-drive-route.js --self-check
+// Exit codes: 0 all controls hold and all mutants are rejected, 1 otherwise, 2 harness error.
+// Prints exactly one JSON line: { ok, verdict, cases }.
+const {
+  findBridgeTarget,
+  findRoundaboutRing,
+  routeTo,
+  bridgeSpan,
+  ringProgress,
+  ringLoopPoints,
+} = require('../toolkit/lib/drive-route.js');
+
+const round = (v, n = 4) => Math.round(v * 10 ** n) / 10 ** n;
+
+function circlePoints(cx, cz, r, n = 32) {
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    pts.push([round(cx + r * Math.cos(a)), round(cz + r * Math.sin(a))]);
+  }
+  pts.push([pts[0][0], pts[0][1]]); // exact closure
+  return pts;
+}
+
+function ellipsePoints(cx, cz, rx, rz, n = 32) {
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    pts.push([round(cx + rx * Math.cos(a)), round(cz + rz * Math.sin(a))]);
+  }
+  pts.push([pts[0][0], pts[0][1]]);
+  return pts;
+}
+
+// Synthetic graph: one 100 m bridge, a small junction, a self-loop ring of
+// radius 10, a one-way chain, a oneway=-1 edge and a directed-fallback pocket.
+const nodes = [
+  [0, 0], // 0
+  [0, 100], // 1
+  [50, 0], // 2
+  [50, 50], // 3
+  [200, 210], // 4
+  [300, 0], // 5
+  [300, 50], // 6
+  [400, 50], // 7
+  [700, 50], // 8
+  [700, 0], // 9
+  [800, 50], // 10
+  [700, 100], // 11
+  [700, 150], // 12
+  [700, 200], // 13
+];
+const edges = [
+  { points: [[0, 0], [0, 100]], a: 0, b: 1, oneway: 0, brunnel: 'bridge', closed: false, osm_id: 900 },
+  { points: [[0, 0], [50, 0]], a: 0, b: 2, oneway: 0, brunnel: null, closed: false, osm_id: 901 },
+  { points: [[50, 0], [50, 50]], a: 2, b: 3, oneway: 1, brunnel: null, closed: false, osm_id: 902 },
+  { points: [[50, 50], [0, 100]], a: 3, b: 1, oneway: 0, brunnel: null, closed: false, osm_id: 903 },
+  { points: circlePoints(200, 200, 10), a: 4, b: 4, oneway: 0, brunnel: null, closed: true, osm_id: 904 },
+  { points: [[300, 0], [300, 50]], a: 5, b: 6, oneway: 1, brunnel: null, closed: false, osm_id: 905 },
+  { points: [[300, 50], [400, 50]], a: 6, b: 7, oneway: 0, brunnel: null, closed: false, osm_id: 906 },
+  { points: [[700, 50], [700, 0]], a: 8, b: 9, oneway: -1, brunnel: null, closed: false, osm_id: 907 },
+  { points: [[700, 50], [800, 50]], a: 8, b: 10, oneway: 0, brunnel: null, closed: false, osm_id: 908 },
+  { points: [[700, 100], [700, 150]], a: 11, b: 12, oneway: 1, brunnel: null, closed: false, osm_id: 909 },
+  { points: [[700, 150], [700, 200]], a: 12, b: 13, oneway: 0, brunnel: null, closed: false, osm_id: 910 },
+];
+const graph = { nodes, edges };
+
+// Whether a node can be reached at all when oneway is ignored (the reachability
+// a wrong "directed" claim would ride on).
+function undirectedReachable(g, from, to) {
+  const seen = new Set([from]);
+  const queue = [from];
+  while (queue.length) {
+    const u = queue.shift();
+    if (u === to) return true;
+    for (const e of g.edges) {
+      const v = e.a === u ? e.b : e.b === u ? e.a : null;
+      if (v === null || seen.has(v)) continue;
+      seen.add(v);
+      queue.push(v);
+    }
+  }
+  return false;
+}
+
+const cases = {};
+const record = (name, kind, pass, detail = {}) => {
+  cases[name] = { kind, pass: pass === true, ...detail };
+};
+
+// ------------------------------------------------------------------ controls --
+{
+  const target = findBridgeTarget(graph, [0, 0]);
+  record('bridgeTargetFound', 'control', target.target !== null && target.edgeIndex === 0 && target.osm_id === 900,
+    { edgeIndex: target.edgeIndex, osm_id: target.osm_id, distanceM: round(target.distanceM), midpoint: target.midpoint && target.midpoint.map((v) => round(v)) });
+}
+{
+  const ring = findRoundaboutRing(graph, [200, 210]);
+  record('roundaboutRingFound', 'control',
+    ring.target !== null && ring.perimeterM >= 30 && ring.perimeterM <= 160 && ring.circularity >= 0.6,
+    { edgeIndexes: ring.edgeIndexes, perimeterM: ring.target !== null ? round(ring.perimeterM, 2) : null, radiusM: ring.target !== null ? round(ring.radiusM, 2) : null, circularity: ring.target !== null ? round(ring.circularity, 3) : null, reason: ring.reason });
+}
+{
+  const loop = ringLoopPoints(graph, [4], 4);
+  record('ringLoopWalks', 'control', loop.complete === true && loop.points.length > 2 && loop.points[0][0] === loop.points[loop.points.length - 1][0] && loop.points[0][1] === loop.points[loop.points.length - 1][1],
+    { edgeCount: loop.edgeCount, pointCount: loop.points.length });
+}
+{
+  const route = routeTo(graph, 5, 6);
+  record('directedRouteRespectsOneway', 'control',
+    route.respectsOneway === true && route.directedFound === true && route.fallbackReason === null && route.waypoints.length >= 2 && round(route.lengthM, 2) === 50,
+    { waypoints: route.waypoints.length, lengthM: round(route.lengthM, 2), destinationNode: route.destinationNode });
+}
+{
+  const span = bridgeSpan([[0, 5], [0, 50], [0, 95]], edges[0].points);
+  record('bridgeFullTraversal', 'control', span.span >= 0.8, { span: round(span.span, 4), onBridgeSamples: span.onBridgeSamples, minT: round(span.minT, 4), maxT: round(span.maxT, 4) });
+}
+{
+  const prog = ringProgress(circlePoints(0, 0, 10, 36), [0, 0], 10);
+  record('ringFullCircle', 'control', Math.abs(prog.degrees) >= 300, { degrees: round(prog.degrees, 2), laps: round(prog.laps, 3), samplesInBand: prog.samplesInBand });
+}
+
+// ------------------------------------------------------------------- mutants --
+{
+  const span = bridgeSpan([[0, 20], [0, 50]], edges[0].points);
+  record('halfApproachRejected', 'mutant', span.span < 0.8, { span: round(span.span, 4) });
+}
+{
+  const span = bridgeSpan([[0, 10], [0, 15], [0, 10], [0, 15]], edges[0].points);
+  record('oscillationNearOneEndRejected', 'mutant', span.span < 0.8, { span: round(span.span, 4) });
+}
+{
+  const half = [];
+  for (let i = 0; i <= 18; i++) {
+    const a = (i / 18) * Math.PI; // 0 .. 180 degrees
+    half.push([10 * Math.cos(a), 10 * Math.sin(a)]);
+  }
+  const prog = ringProgress(half, [0, 0], 10);
+  record('halfCircleRejected', 'mutant', Math.abs(prog.degrees) < 300, { degrees: round(prog.degrees, 2) });
+}
+{
+  const line = [];
+  for (let x = -100; x <= 100; x += 5) line.push([x, 10]);
+  const prog = ringProgress(line, [0, 0], 10);
+  record('straightPassByRejected', 'mutant', Math.abs(prog.degrees) < 300, { degrees: round(prog.degrees, 2), samplesInBand: prog.samplesInBand });
+}
+{
+  const ellipseGraph = { nodes: [[0, 0]], edges: [{ points: ellipsePoints(0, 0, 12.5, 2.5), a: 0, b: 0, oneway: 0, brunnel: null, closed: true, osm_id: 950 }] };
+  const ring = findRoundaboutRing(ellipseGraph, [0, 0]);
+  record('nonCircularRingRejected', 'mutant', ring.target === null && /circularity/.test(String(ring.reason)),
+    { reason: ring.reason });
+}
+{
+  const bigGraph = { nodes: [[0, 0]], edges: [{ points: circlePoints(0, 0, 79.6), a: 0, b: 0, oneway: 0, brunnel: null, closed: true, osm_id: 951 }] };
+  const ring = findRoundaboutRing(bigGraph, [0, 0]);
+  record('oversizedRingRejected', 'mutant', ring.target === null, { reason: ring.reason });
+}
+{
+  const empty = { nodes: [], edges: [] };
+  const b = findBridgeTarget(empty, [0, 0]);
+  const r = findRoundaboutRing(empty, [0, 0]);
+  record('emptyGraphRejected', 'mutant', b.target === null && typeof b.reason === 'string' && r.target === null && typeof r.reason === 'string',
+    { bridgeReason: b.reason, roundaboutReason: r.reason });
+}
+{
+  // oneway=-1: stored a -> b IS travel direction. Routing 9 -> node 8 must not be
+  // claimed directed; a wrong implementation would ride the undirected
+  // reachability and call it a directed route.
+  const route = routeTo(graph, 9, 8);
+  const reachable = undirectedReachable(graph, 9, 8);
+  record('onewayMinusOneBackwardsNotDirected', 'mutant',
+    reachable === true && route.respectsOneway === false && route.directedFound === false,
+    { undirectedReachable: reachable, respectsOneway: route.respectsOneway, directedFound: route.directedFound });
+  record('undirectedFallbackRecorded', 'mutant',
+    route.respectsOneway === false && typeof route.fallbackReason === 'string' && route.fallbackReason.length > 0 && route.waypoints.length >= 2,
+    { fallbackReason: route.fallbackReason, waypoints: route.waypoints.length, lengthM: round(route.lengthM, 2) });
+}
+
+const failures = Object.entries(cases).filter(([, c]) => !c.pass).map(([name]) => name);
+const ok = failures.length === 0;
+console.log(JSON.stringify({ ok, verdict: ok ? 'PASS' : 'FAIL', cases }));
+process.exitCode = ok ? 0 : 1;

@@ -16,6 +16,7 @@
     "check:wrong-tree": "node tools/check-wrong-tree-binding.js",
     "check:parity": "node tools/check-parity.js",
     "check:reproducibility": "node tools/check-reproducibility.js",
+    "check:drive-route": "node tools/check-drive-route.js --self-check",
     "check:geo": "node tools/check-geo-module.js",
     "check:bake": "node tools/check-bake-extract.js --final-pin",
     "check:viewer": "node tools/check-viewer.js",
