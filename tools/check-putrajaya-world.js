@@ -101,11 +101,11 @@ const EXPECTED = {
 };
 
 // Putrajaya emitted hashes (re-verified on disk). map.json is the
-// filler-bearing emit (Phase 17, 1028 stride-7 fillers); landuse.png and
+// filler-bearing emit (Phase 17, 1231 stride-7 fillers); landuse.png and
 // minimap.png are the invariance assertion -- they must stay byte-identical
 // under filler addition, so these two constants are never re-locked.
 const EXPECTED_OUTPUTS = {
-  'map.json': '85b6924c5f52cda843b0b38d7025f55a4464f2e4ccc7907f049e57e591f8e10d',
+  'map.json': '59a9eceedd0b0a2bca8ed110e9e0ca37648deb29bd042d92d3ed33552ea21d81',
   'landuse.png': 'd2cf2f9f1352d938477fbf0d8542e2cddee993b0506e9ffd737b278ac8f4a693',
   'minimap.png': '62e54a2731d89765bd1fa3104e44b699e5753113bc664073eac0cee3371750ca',
 };
@@ -707,6 +707,57 @@ function coverageErrors(map, sidecar, features, origin) {
   return errs;
 }
 
+// Per-rect overfill replay (CR-01): re-runs the per-building decomposition
+// with the same part loop and cap threading as buildBuildings and requires
+// every emitted rect's own overfill ratio to be <= 0.15 unless that decompose
+// call reached the per-building cap. The area-weighted aggregate percentage
+// cannot enforce a per-rect rule; this can. Returns the violation and
+// cap-excused counts so the sidecar report can be cross-checked too.
+function overfillReplay(features, origin) {
+  const { decomposeFootprint } = require('../toolkit/lib/geo/rectify.js');
+  const { repairBuilding } = require('../toolkit/lib/geo/validity.js');
+  let violations = 0;
+  let excused = 0;
+  for (const f of features) {
+    const p = f && f.properties;
+    if (!p || p.kind !== 'building') continue;
+    const repaired = repairBuilding(f);
+    const geom = repaired && repaired.feature ? repaired.feature.geometry : null;
+    if (!geom || !Array.isArray(geom.coordinates)) continue;
+    const rawParts = geom.type === 'MultiPolygon' ? geom.coordinates : [geom.coordinates];
+    const parts = [];
+    for (const polygon of rawParts) {
+      if (!Array.isArray(polygon) || !polygon.length) continue;
+      const outer = projectRingLocal(polygon[0], origin);
+      if (outer.length < 3) continue;
+      const holes = [];
+      for (let hi = 1; hi < polygon.length; hi++) {
+        const h = projectRingLocal(polygon[hi], origin);
+        if (h.length >= 3) holes.push(h);
+      }
+      let a = ringAreaLocal(outer);
+      for (const h of holes) a -= ringAreaLocal(h);
+      parts.push({ outer, holes, area: Math.max(0, a) });
+    }
+    parts.sort((x, y) => y.area - x.area);
+    let remaining = 8;
+    for (const part of parts) {
+      if (remaining <= 0) break;
+      const dec = decomposeFootprint(part.outer, part.holes, { cap: remaining });
+      for (const r of dec.rects) {
+        const a = r.w * r.d;
+        const ov = a > 0 ? (a - r.covered) / a : 1;
+        if (ov > 0.15 + 1e-9) {
+          if (dec.capReached) excused++;
+          else violations++;
+        }
+      }
+      remaining -= dec.rects.length;
+    }
+  }
+  return { violations, excused };
+}
+
 function buildingsErrors(map, sidecar, graph, features, origin) {
   const errs = [];
   const { buildBuildings } = require('../toolkit/lib/generate-world.js');
@@ -745,7 +796,7 @@ function buildingsErrors(map, sidecar, graph, features, origin) {
   }
   const b = sidecar.buildings;
   if (!b || typeof b !== 'object') { errs.push('buildings: sidecar has no buildings object'); return errs; }
-  for (const k of ['footprints', 'rects', 'coveragePct', 'overfillPct', 'lowCoverage', 'holesExcluded', 'clippedRects', 'droppedRects', 'multiPolygons', 'capDroppedParts', 'guardTripped']) {
+  for (const k of ['footprints', 'rects', 'coveragePct', 'overfillPct', 'lowCoverage', 'holesExcluded', 'clippedRects', 'droppedRects', 'multiPolygons', 'capDroppedParts', 'guardTripped', 'overfillViolations', 'overfillExcused', 'hullCapped', 'overfillDropped', 'coverageSkipped']) {
     if (!(k in b)) errs.push(`buildings: sidecar.buildings.${k} missing`);
   }
   const cl = b.clearance && typeof b.clearance === 'object' ? b.clearance : {};
@@ -766,6 +817,13 @@ function buildingsErrors(map, sidecar, graph, features, origin) {
   if (b.footprints !== rec.buildings.footprints) errs.push(`buildings: sidecar footprints ${b.footprints} != recomputed ${rec.buildings.footprints}`);
   if (!(Number.isFinite(b.overfillPct) && Math.abs(b.overfillPct - rec.buildings.overfillPct) <= 0.05)) errs.push(`buildings: sidecar overfillPct ${b.overfillPct} != recomputed ${rec.buildings.overfillPct} (tolerance 0.05)`);
   if (!(b.overfillPct <= 15)) errs.push(`buildings: sidecar overfillPct ${b.overfillPct} > 15`);
+  // Per-rect overfill rule (CR-01): the aggregate percentage above cannot see
+  // a single rect over 0.15, so replay the decomposition and require the rule
+  // per rect unless the per-building cap was reached.
+  const replay = overfillReplay(features, origin);
+  if (replay.violations > 0) errs.push(`buildings: ${replay.violations} rects over 0.15 overfill without the per-building cap (per-rect rule, not the aggregate)`);
+  if (b.overfillViolations !== 0) errs.push(`buildings: sidecar overfillViolations ${b.overfillViolations} != 0`);
+  if (b.overfillExcused !== replay.excused) errs.push(`buildings: sidecar overfillExcused ${b.overfillExcused} != replayed ${replay.excused}`);
   // Pin-derived counts, recomputed from the repaired geometry (not read back).
   const { repairBuilding } = require('../toolkit/lib/geo/validity.js');
   let holes = 0;
@@ -783,7 +841,7 @@ function buildingsErrors(map, sidecar, graph, features, origin) {
   if (b.holesExcluded !== holes) errs.push(`buildings: sidecar holesExcluded ${b.holesExcluded} != pin-derived ${holes}`);
   if (b.multiPolygons !== multi) errs.push(`buildings: sidecar multiPolygons ${b.multiPolygons} != pin-derived ${multi}`);
   // Counter agreement with the independent recomputation.
-  for (const k of ['holesExcluded', 'multiPolygons', 'clippedRects', 'droppedRects', 'capDroppedParts', 'guardTripped', 'lowCoverage']) {
+  for (const k of ['holesExcluded', 'multiPolygons', 'clippedRects', 'droppedRects', 'capDroppedParts', 'guardTripped', 'lowCoverage', 'overfillViolations', 'overfillExcused', 'hullCapped', 'overfillDropped', 'coverageSkipped']) {
     if (b[k] !== rec.buildings[k]) errs.push(`buildings: sidecar ${k} ${b[k]} != recomputed ${rec.buildings[k]}`);
   }
   for (const k of ['marginM', 'bridgesExemptEdges', 'violatingRects', 'droppedPieces', 'keptPieces']) {

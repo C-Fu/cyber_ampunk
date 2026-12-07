@@ -68,27 +68,32 @@
   },
   "buildings": {
     "footprints": 485,
-    "rects": 1028,
-    "coveragePct": 96.77,
-    "overfillPct": 9.62,
-    "lowCoverage": 14,
+    "rects": 1231,
+    "coveragePct": 96.69,
+    "overfillPct": 8.12,
+    "lowCoverage": 69,
     "holesExcluded": 0,
-    "clippedRects": 102,
+    "clippedRects": 103,
     "droppedRects": 1,
     "multiPolygons": 0,
     "capDroppedParts": 0,
     "guardTripped": 0,
+    "overfillViolations": 0,
+    "overfillExcused": 168,
+    "hullCapped": 0,
+    "overfillDropped": 129,
+    "coverageSkipped": 0,
     "clearance": {
       "marginM": 0.6,
       "bridgesExemptEdges": 0,
-      "violatingRects": 102,
-      "droppedPieces": 65,
+      "violatingRects": 103,
+      "droppedPieces": 62,
       "droppedByCause": {
-        "area": 47,
+        "area": 44,
         "fraction": 0,
         "cap": 18
       },
-      "keptPieces": 1028,
+      "keptPieces": 1231,
       "byRoadType": {
         "avenue": {
           "violatingRects": 0,
@@ -99,14 +104,14 @@
           "droppedPieces": 0
         },
         "street": {
-          "violatingRects": 102,
-          "droppedPieces": 49
+          "violatingRects": 103,
+          "droppedPieces": 48
         }
       }
     }
   },
   "outputsSha256": {
-    "map.json": "85b6924c5f52cda843b0b38d7025f55a4464f2e4ccc7907f049e57e591f8e10d",
+    "map.json": "59a9eceedd0b0a2bca8ed110e9e0ca37648deb29bd042d92d3ed33552ea21d81",
     "landuse.png": "d2cf2f9f1352d938477fbf0d8542e2cddee993b0506e9ffd737b278ac8f4a693",
     "minimap.png": "62e54a2731d89765bd1fa3104e44b699e5753113bc664073eac0cee3371750ca"
   },

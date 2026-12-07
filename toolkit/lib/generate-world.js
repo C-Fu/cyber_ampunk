@@ -17,6 +17,11 @@ const { decomposeFootprint, clearancePieces, unionCoverageGrid, fnv1a32 } = requ
 const SNAP_TOL = 2.0;
 const REPO = path.join(__dirname, '..', '..');
 const ACTIVE_JSON_REL = 'mods/putrajaya_test/extract/active.json';
+// Coverage-raster work budget for one buildBuildings run (cells x ring
+// vertices): the active pin spends ~4.8e7, and a crafted pin must not turn the
+// per-building coverage report into an unbounded computation (T-17-01). Skips
+// are counted in buildings.coverageSkipped, never silent.
+const COVERAGE_WORK_BUDGET = 500000000;
 
 function r2(v) {
   const r = Math.round(v * 100) / 100;
@@ -725,8 +730,18 @@ function buildBuildings(features, graph, origin, opts = {}) {
     multiPolygons: 0,
     capDroppedParts: 0,
     guardTripped: 0,
+    // Overfill rule accounting (17-01 must-have): a rect over 0.15 is excused
+    // only when its decompose call reached the per-building cap.
+    overfillViolations: 0,
+    overfillExcused: 0,
+    // Adversarial-input caps (T-17-01), recorded never silent.
+    hullCapped: 0,
+    overfillDropped: 0,
+    coverageSkipped: 0,
     clearance: {
       marginM: margin,
+      // Distinct bridge edges near any rect (union of clearancePieces'
+      // exempt edge ids), never a per-rect sum (WR-03).
       bridgesExemptEdges: 0,
       violatingRects: 0,
       // area+fraction+cap === droppedPieces by construction: 'area' is the
@@ -750,6 +765,12 @@ function buildBuildings(features, graph, origin, opts = {}) {
   let rectAreaTotal = 0;
   let rectCoveredTotal = 0;
   let guardTripped = 0;
+  // Distinct bridge edges near any rect (WR-03: the plan counts once per edge,
+  // never once per rect).
+  const bridgeExemptEdgeIds = new Set();
+  // Shared coverage-raster work budget: a whole run is bounded, not just one
+  // call (T-17-01). The active pin spends ~4.8e7 of it.
+  const coverageStats = { remaining: COVERAGE_WORK_BUDGET, capped: 0 };
 
   for (const feature of featureList) {
     if (!feature || typeof feature !== 'object') continue;
@@ -793,9 +814,21 @@ function buildBuildings(features, graph, origin, opts = {}) {
       if (remaining <= 0) { buildings.capDroppedParts++; continue; }
       const dec = decomposeFootprint(part.outer, part.holes, { cap: remaining });
       guardTripped += dec.guardTripped;
+      buildings.hullCapped += dec.hullCapped;
+      buildings.overfillDropped += dec.overfillDropped;
       for (const r of dec.rects) {
-        rectAreaTotal += r.w * r.d;
-        rectCoveredTotal += Number.isFinite(r.covered) ? r.covered : 0;
+        const rectArea = r.w * r.d;
+        const rectCovered = Number.isFinite(r.covered) ? r.covered : 0;
+        rectAreaTotal += rectArea;
+        rectCoveredTotal += rectCovered;
+        // Per-rect overfill rule (17-01 must-have): over 0.15 is excused only
+        // by the per-building cap, and a violation is counted, never hidden
+        // behind the area-weighted aggregate.
+        const overfill = rectArea > 0 ? (rectArea - rectCovered) / rectArea : 1;
+        if (overfill > 0.15) {
+          if (dec.capReached) buildings.overfillExcused++;
+          else buildings.overfillViolations++;
+        }
         rects.push({ part, rectIndex: rectIndex++, x: r.x, z: r.z, w: r.w, d: r.d, yaw: r.yaw });
       }
       remaining -= dec.rects.length;
@@ -812,7 +845,7 @@ function buildBuildings(features, graph, origin, opts = {}) {
       buildings.clearance.droppedByCause.area += cl.droppedByCause.area + cl.droppedByCause.recheck + cl.droppedByCause.iteration;
       buildings.clearance.droppedByCause.fraction += cl.droppedByCause.fraction;
       buildings.clearance.droppedByCause.cap += cl.droppedByCause.cap;
-      buildings.clearance.bridgesExemptEdges += cl.bridgesExemptEdges;
+      for (const id of cl.bridgesExemptEdgeIds) bridgeExemptEdgeIds.add(id);
       buildings.clearance.keptPieces += cl.pieces.length;
       for (const type of Object.keys(cl.byRoadType)) {
         const stat = cl.byRoadType[type];
@@ -841,7 +874,7 @@ function buildBuildings(features, graph, origin, opts = {}) {
     let buildingCovered = 0;
     for (const part of parts) {
       buildingArea += part.area;
-      if (part.area > 0) buildingCovered += unionCoverageGrid(part.pieces, part.outer, part.holes, cell) * part.area;
+      if (part.area > 0) buildingCovered += unionCoverageGrid(part.pieces, part.outer, part.holes, cell, coverageStats) * part.area;
     }
     footprintAreaTotal += buildingArea;
     coveredAreaTotal += buildingCovered;
@@ -856,6 +889,8 @@ function buildBuildings(features, graph, origin, opts = {}) {
   buildings.coveragePct = footprintAreaTotal > 0 ? Math.round(10000 * coveredAreaTotal / footprintAreaTotal) / 100 : 0;
   buildings.overfillPct = rectAreaTotal > 0 ? Math.round(10000 * (rectAreaTotal - rectCoveredTotal) / rectAreaTotal) / 100 : 0;
   buildings.guardTripped = guardTripped;
+  buildings.coverageSkipped = coverageStats.capped;
+  buildings.clearance.bridgesExemptEdges = bridgeExemptEdgeIds.size;
   return { rows, buildings, guardTripped };
 }
 
