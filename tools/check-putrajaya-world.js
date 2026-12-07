@@ -49,11 +49,28 @@
 //   gen01Literals   - toolkit/lib/generate-world.js carries no 2.934/101.681/
 //                     23844459 and every putrajaya_test line outside the USAGE
 //                     docs block matches active.json or the still filename
+//   buildings       - map.fillers equals the pin-recomputed buildBuildings rows
+//                     float for float (x, z, yaw, width, depth, height, seed;
+//                     order included), map.buildings stays [], per-building
+//                     caps hold, and the sidecar buildings report agrees
+//                     arithmetically (rects == rows == the shape record,
+//                     footprints 485, overfill <= 15, droppedByCause sums,
+//                     byRoadType sums, coverage via coverageErrors)
+//   clearance       - every emitted rect re-tested against every non-bridge
+//                     road segment with a local segment-segment distance:
+//                     >= half-width + 0.6 - 0.02 m (r2/r6 rounding epsilon);
+//                     bridges exempt and their near count recomputed
+//   decisionRecord  - 17-SHAPE-DECISION.md agrees with the emitted world:
+//                     chosen shape, measured rects, budget, criterion statuses
+//                     (PENDING-EVIDENCE only for Visual/Perf while 17-04 has
+//                     not recorded runtime verdicts) and the merged-prism rule
 // Usage: node tools/check-putrajaya-world.js [--self-check]
-//   --self-check runs the same section predicates against four in-memory
+//   --self-check runs the same section predicates against eight in-memory
 //   mutations (non-square texture bounds, map name metro on the putrajaya tree,
-//   spawn position +50 m, duplicated third shell card) and exits 0 only if each
-//   is caught by its section while the unmutated control passes.
+//   spawn position +50 m, duplicated third shell card, filler row shifted onto
+//   a road centreline, filler row removed, filler height +5 m, largest-coverage
+//   buildings shrunk to 10%) and exits 0 only if each is caught by its section
+//   while the unmutated control passes.
 // Exit codes: 0 pass, 1 a check failed, 2 harness error.
 const fs = require('node:fs');
 const os = require('node:os');
@@ -960,6 +977,78 @@ async function main() {
       const mut = third ? html.replace(third[0], third[0] + third[0]) : html;
       out.controls.duplicateThirdCard = clean.length === 0;
       out.caught.duplicateThirdCard = shellErrors(mut, OVERLAY_DIR, WORLDS).length > 0;
+    }
+    {
+      // Phase 17 fixture 1: one filler row centre shifted onto the nearest
+      // non-bridge road centreline -- the independent clearance test must
+      // catch it and name clearance.
+      const clean = clearanceErrors(map, graph, sidecar);
+      const mut = JSON.parse(JSON.stringify(map));
+      const x = mut.fillers[0], z = mut.fillers[1];
+      let best = null;
+      for (const e of graph.edges) {
+        if (!e || !Array.isArray(e.points) || e.brunnel === 'bridge') continue;
+        for (let s = 0; s + 1 < e.points.length; s++) {
+          const r = distToSegment(x, z, e.points[s][0], e.points[s][1], e.points[s + 1][0], e.points[s + 1][1]);
+          if (!best || r.d < best.d) best = { d: r.d, t: r.t, a: e.points[s], b: e.points[s + 1] };
+        }
+      }
+      if (best) {
+        mut.fillers[0] = best.a[0] + (best.b[0] - best.a[0]) * best.t;
+        mut.fillers[1] = best.a[1] + (best.b[1] - best.a[1]) * best.t;
+      }
+      out.controls.clearanceShift = clean.length === 0;
+      out.caught.clearanceShift = !!best && clearanceErrors(mut, graph, sidecar).some((m) => /^clearance:/.test(m));
+    }
+    {
+      // Phase 17 fixture 2: one filler row removed -- the row count/exact
+      // sequence comparison must fail.
+      const clean = buildingsErrors(map, sidecar, graph, pin.features, pin.origin);
+      const mut = JSON.parse(JSON.stringify(map));
+      mut.fillers.splice(FILLER_STRIDE, FILLER_STRIDE);
+      const errs = buildingsErrors(mut, sidecar, graph, pin.features, pin.origin);
+      out.controls.droppedRow = clean.length === 0;
+      out.caught.droppedRow = errs.some((m) => /^buildings: .*rows?\b/.test(m));
+    }
+    {
+      // Phase 17 fixture 3: one height +5 m -- the exact row comparison must
+      // fail and name the height field.
+      const clean = buildingsErrors(map, sidecar, graph, pin.features, pin.origin);
+      const mut = JSON.parse(JSON.stringify(map));
+      mut.fillers[5] += 5;
+      const errs = buildingsErrors(mut, sidecar, graph, pin.features, pin.origin);
+      out.controls.wrongHeight = clean.length === 0;
+      out.caught.wrongHeight = errs.some((m) => /^buildings: fillers row 0 field height/.test(m));
+    }
+    {
+      // Phase 17 fixture 4: the three largest-coverage buildings' rects
+      // shrunk to 10% -- the AGGREGATE bar must fail, not the per-building
+      // lowCoverage allowance (the fed sidecar carries the mutated count).
+      const cov = buildingCoverage(map, pin.features, pin.origin);
+      const ranked = [...cov.entries()].filter(([, v]) => v.area > 0).sort((a, b) => b[1].covered - a[1].covered).slice(0, 3).map(([id]) => id);
+      const dec = fillerDecode(map, pin.features);
+      const mut = JSON.parse(JSON.stringify(map));
+      for (const id of ranked) {
+        const g = dec.groups.get(id);
+        if (!g) continue;
+        for (const idxs of g.rects.values()) {
+          for (const ri of idxs) { mut.fillers[ri * FILLER_STRIDE + 3] *= 0.1; mut.fillers[ri * FILLER_STRIDE + 4] *= 0.1; }
+        }
+      }
+      const mutCov = buildingCoverage(mut, pin.features, pin.origin);
+      let a = 0;
+      let c = 0;
+      for (const v of mutCov.values()) { a += v.area; c += v.covered; }
+      const mutAgg = a > 0 ? Math.round(10000 * c / a) / 100 : 0;
+      let mutLow = 0;
+      for (const v of mutCov.values()) if (v.area > 0 && (v.covered / v.area) * 100 < 85) mutLow++;
+      const fake = JSON.parse(JSON.stringify(sidecar));
+      fake.buildings.coveragePct = mutAgg;
+      fake.buildings.lowCoverage = mutLow;
+      const clean = coverageErrors(map, sidecar, pin.features, pin.origin);
+      const errs = coverageErrors(mut, fake, pin.features, pin.origin);
+      out.controls.coverageShrink = clean.length === 0;
+      out.caught.coverageShrink = errs.some((m) => /^coverage aggregate .* < 95%/.test(m)) && !errs.some((m) => /lowCoverage/.test(m));
     }
     out.ok = Object.values(out.caught).every(Boolean) && Object.values(out.controls).every(Boolean);
     out.verdict = out.ok ? 'PASS' : 'FAIL';
