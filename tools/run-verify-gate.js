@@ -74,6 +74,10 @@ const ROWS = [
   { id: 'check/wrong-tree-binding', kind: 'check', cmd: ['tools/check-wrong-tree-binding.js'], expectJson: (j) => j.ok === true && j.markers.wrongTreeRejected === true && j.markers.rightTreeAccepted === true && j.markers.predicateNotVacuous === true, timeoutMs: 120000 },
   // Parity (GATE-06): extract ≡ viewer ≡ game map over the single active pin.
   { id: 'check/parity', kind: 'check', cmd: ['tools/check-parity.js'], expectJson: (j) => j.ok === true, timeoutMs: 300000 },
+  // Reproducibility + capture (GATE-04). check-capture REQUIRES --json: without
+  // it the last stdout line is `RESULT: unmutated`, not the machine verdict.
+  { id: 'check/reproducibility', kind: 'check', cmd: ['tools/check-reproducibility.js'], expectJson: (j) => j.ok === true, timeoutMs: 300000 },
+  { id: 'check/capture', kind: 'check', cmd: ['tools/check-capture.js', '--json'], expectJson: (j) => j.ok === true && j.checked === 333 && j.matched === 333, timeoutMs: 300000 },
 ];
 
 // The stable row id: the audit contract and the --only match string. Check
