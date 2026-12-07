@@ -10,6 +10,9 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { toGame } = require('./geo/project.js');
 const { WIDTH_TABLE, widthForClass } = require('./geo/widths.js');
+const { repairBuilding } = require('./geo/validity.js');
+const { resolveHeight } = require('./geo/heights.js');
+const { decomposeFootprint, clearancePieces, unionCoverageGrid, fnv1a32 } = require('./geo/rectify.js');
 
 const SNAP_TOL = 2.0;
 const REPO = path.join(__dirname, '..', '..');
@@ -622,6 +625,224 @@ function pickSpawn(graph, world) {
   return spawn;
 }
 
+// ---- buildings stage (Phase 17): footprints -> stride-7 fillers ----
+
+// Absolute shoelace area of an open ring (game metres squared).
+function ringArea(ring) {
+  if (!Array.isArray(ring) || ring.length < 3) return 0;
+  let sum = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i], b = ring[(i + 1) % ring.length];
+    sum += a[0] * b[1] - b[0] * a[1];
+  }
+  return Math.abs(sum) / 2;
+}
+
+// Project one pin ring (lon/lat) to game metres with the locked shared
+// transform, dropping the closing duplicate. Non-finite vertices reject the
+// whole ring (never a partially projected footprint). No rounding here:
+// rounding is a writer concern, applied only at emission.
+function projectRing(ring, origin) {
+  if (!Array.isArray(ring)) return [];
+  const pts = [];
+  for (const c of ring) {
+    if (!Array.isArray(c) || c.length < 2 || !Number.isFinite(Number(c[0])) || !Number.isFinite(Number(c[1]))) return [];
+    const g = toGame(Number(c[0]), Number(c[1]), origin);
+    const p = [g[0], g[1]];
+    const last = pts[pts.length - 1];
+    if (last && last[0] === p[0] && last[1] === p[1]) continue;
+    pts.push(p);
+  }
+  if (pts.length > 1) {
+    const first = pts[0], last = pts[pts.length - 1];
+    if (first[0] === last[0] && first[1] === last[1]) pts.pop();
+  }
+  return pts;
+}
+
+// Corner ring (CCW) of an emitted OBB rect: yaw is the Three.js Y-rotation
+// that maps box local +X to the OBB u axis, so u = (cos yaw, -sin yaw).
+function rectRing(r) {
+  const ux = Math.cos(r.yaw), uz = -Math.sin(r.yaw);
+  const vx = -uz, vz = ux;
+  const hw = r.w / 2, hd = r.d / 2;
+  return [
+    [r.x - hw * ux - hd * vx, r.z - hw * uz - hd * vz],
+    [r.x + hw * ux - hd * vx, r.z + hw * uz - hd * vz],
+    [r.x + hw * ux + hd * vx, r.z + hw * uz + hd * vz],
+    [r.x - hw * ux + hd * vx, r.z - hw * uz + hd * vz],
+  ];
+}
+
+// Footprints -> stride-7 filler rows plus the additive report object.
+// Every feature property is read by name only (kind/osm_id; height tags go
+// through the shared resolver) - feature objects are never spread, so
+// externally sourced tags cannot pollute prototypes. One height per building
+// (the single resolver, floored at 3 m), one seed per decomposed rect
+// (fnv1a32 of `${osm_id}:${rectIndex}`; the rect index is global per building
+// across polygon parts). The per-building decomposition cap is threaded
+// across polygon parts (largest part first), so one building never produces
+// more than `cap` decomposed rects; clearance may then split a rect into
+// pieces (each carries its source rect's seed). Rows are emitted sorted by
+// (osm_id, polygonIndex, rectIndex).
+function buildBuildings(features, graph, origin, opts = {}) {
+  let featureList = features;
+  if (featureList && !Array.isArray(featureList) && Array.isArray(featureList.features)) {
+    featureList = featureList.features;
+  }
+  if (!Array.isArray(featureList)) throw new TypeError('buildBuildings: features must be an array');
+  if (!graph || !Array.isArray(graph.edges)) throw new TypeError('buildBuildings: graph.edges must be an array');
+  const o = opts && typeof opts === 'object' ? opts : {};
+  const cap = Number.isInteger(o.cap) && o.cap > 0 ? o.cap : 8;
+  const margin = Number.isFinite(o.margin) ? o.margin : 0.6;
+  const cell = Number.isFinite(o.cell) && o.cell > 0 ? o.cell : 0.5;
+
+  const buildings = {
+    footprints: 0,
+    rects: 0,
+    coveragePct: 0,
+    overfillPct: 0,
+    lowCoverage: 0,
+    holesExcluded: 0,
+    clippedRects: 0,
+    droppedRects: 0,
+    multiPolygons: 0,
+    capDroppedParts: 0,
+    guardTripped: 0,
+    clearance: {
+      marginM: margin,
+      bridgesExemptEdges: 0,
+      violatingRects: 0,
+      // area+fraction+cap === droppedPieces by construction: 'area' is the
+      // sum of every non-cap, non-fraction discard (clip-time area drops,
+      // post-shrink recheck drops and iteration-exhausted drops), 'fraction'
+      // is the retired <25% rule held at 0 for shape compatibility, 'cap' is
+      // the piece-cap drops.
+      droppedPieces: 0,
+      droppedByCause: { area: 0, fraction: 0, cap: 0 },
+      keptPieces: 0,
+      byRoadType: {},
+    },
+  };
+  const roadTypes = new Set();
+  for (const e of graph.edges) if (e && typeof e.type === 'string') roadTypes.add(e.type);
+  for (const t of Array.from(roadTypes).sort()) buildings.clearance.byRoadType[t] = { violatingRects: 0, droppedPieces: 0 };
+
+  const rowEntries = [];
+  let footprintAreaTotal = 0;
+  let coveredAreaTotal = 0;
+  let rectAreaTotal = 0;
+  let rectCoveredTotal = 0;
+  let guardTripped = 0;
+
+  for (const feature of featureList) {
+    if (!feature || typeof feature !== 'object') continue;
+    const props = feature.properties && typeof feature.properties === 'object' ? feature.properties : {};
+    if (props.kind !== 'building') continue;
+    buildings.footprints++;
+    const osmId = numOr(props.osm_id, 0);
+    const repaired = repairBuilding(feature);
+    if (!repaired || !repaired.feature) continue;
+    const geom = repaired.feature.geometry;
+    if (!geom || !Array.isArray(geom.coordinates)) continue;
+    const rawParts = geom.type === 'MultiPolygon' ? geom.coordinates : [geom.coordinates];
+    if (geom.type === 'MultiPolygon') buildings.multiPolygons++;
+    // One resolved height per building; the 3 m box floor keeps the 5 m
+    // fallback readable as a box (clamp already floors at 3).
+    const height = Math.max(3, resolveHeight(props).render_height);
+
+    const parts = [];
+    for (let pi = 0; pi < rawParts.length; pi++) {
+      const polygon = rawParts[pi];
+      if (!Array.isArray(polygon) || !polygon.length) continue;
+      const outer = projectRing(polygon[0], origin);
+      if (outer.length < 3) continue;
+      const holes = [];
+      for (let hi = 1; hi < polygon.length; hi++) {
+        const hole = projectRing(polygon[hi], origin);
+        if (hole.length >= 3) holes.push(hole);
+      }
+      buildings.holesExcluded += holes.length;
+      let area = ringArea(outer);
+      for (const h of holes) area -= ringArea(h);
+      parts.push({ polygonIndex: pi, outer, holes, area: Math.max(0, area), pieces: [] });
+    }
+    parts.sort((a, b) => b.area - a.area);
+
+    // Decompose with the per-building cap threaded across parts.
+    let remaining = cap;
+    let rectIndex = 0;
+    const rects = [];
+    for (const part of parts) {
+      if (remaining <= 0) { buildings.capDroppedParts++; continue; }
+      const dec = decomposeFootprint(part.outer, part.holes, { cap: remaining });
+      guardTripped += dec.guardTripped;
+      for (const r of dec.rects) {
+        rectAreaTotal += r.w * r.d;
+        rectCoveredTotal += Number.isFinite(r.covered) ? r.covered : 0;
+        rects.push({ part, rectIndex: rectIndex++, x: r.x, z: r.z, w: r.w, d: r.d, yaw: r.yaw });
+      }
+      remaining -= dec.rects.length;
+    }
+
+    // Clearance per decomposed rect against the road graph (bridges exempt
+    // inside the shared checker), then stride-7 emission.
+    for (const r of rects) {
+      const cl = clearancePieces(rectRing(r), graph.edges, { margin });
+      if (cl.violatingRects > 0) buildings.clippedRects++;
+      buildings.clearance.violatingRects += cl.violatingRects;
+      if (cl.pieces.length === 0) buildings.droppedRects++;
+      buildings.clearance.droppedPieces += cl.dropped;
+      buildings.clearance.droppedByCause.area += cl.droppedByCause.area + cl.droppedByCause.recheck + cl.droppedByCause.iteration;
+      buildings.clearance.droppedByCause.fraction += cl.droppedByCause.fraction;
+      buildings.clearance.droppedByCause.cap += cl.droppedByCause.cap;
+      buildings.clearance.bridgesExemptEdges += cl.bridgesExemptEdges;
+      buildings.clearance.keptPieces += cl.pieces.length;
+      for (const type of Object.keys(cl.byRoadType)) {
+        const stat = cl.byRoadType[type];
+        if (!buildings.clearance.byRoadType[type]) buildings.clearance.byRoadType[type] = { violatingRects: 0, droppedPieces: 0 };
+        buildings.clearance.byRoadType[type].violatingRects += stat.violatingRects;
+        buildings.clearance.byRoadType[type].droppedPieces += stat.droppedPieces;
+      }
+      for (const p of cl.pieces) {
+        // Every emitted float is finite-checked before rounding (T-17-05).
+        if (!Number.isFinite(p.x) || !Number.isFinite(p.z) || !Number.isFinite(p.w) ||
+            !Number.isFinite(p.d) || !Number.isFinite(p.yaw)) continue;
+        r.part.pieces.push(p);
+        rowEntries.push({
+          osm_id: osmId,
+          polygonIndex: r.part.polygonIndex,
+          rectIndex: r.rectIndex,
+          row: [r2(p.x), r2(p.z), r6(p.yaw), r2(p.w), r2(p.d), r2(height), fnv1a32(`${osmId}:${r.rectIndex}`)],
+        });
+      }
+    }
+
+    // Post-clearance union coverage on a 0.5 m grid per polygon part; the
+    // aggregate is area-weighted (a union per footprint bbox, never a sum of
+    // per-rect intersections, so overlapping pieces cannot double-count).
+    let buildingArea = 0;
+    let buildingCovered = 0;
+    for (const part of parts) {
+      buildingArea += part.area;
+      if (part.area > 0) buildingCovered += unionCoverageGrid(part.pieces, part.outer, part.holes, cell) * part.area;
+    }
+    footprintAreaTotal += buildingArea;
+    coveredAreaTotal += buildingCovered;
+    if (buildingArea > 0 && (buildingCovered / buildingArea) * 100 < 85) buildings.lowCoverage++;
+  }
+
+  rowEntries.sort((a, b) => (a.osm_id - b.osm_id) || (a.polygonIndex - b.polygonIndex) || (a.rectIndex - b.rectIndex));
+  const rows = [];
+  for (const entry of rowEntries) for (const v of entry.row) rows.push(v);
+
+  buildings.rects = rowEntries.length;
+  buildings.coveragePct = footprintAreaTotal > 0 ? Math.round(10000 * coveredAreaTotal / footprintAreaTotal) / 100 : 0;
+  buildings.overfillPct = rectAreaTotal > 0 ? Math.round(10000 * (rectAreaTotal - rectCoveredTotal) / rectAreaTotal) / 100 : 0;
+  buildings.guardTripped = guardTripped;
+  return { rows, buildings, guardTripped };
+}
+
 // ---- generate-world verb ----
 
 const USAGE = `usage: generate-world --from-pin --out <dir> | generate-world --center <lat,lon> --bbox <WxH> --out <dir>
@@ -815,6 +1036,15 @@ async function generateWorld(flags, pos) {
   };
 
   let mapSchema;
+  // Buildings stage: stride-7 fillers from the pin's building footprints
+  // (map.buildings, the stride-5 kit path, is deliberately left empty).
+  let buildingsStage;
+  try {
+    buildingsStage = buildBuildings(features, graph, origin);
+  } catch (e) {
+    return fail('buildings', String(e && e.message ? e.message : e));
+  }
+  map.fillers = buildingsStage.rows;
   try {
     mapSchema = require('../../tools/schemas/map-schema.js').mapSchema;
     mapSchema.parse(map);
@@ -922,6 +1152,9 @@ async function generateWorld(flags, pos) {
         straightness: picked.straightness,
         distCentreM: picked.distCentreM,
       },
+      // Additive Phase 17 report (existing keys above keep their names and
+      // order; the stride-7 filler emission lives in outputsSha256['map.json']).
+      buildings: buildingsStage.buildings,
       outputsSha256,
       splice,
       still: { file: 'title/putrajaya_test-still.webp', source: null },
@@ -969,4 +1202,4 @@ async function generateWorld(flags, pos) {
   }
 }
 
-module.exports = { SNAP_TOL, buildGraph, pickSpawn, generateWorld, USAGE };
+module.exports = { SNAP_TOL, buildGraph, pickSpawn, buildBuildings, generateWorld, USAGE };
