@@ -51,6 +51,7 @@
     "check:density": "node tools/check-density.js",
     "check:lrt-statics": "node tools/check-lrt-statics.js",
     "check:perf-gate": "node tools/check-perf-gate.js",
+    "check:perf-mechanism": "node tools/check-perf-mechanism.js --perf-artifact builds/18-gate/perf-putrajaya.json",
     "perf:baseline": "node tools/check-perf-budget.js --record-baseline",
     "perf:check": "node tools/check-perf-budget.js",
     "check:requirements-13": "node tools/check-requirements-13.js",

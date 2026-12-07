@@ -3,6 +3,8 @@
 // with a row per contract: ampang/metro through the static shell, putrajaya_test
 // identity rows, and the serve contract. Exits 0 only when every gating row
 // PASSes (a BLOCKED-ENV row is recorded, never counted as PASS or as a FAIL).
+// The gate verdict is PASS, PASS-WITH-BLOCKED-PERF (machine-bound perf rows
+// recorded as BLOCKED-ENV with same-session control evidence) or FAIL.
 //
 // Every row has a stable id (`<build>/<label>` or `check/<name>`) which is the
 // --only match string and the audit contract:
@@ -66,6 +68,12 @@ const ROWS = [
   // under builds/18-gate: the Phase 17 artifacts in builds/17-drive-stop are
   // evidence of record and must stay byte-identical (T-18-08).
   { build: 'putrajaya_test', label: 'drive-stop', opts: { scenario: 'drive-stop', mapName: 'putrajaya_test', outPath: 'builds/18-gate/drive-stop.json', outDir: 'builds/18-gate' }, requireScreenshots: true },
+  // Phase 18 perf rows (GATE-05): the present-adapter measurement and the
+  // same-session PRISTINE metro control. The control never gates; its only
+  // role is classification -- a perf numeric FAIL is machine state only when
+  // the control also fails its own recorded ceiling in the same session.
+  { build: 'putrajaya_test', label: 'perf', opts: { scenario: 'perf', mapName: 'putrajaya_test', ceiling: 'assets-src/perf/perf-ceiling.json', secondsMs: 40000, outPath: 'builds/18-gate/perf-putrajaya.json' } },
+  { build: 'metro', label: 'perf-control', opts: { scenario: 'perf', mapName: 'metro', ceiling: 'assets-src/perf/perf-ceiling.json', secondsMs: 40000, outPath: 'builds/18-gate/perf-control.json' }, control: true },
   // Offline check chain (kind 'check'): each row spawns a house check script as
   // an argv array and parses its LAST stdout line as JSON. A printed PASS with no
   // parseable verdict is not a pass, and exit code alone is never the verdict.
@@ -93,6 +101,10 @@ const ROWS = [
   // it the last stdout line is `RESULT: unmutated`, not the machine verdict.
   { id: 'check/reproducibility', kind: 'check', cmd: ['tools/check-reproducibility.js'], expectJson: (j) => j.ok === true, timeoutMs: 300000 },
   { id: 'check/capture', kind: 'check', cmd: ['tools/check-capture.js', '--json'], expectJson: (j) => j.ok === true && j.checked === 333 && j.matched === 333, timeoutMs: 300000 },
+  // Perf mechanism (GATE-05): both schema-2 entries, exact-key selection,
+  // tamper refusals, byte-unchanged ceiling and the Intel BLOCKED-ENV record,
+  // all read from the perf artifact the putrajaya_test/perf row just wrote.
+  { id: 'check/perf-mechanism', kind: 'check', cmd: ['tools/check-perf-mechanism.js', '--perf-artifact', 'builds/18-gate/perf-putrajaya.json'], expectJson: (j) => j.ok === true && j.markers.bothEntriesLoaded === true && j.markers.intelRecorded === true, timeoutMs: 120000 },
 ];
 
 // The stable row id: the audit contract and the --only match string. Check
@@ -108,6 +120,39 @@ function argValue(flag) {
 // neither PASS nor a recorded BLOCKED-ENV, and it is not a control row. A
 // diagnostics subset must never pass silently over a failed row.
 const gatingFailures = (results) => results.filter((r) => r.verdict !== 'PASS' && r.verdict !== 'BLOCKED-ENV' && r.control !== true);
+
+// BLOCKED-ENV classification (Phase 18, GATE-05): a perf row that fails ONLY
+// on ceiling terms is machine state, not a regression, exactly when the
+// same-session pristine metro control also fails its own recorded ceiling.
+// Evidence/insufficient markers are never in CEILING_MARKERS, so they can
+// never be reclassified (a thin-evidence FAIL stays a real FAIL). Pure: the
+// input results are not mutated; a reclassified copy is returned.
+const CEILING_MARKERS = ['drawCallsWithinCeiling', 'frameP95WithinCeiling', 'stuttersWithinCeiling'];
+function classifyBlockedEnv(results, rowDefs) {
+  const controlRow = results.find((r) => r.control === true);
+  const controlFailedMarkers = controlRow && Array.isArray(controlRow.failedMarkers) ? controlRow.failedMarkers : [];
+  const controlBlocked = !!controlRow && controlRow.verdict === 'FAIL'
+    && controlFailedMarkers.length > 0
+    && controlFailedMarkers.every((m) => CEILING_MARKERS.includes(m));
+  if (!controlBlocked) return results;
+  return results.map((r) => {
+    if (r.control === true || r.kind === 'check') return r;
+    const row = rowDefs.find((x) => rowId(x) === r.id);
+    if (!row || !row.opts || row.opts.scenario !== 'perf') return r;
+    if (r.verdict !== 'FAIL') return r;
+    const fm = Array.isArray(r.failedMarkers) ? r.failedMarkers : [];
+    if (!fm.length || !fm.every((m) => CEILING_MARKERS.includes(m))) return r;
+    return {
+      ...r,
+      verdict: 'BLOCKED-ENV',
+      blockedEnv: {
+        control: 'metro/perf-control',
+        controlFailedMarkers,
+        reason: 'machine state: the pristine metro control fails its own recorded ceiling in the same session',
+      },
+    };
+  });
+}
 
 // A screenshot artifact is evidence only if it is a real PNG of plausible size:
 // a zero-byte file or an HTML error page with a .png name is not a screenshot.
@@ -146,8 +191,27 @@ function selfCheck() {
     const gating = gatingFailures(c.rows).length;
     return { name: c.name, gating, subsetExit: gating ? 1 : 0, verdict: 'PARTIAL' };
   });
-  const ok = out.every((o, i) => o.gating === cases[i].expect.gating && o.subsetExit === cases[i].expect.subsetExit);
-  console.log(JSON.stringify({ ok, cases: out }));
+  // Phase 18 BLOCKED-ENV classification (pure): a ceiling-only perf FAIL is
+  // reclassified only when the same-session control also fails on ceiling
+  // terms; an evidence failure or a passing control keeps FAIL.
+  const perfRowDefs = [
+    { id: 'x/perf', opts: { scenario: 'perf' } },
+    { id: 'x/evidence', opts: { scenario: 'perf' } },
+    { id: 'x/control', opts: { scenario: 'perf' }, control: true },
+  ];
+  const failingControl = { id: 'x/control', control: true, verdict: 'FAIL', failedMarkers: ['frameP95WithinCeiling'] };
+  const classifyCases = [
+    { name: 'ceiling-fail-with-failing-control', rows: [{ id: 'x/perf', verdict: 'FAIL', failedMarkers: ['frameP95WithinCeiling', 'stuttersWithinCeiling'] }, failingControl], expect: 'BLOCKED-ENV' },
+    { name: 'evidence-fail-never-reclassified', rows: [{ id: 'x/evidence', verdict: 'FAIL', failedMarkers: ['insufficient: gpuIdentified'] }, failingControl], expect: 'FAIL' },
+    { name: 'no-reclassify-when-control-passes', rows: [{ id: 'x/perf', verdict: 'FAIL', failedMarkers: ['frameP95WithinCeiling'] }, { id: 'x/control', control: true, verdict: 'PASS', failedMarkers: [] }], expect: 'FAIL' },
+  ];
+  const classify = classifyCases.map((c) => {
+    const target = classifyBlockedEnv(c.rows, perfRowDefs).find((r) => r.control !== true);
+    return { name: c.name, verdict: target.verdict, expect: c.expect, pass: target.verdict === c.expect };
+  });
+  const ok = out.every((o, i) => o.gating === cases[i].expect.gating && o.subsetExit === cases[i].expect.subsetExit)
+    && classify.every((c) => c.pass);
+  console.log(JSON.stringify({ ok, cases: out, classify }));
   return ok ? 0 : 1;
 }
 
@@ -284,7 +348,7 @@ function runCheckRow(row) {
           return { verdict, failedMarkers, errors, screenshots, durationMs: v.durationMs ?? Date.now() - t0 };
         })();
     if (row.kind === 'check') {
-      results.push({ id, kind: 'check', verdict: r.verdict, exitCode: r.exitCode, failedReason: r.failedReason || null, durationMs: r.durationMs });
+      results.push({ id, kind: 'check', control: row.control === true, verdict: r.verdict, exitCode: r.exitCode, failedReason: r.failedReason || null, durationMs: r.durationMs });
     } else {
       results.push({
         id,
@@ -293,19 +357,25 @@ function runCheckRow(row) {
         failedMarkers: r.failedMarkers,
         ...(r.errors && r.errors.length ? { errors: r.errors } : {}),
         ...(r.screenshots ? { screenshots: r.screenshots } : {}),
-        ...(row.control ? { control: true } : {}),
+        control: row.control === true,
         durationMs: r.durationMs,
       });
     }
     console.error(`[gate] ${id} → ${r.verdict}${r.failedMarkers && r.failedMarkers.length ? ` (${r.failedMarkers.join(', ')})` : r.failedReason ? ` (${r.failedReason.slice(0, 160)})` : ''}`);
   }
 
-  const gating = gatingFailures(results);
-  const verdict = !only && !skipPerf ? (gating.length ? 'FAIL' : 'PASS') : 'PARTIAL';
+  // BLOCKED-ENV post-pass (Phase 18, GATE-05): reclassify machine-bound perf
+  // FAILs (pure; see classifyBlockedEnv for the exact rule).
+  const finalResults = classifyBlockedEnv(results, rows);
+  const gating = gatingFailures(finalResults);
+  const anyBlocked = finalResults.some((r) => r.verdict === 'BLOCKED-ENV');
+  const verdict = !only && !skipPerf
+    ? (gating.length ? 'FAIL' : anyBlocked ? 'PASS-WITH-BLOCKED-PERF' : 'PASS')
+    : 'PARTIAL';
   const out = {
     gate: 'three-world',
     verdict,
-    rows: results,
+    rows: finalResults,
     durationMs: Date.now() - started,
   };
   console.log(JSON.stringify(out, null, 2));
