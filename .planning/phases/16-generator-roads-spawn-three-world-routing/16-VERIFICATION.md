@@ -128,3 +128,7 @@ No functional gaps. All 8 must-have truths verify with re-run evidence: the gene
 
 _Verified: 2026-12-07T04:33:27Z_
 _Verifier: OpenCode (gsd-verifier)_
+
+## Human Verification Resolution (2026-12-07)
+
+- Third-card still: **re-captured** at the user's request via the camera seam (commit 3174d3c) - real game frame, `still.source: game-camera`; the solid-fallback placeholder is superseded. Phase 16 human validation: passed.
