@@ -374,17 +374,17 @@ Not a rename/refactor/migration phase — omitted.
 
 ## Open Questions
 
-1. **Numeric drive-stop thresholds**
+1. **Numeric drive-stop thresholds** (RESOLVED: calibrated in 17-04; `stop = max(2 km/h, 10% of peak)`, `approach ≥ 15 km/h`, two-run stability ≤20%, recorded in 17-DRIVE-STOP.md)
    - What we know: the HUD exposes a numeric km/h text node; the perf drive considers 6 m/s a valid mean; car top speed is 56 m/s.
    - What's unclear: exact speed at impact for the chosen approach distance.
    - Recommendation: record the readings in the probe artifact; assert collapse relative to the approach peak (e.g. peak ≥ 15 km/h and stop ≤ max(2, 10% of peak)) rather than a magic absolute.
 
-2. **Second-bbox bake duration and artifact scan**
+2. **Second-bbox bake duration and artifact scan** (RESOLVED: timeboxed bake in 17-05; if the PBF fallback triggers and osmium is absent, the branch is recorded BLOCKED with the exact command and error, never forced)
    - What we know: network reachable; 800×800 m at z14 is ~2–4 tiles; the Putrajaya window took the PBF path.
    - What's unclear: whether the MVT artifact scan triggers.
    - Recommendation: timebox the bake; record path taken in the scratch manifest; if fallback triggers and osmium is missing, record BLOCKED with the exact command.
 
-3. **Per-building coverage of the 18 sub-85% buildings after clearance**
+3. **Per-building coverage of the 18 sub-85% buildings after clearance** (RESOLVED: they ship and are counted; the decision record lists the count and the boulevard screenshot in 17-DRIVE-STOP.md is the visual evidence)
    - What we know: they are tiny footprints or heavily road-clipped.
    - What's unclear: whether any is visually offensive in the boulevard screenshot.
    - Recommendation: list them in the decision record; if the visual check fails, revisit cap/clip (not the thresholds).

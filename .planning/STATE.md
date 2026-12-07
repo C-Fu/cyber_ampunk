@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v2.1
 milestone_name: Putrajaya Test World
 status: executing
-last_updated: "2026-12-06T18:29:03.247Z"
-last_activity: 2026-12-07 -- Phase 16 complete (verified; still re-captured; empty-collider splice accepted)
+last_updated: "2026-12-07T05:57:56.736Z"
+last_activity: 2026-12-07 -- Phase 17 planning complete
 progress:
   total_phases: 5
   completed_phases: 3
-  total_plans: 15
+  total_plans: 20
   completed_plans: 15
-  percent: 67
+  percent: 75
 ---
 
 # Project State
@@ -26,8 +26,8 @@ See: .planning/PROJECT.md (updated 2026-12-03)
 
 Phase: 17 — Building Fillers & Parameterization Proof (not started)
 Plan: —
-Status: Ready to discuss
-Last activity: 2026-12-07 -- Phase 16 complete (verified; still re-captured; empty-collider splice accepted)
+Status: Ready to execute
+Last activity: 2026-12-07 -- Phase 17 planning complete
 
 ## Performance Metrics
 
@@ -124,4 +124,3 @@ Executed and verified Phase 12 (5 plans): `forma-3d@0.4.2` as an exact devDepend
 ### Next Steps
 
 1. `/gsd-plan-phase 14` — Bake Spikes, Pinned Extract & Shared Geo Module (v2.1 first phase). Plan the MVT boundary-artifact spike and census explicitly; exact-bbox numbers do not exist yet.
-
