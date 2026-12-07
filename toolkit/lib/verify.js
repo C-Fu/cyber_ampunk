@@ -1146,7 +1146,11 @@ function loadDriveStopTarget(dir, world) {
 async function runDriveStopScenario(page, servePort, dir, opts, collector, startup) {
   const t0 = Date.now();
   const world = opts.mapName || 'metro';
-  const outDir = path.join('builds', '17-drive-stop');
+  // Evidence location and the recorded run-1 artifact are parameterised so a
+  // later phase can prove the same probe without overwriting the Phase 17
+  // evidence. No opts -> exactly the Phase 17 behaviour.
+  const outDir = opts.outDir || path.join('builds', '17-drive-stop');
+  const priorRunPath = opts.priorRunPath || path.join('builds', '17-drive-stop', 'probe-run1.json');
   try { fs.mkdirSync(outDir, { recursive: true }); } catch {}
   const errors = [];
   const markers = {};
@@ -1485,7 +1489,7 @@ async function runDriveStopScenario(page, servePort, dir, opts, collector, start
   // as not-checked rather than silently passed.
   let stability = null;
   try {
-    const prior = JSON.parse(fs.readFileSync(path.join(outDir, 'probe-run1.json'), 'utf8'));
+    const prior = JSON.parse(fs.readFileSync(priorRunPath, 'utf8'));
     const a = Number(prior.stopKmh);
     const b = Number(probe.stopKmh);
     if (Number.isFinite(a) && Number.isFinite(b)) {

@@ -58,6 +58,14 @@ const ROWS = [
   { build: 'putrajaya_test', label: 'boot', opts: { scenario: 'boot', mapName: 'putrajaya_test' }, requireScreenshots: true },
   { build: 'putrajaya_test', label: 'walk', opts: { scenario: 'walk', mapName: 'putrajaya_test' }, requireScreenshots: true },
   { build: 'putrajaya_test', label: 'drive', opts: { scenario: 'drive', mapName: 'putrajaya_test' }, requireScreenshots: true },
+  // Phase 18 drive proofs (GATE-01): the same scripted drives Phase 18-03
+  // proved as one-off commands, now contract rows with checked screenshots.
+  { build: 'putrajaya_test', label: 'bridge-drive', opts: { scenario: 'drive-route', mapName: 'putrajaya_test', target: 'bridge' }, requireScreenshots: true },
+  { build: 'putrajaya_test', label: 'roundabout-drive', opts: { scenario: 'drive-route', mapName: 'putrajaya_test', target: 'roundabout' }, requireScreenshots: true },
+  // drive-stop re-proved as a gate row. outPath/outDir isolate its evidence
+  // under builds/18-gate: the Phase 17 artifacts in builds/17-drive-stop are
+  // evidence of record and must stay byte-identical (T-18-08).
+  { build: 'putrajaya_test', label: 'drive-stop', opts: { scenario: 'drive-stop', mapName: 'putrajaya_test', outPath: 'builds/18-gate/drive-stop.json', outDir: 'builds/18-gate' }, requireScreenshots: true },
   // Offline check chain (kind 'check'): each row spawns a house check script as
   // an argv array and parses its LAST stdout line as JSON. A printed PASS with no
   // parseable verdict is not a pass, and exit code alone is never the verdict.
@@ -65,6 +73,9 @@ const ROWS = [
   { id: 'check/viewer', kind: 'check', cmd: ['tools/check-viewer.js'], expectJson: (j) => j.ok === true, timeoutMs: 300000 },
   { id: 'check/bake-final-pin', kind: 'check', cmd: ['tools/check-bake-extract.js', '--final-pin'], expectJson: (j) => j.ok === true, timeoutMs: 300000 },
   { id: 'check/spawn-road', kind: 'check', cmd: ['tools/check-spawn-road.js'], expectJson: (j) => j.ok === true, timeoutMs: 120000 },
+  // The drive-route marker helpers carry their own controls AND named mutants,
+  // so this row asserts the self-check verdict, not merely that it runs.
+  { id: 'check/drive-route-helpers', kind: 'check', cmd: ['tools/check-drive-route.js', '--self-check'], expectJson: (j) => j.ok === true, timeoutMs: 120000 },
   // Phase 18 negative-fixture rows (GATE-02): each asserts the EXPECTED-FAIL
   // verdict of its mutation, never merely that the script runs. The map-name
   // predicate is the real one; the putrajaya body under the metro tree must be

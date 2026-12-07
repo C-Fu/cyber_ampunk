@@ -40,6 +40,7 @@
     "verify:select": "node toolkit/index.js verify builds/ampang --scenario select --map-name ampang",
     "verify:select:gate": "node tools/check-select-gate.js",
     "verify:gate": "node tools/run-verify-gate.js",
+    "verify:putrajaya": "node tools/run-verify-gate.js --only putrajaya_test",
     "verify:gate:selftest": "node tools/check-serve-contract.js --self-check && node tools/check-title-gate.js && node tools/check-select-gate.js",
     "capture:landmarks": "node tools/capture-landmarks.js --build builds/ampang --shots all --check-shots",
     "capture:motion": "node tools/capture-landmarks.js --build builds/ampang --motion",
