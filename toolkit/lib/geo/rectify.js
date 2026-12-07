@@ -1,4 +1,4 @@
-// Rectangle decomposition of building footprints (Phase 17, GEN-05): the pure
+﻿// Rectangle decomposition of building footprints (Phase 17, GEN-05): the pure
 // geometry core behind stride-7 fillers. OBB-first with an overfill-driven
 // recursive split (largest piece first, balance-guarded, iteration-guarded),
 // hole exclusion at emit time, and a union coverage raster for honest
@@ -367,12 +367,12 @@ function decomposeFootprint(outerRing, holes = [], opts = {}) {
         continue;
       }
       result.rects.push({
-        x: r6(sobb.cx),
-        z: r6(sobb.cz),
-        w: r6(sobb.w),
-        d: r6(sobb.d),
-        yaw: r6(Math.atan2(-sobb.uz, sobb.ux)),
-        covered: r6(netCovered(obbPoly(sobb), outer, holeRings)),
+        x: sobb.cx,
+        z: sobb.cz,
+        w: sobb.w,
+        d: sobb.d,
+        yaw: Math.atan2(-sobb.uz, sobb.ux),
+        covered: netCovered(obbPoly(sobb), outer, holeRings),
       });
     }
   }
@@ -438,8 +438,318 @@ function decomposeFootprint(outerRing, holes = [], opts = {}) {
   }
 
   result.holesExcluded = excludedHoles.size;
-  result.rects.sort((a, b) => a.x - b.x || a.z - b.z || a.w - b.w || a.d - b.d);
+  // Deterministic order: sort by the 1e-6-rounded tuple (ties keep emit order).
+  result.rects.sort((a, b) => r6(a.x) - r6(b.x) || r6(a.z) - r6(b.z) || r6(a.w) - r6(b.w) || r6(a.d) - r6(b.d));
   return result;
 }
 
-module.exports = { decomposeFootprint, unionCoverageGrid, fnv1a32 };
+// --- road-corridor clearance ------------------------------------------------
+
+// Distance from a point to a segment.
+function distancePointSegment(px, pz, x0, z0, x1, z1) {
+  const dx = x1 - x0, dz = z1 - z0;
+  const len2 = dx * dx + dz * dz;
+  let t = len2 > 0 ? ((px - x0) * dx + (pz - z0) * dz) / len2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (x0 + t * dx), pz - (z0 + t * dz));
+}
+
+// Proper (interior) crossing of two segments.
+function segmentsProperlyCross(a, b, c, d) {
+  const o = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  const o1 = o(a, b, c), o2 = o(a, b, d), o3 = o(c, d, a), o4 = o(c, d, b);
+  return ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0));
+}
+
+// Distance between two segments.
+function distanceSegmentSegment(a, b, c, d) {
+  if (segmentsProperlyCross(a, b, c, d)) return 0;
+  return Math.min(
+    distancePointSegment(a[0], a[1], c[0], c[1], d[0], d[1]),
+    distancePointSegment(b[0], b[1], c[0], c[1], d[0], d[1]),
+    distancePointSegment(c[0], c[1], a[0], a[1], b[0], b[1]),
+    distancePointSegment(d[0], d[1], a[0], a[1], b[0], b[1]),
+  );
+}
+
+// Minimum distance between a ring (vertices and edges) and one road segment.
+function ringDistanceToSegment(ring, p0, p1) {
+  let min = Infinity;
+  for (let i = 0; i < ring.length; i++) {
+    const d = distancePointSegment(ring[i][0], ring[i][1], p0[0], p0[1], p1[0], p1[1]);
+    if (d < min) min = d;
+  }
+  for (let i = 0; i < ring.length; i++) {
+    const d = distanceSegmentSegment(ring[i], ring[(i + 1) % ring.length], p0, p1);
+    if (d < min) min = d;
+  }
+  return min;
+}
+
+// Corridor quad (CCW) around one road segment: half-width each side.
+function corridorQuad(p0, p1, half) {
+  let dx = p1[0] - p0[0], dz = p1[1] - p0[1];
+  const len = Math.hypot(dx, dz);
+  if (len < 1e-12) return null;
+  dx /= len;
+  dz /= len;
+  const nx = -dz, nz = dx;
+  return [
+    [p0[0] - nx * half, p0[1] - nz * half],
+    [p1[0] - nx * half, p1[1] - nz * half],
+    [p1[0] + nx * half, p1[1] + nz * half],
+    [p0[0] + nx * half, p0[1] + nz * half],
+  ];
+}
+
+// Corridor quad extended by `half` past both endpoints: it contains the whole
+// stadium of points within `half` of the segment (rectangle + round caps), so
+// subtracting it removes every violating point (end caps included).
+function corridorQuadExtended(p0, p1, half) {
+  let dx = p1[0] - p0[0], dz = p1[1] - p0[1];
+  const len = Math.hypot(dx, dz);
+  if (len < 1e-12) return null;
+  dx /= len;
+  dz /= len;
+  return corridorQuad(
+    [p0[0] - dx * half, p0[1] - dz * half],
+    [p1[0] + dx * half, p1[1] + dz * half],
+    half,
+  );
+}
+
+// Convex polygon minus a convex CCW quad as an exact bounded piece list:
+// P \ Q = union over edges i of (P left of edges 0..i-1, right of edge i).
+function subtractConvex(poly, quad) {
+  const out = [];
+  let rest = poly;
+  for (let i = 0; i < quad.length; i++) {
+    const a = quad[i], b = quad[(i + 1) % quad.length];
+    const ax = -(b[1] - a[1]), az = b[0] - a[0];
+    const c = a[0] * ax + a[1] * az;
+    const outside = clipHalfPlane(rest, ax, az, c, false);
+    if (outside.length >= 3 && absArea(outside) > 1e-9) out.push(cleanRing(outside));
+    rest = clipHalfPlane(rest, ax, az, c, true);
+    if (rest.length < 3) break;
+  }
+  return out.filter((p) => p.length >= 3);
+}
+
+// Shrink an OBB inside its own frame until it lies outside the convex quad,
+// losing as little area as possible. Outside a convex quad means outside at
+// least one edge, so it suffices to pick the cheapest edge to clear, moving
+// only the side that attains the violation along the cheaper axis. Any
+// sub-rect of the cleared region stays cleared. Returns null if too small.
+function shrinkRectOutside(obb, quad, minArea) {
+  const cx = obb.cx, cz = obb.cz;
+  const ux = obb.ux, uz = obb.uz, vx = obb.vx, vz = obb.vz;
+  const amin0 = -obb.w / 2, amax0 = obb.w / 2;
+  const bmin0 = -obb.d / 2, bmax0 = obb.d / 2;
+  const candidates = [];
+  for (let i = 0; i < quad.length; i++) {
+    const a = quad[i], b = quad[(i + 1) % quad.length];
+    const dx = b[0] - a[0], dz = b[1] - a[1];
+    const nx = dz, nz = -dx; // outward (right) normal of a CCW edge
+    const need = nx * (a[0] - cx) + nz * (a[1] - cz);
+    const A = nx * ux + nz * uz;
+    const B = nx * vx + nz * vz;
+    const minVal = (A > 0 ? A * amin0 : A * amax0) + (B > 0 ? B * bmin0 : B * bmax0);
+    if (minVal >= need - 1e-9) return obb; // already outside this edge
+    const deficit = need - minVal;
+    if (Math.abs(A) > 1e-12) {
+      const delta = deficit / Math.abs(A);
+      if (delta < (amax0 - amin0) - 1e-9) {
+        candidates.push({ cost: delta * (bmax0 - bmin0), axis: 'a', sign: A > 0 ? 1 : -1, delta });
+      }
+    }
+    if (Math.abs(B) > 1e-12) {
+      const delta = deficit / Math.abs(B);
+      if (delta < (bmax0 - bmin0) - 1e-9) {
+        candidates.push({ cost: delta * (amax0 - amin0), axis: 'b', sign: B > 0 ? 1 : -1, delta });
+      }
+    }
+  }
+  if (!candidates.length) return null;
+  candidates.sort((p, q) => p.cost - q.cost);
+  let amin = amin0, amax = amax0, bmin = bmin0, bmax = bmax0;
+  const pick = candidates[0];
+  if (pick.axis === 'a') {
+    if (pick.sign > 0) amin += pick.delta; else amax -= pick.delta;
+  } else if (pick.sign > 0) bmin += pick.delta; else bmax -= pick.delta;
+  const w = amax - amin, d = bmax - bmin;
+  if (w * d < minArea || w < 1e-9 || d < 1e-9) return null;
+  const ma = (amin + amax) / 2, mb = (bmin + bmax) / 2;
+  return {
+    cx: cx + ma * ux + mb * vx,
+    cz: cz + ma * uz + mb * vz,
+    w, d, ux, uz, vx, vz, area: w * d,
+  };
+}
+
+// Rect polygon -> surviving rects after road-corridor clearance. Deepest
+// violation first; each iteration subtracts ONLY the deepest corridor quad
+// per piece, drops pieces under minArea or under minFrac of the original,
+// re-checks each converted OBB against the corridor it was clipped from, and
+// caps survivors at pieceCap (largest first). Bridges are exempt and counted.
+function clearancePieces(poly, roads, opts = {}) {
+  const { margin = 0.6, pieceCap = 8, minArea = 4, minFrac = 0.25, iterations = 10 } = opts;
+  const result = {
+    pieces: [],
+    dropped: 0,
+    droppedByCause: { area: 0, fraction: 0, cap: 0, recheck: 0, iteration: 0 },
+    byRoadType: {},
+    bridgesExemptEdges: 0,
+    violatingRects: 0,
+  };
+  const input = openRing(poly);
+  if (!input) return result;
+  const ring = cleanRing(input);
+  if (ring.length < 3) return result;
+  const origArea = absArea(ring);
+
+  const roadList = [];
+  for (const edge of roads || []) {
+    if (!edge || !Array.isArray(edge.points)) continue;
+    const pts = [];
+    for (const p of edge.points) {
+      if (!Array.isArray(p) || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) { pts.length = 0; break; }
+      const last = pts[pts.length - 1];
+      if (last && last[0] === p[0] && last[1] === p[1]) continue;
+      pts.push([p[0], p[1]]);
+    }
+    if (pts.length < 2) continue;
+    // Locked width table is the ONLY fallback; never re-derive widths.
+    const width = Number.isFinite(edge.width) && edge.width > 0 ? edge.width : widthForClass(edge.type).width;
+    const type = typeof edge.type === 'string' && edge.type ? edge.type : 'unknown';
+    if (edge.brunnel === 'bridge') {
+      let near = false;
+      for (let i = 0; i + 1 < pts.length && !near; i++) {
+        if (ringDistanceToSegment(ring, pts[i], pts[i + 1]) <= width / 2 + margin + 1e-9) near = true;
+      }
+      if (near) result.bridgesExemptEdges++;
+      continue;
+    }
+    roadList.push({ points: pts, half: width / 2, type });
+  }
+
+  const bumpType = (type) => {
+    if (!result.byRoadType[type]) result.byRoadType[type] = { violatingRects: 0, droppedPieces: 0 };
+    return result.byRoadType[type];
+  };
+
+  // Violations of one ring, deepest first (ties keep road/segment order).
+  const violationsOf = (r) => {
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const p of r) {
+      if (p[0] < minX) minX = p[0];
+      if (p[0] > maxX) maxX = p[0];
+      if (p[1] < minZ) minZ = p[1];
+      if (p[1] > maxZ) maxZ = p[1];
+    }
+    const out = [];
+    for (const road of roadList) {
+      const pad = road.half + margin + 1e-9;
+      for (let i = 0; i + 1 < road.points.length; i++) {
+        const p0 = road.points[i], p1 = road.points[i + 1];
+        // Exact prefilter: bbox distance lower-bounds true distance.
+        if (Math.min(p0[0], p1[0]) - pad > maxX || Math.max(p0[0], p1[0]) + pad < minX ||
+            Math.min(p0[1], p1[1]) - pad > maxZ || Math.max(p0[1], p1[1]) + pad < minZ) continue;
+        const depth = road.half + margin - ringDistanceToSegment(r, p0, p1);
+        if (depth > 1e-6) out.push({ road, p0, p1, depth });
+      }
+    }
+    out.sort((a, b) => b.depth - a.depth);
+    return out;
+  };
+
+  const initial = violationsOf(ring);
+  if (initial.length) {
+    result.violatingRects = 1;
+    bumpType(initial[0].road.type).violatingRects++;
+  }
+
+  let pieces = [ring];
+  for (let iter = 0; iter < iterations; iter++) {
+    const next = [];
+    let any = false;
+    for (const piece of pieces) {
+      const viols = violationsOf(piece);
+      if (!viols.length) { next.push(piece); continue; }
+      any = true;
+      const v = viols[0];
+      const type = v.road.type;
+      const quad = corridorQuadExtended(v.p0, v.p1, v.road.half + margin);
+      const subs = quad ? subtractConvex(piece, quad) : [];
+      if (!subs.length) {
+        result.dropped++;
+        result.droppedByCause.area++;
+        bumpType(type).droppedPieces++;
+        continue;
+      }
+      for (const sub of subs) {
+        const a = absArea(sub);
+        if (a < minArea) { result.dropped++; result.droppedByCause.area++; bumpType(type).droppedPieces++; continue; }
+        if (a < minFrac * origArea) { result.dropped++; result.droppedByCause.fraction++; bumpType(type).droppedPieces++; continue; }
+        next.push(sub);
+      }
+    }
+    pieces = next;
+    if (pieces.length > pieceCap) {
+      const scored = pieces.map((p) => {
+        const vs = violationsOf(p);
+        return { p, type: vs.length ? vs[0].road.type : null, area: absArea(p) };
+      });
+      scored.sort((a, b) => b.area - a.area);
+      for (let i = pieceCap; i < scored.length; i++) {
+        result.dropped++;
+        result.droppedByCause.cap++;
+        if (scored[i].type) bumpType(scored[i].type).droppedPieces++;
+      }
+      pieces = scored.slice(0, pieceCap).map((s) => s.p);
+    }
+    if (!any) break;
+  }
+
+  for (const piece of pieces) {
+    const vs = violationsOf(piece);
+    if (vs.length) {
+      // Still violating after the iteration cap: dropped, never returned.
+      result.dropped++;
+      result.droppedByCause.iteration++;
+      bumpType(vs[0].road.type).droppedPieces++;
+      continue;
+    }
+    // Final OBB conversion, re-checked: the OBB can overhang the corridor
+    // even when the clipped polygon does not. Shrink it outside the corridor
+    // (guaranteed termination) or drop it.
+    let obb = minAreaOBB(piece);
+    if (!obb) continue;
+    for (let tries = 0; tries < 4 && obb; tries++) {
+      const ovs = violationsOf(obbPoly(obb));
+      if (!ovs.length) break;
+      const ov = ovs[0];
+      const quad = corridorQuadExtended(ov.p0, ov.p1, ov.road.half + margin);
+      obb = quad ? shrinkRectOutside(obb, quad, minArea) : null;
+    }
+    if (!obb) {
+      result.dropped++;
+      result.droppedByCause.recheck++;
+      continue;
+    }
+    result.pieces.push({
+      x: obb.cx,
+      z: obb.cz,
+      w: obb.w,
+      d: obb.d,
+      yaw: Math.atan2(-obb.uz, obb.ux),
+    });
+  }
+  result.pieces.sort((a, b) => r6(a.x) - r6(b.x) || r6(a.z) - r6(b.z) || r6(a.w) - r6(b.w) || r6(a.d) - r6(b.d));
+  const sortedTypes = {};
+  for (const key of Object.keys(result.byRoadType).sort()) sortedTypes[key] = result.byRoadType[key];
+  result.byRoadType = sortedTypes;
+  return result;
+}
+
+module.exports = { decomposeFootprint, clearancePieces, unionCoverageGrid, fnv1a32 };
+
