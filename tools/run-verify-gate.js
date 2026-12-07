@@ -21,7 +21,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const process = require('node:process');
+const { spawnSync } = require('node:child_process');
 const { verify } = require('../toolkit/lib/verify.js');
+
+// Children run from the repo root regardless of the caller's cwd.
+const ROOT = path.join(__dirname, '..');
 
 const BUILDS = {
   ampang: { dir: path.join('builds', 'ampang'), deploy: 'node toolkit/index.js deploy mods/ampang builds/ampang --map ampang' },
@@ -54,6 +58,13 @@ const ROWS = [
   { build: 'putrajaya_test', label: 'boot', opts: { scenario: 'boot', mapName: 'putrajaya_test' }, requireScreenshots: true },
   { build: 'putrajaya_test', label: 'walk', opts: { scenario: 'walk', mapName: 'putrajaya_test' }, requireScreenshots: true },
   { build: 'putrajaya_test', label: 'drive', opts: { scenario: 'drive', mapName: 'putrajaya_test' }, requireScreenshots: true },
+  // Offline check chain (kind 'check'): each row spawns a house check script as
+  // an argv array and parses its LAST stdout line as JSON. A printed PASS with no
+  // parseable verdict is not a pass, and exit code alone is never the verdict.
+  { id: 'check/putrajaya-world', kind: 'check', cmd: ['tools/check-putrajaya-world.js'], expectJson: (j) => j.ok === true, timeoutMs: 300000 },
+  { id: 'check/viewer', kind: 'check', cmd: ['tools/check-viewer.js'], expectJson: (j) => j.ok === true, timeoutMs: 300000 },
+  { id: 'check/bake-final-pin', kind: 'check', cmd: ['tools/check-bake-extract.js', '--final-pin'], expectJson: (j) => j.ok === true, timeoutMs: 300000 },
+  { id: 'check/spawn-road', kind: 'check', cmd: ['tools/check-spawn-road.js'], expectJson: (j) => j.ok === true, timeoutMs: 120000 },
 ];
 
 // The stable row id: the audit contract and the --only match string. Check
@@ -142,6 +153,40 @@ async function runServeContract(dir) {
   }
 }
 
+// A `kind: 'check'` row runs a house check script as an argv array (never a
+// shell string: no interpolation of paths or ports into a command line) from
+// the repo root, and reads the LAST stdout line as its JSON verdict. The exit
+// code alone is not proof: a script that prints a FAIL document but exits 0
+// (or vice versa) must not pass.
+function runCheckRow(row) {
+  const started = Date.now();
+  // Control-character-stripped tail: child output is untrusted text and goes
+  // into the gate log (T-18-02).
+  const tail = (s) => String(s === undefined || s === null ? '' : s).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(-400);
+  const r = spawnSync(process.execPath, row.cmd, { cwd: ROOT, encoding: 'utf8', timeout: row.timeoutMs || 300000 });
+  const durationMs = Date.now() - started;
+  const exitCode = r.status;
+  if (r.error) {
+    return { verdict: 'FAIL', exitCode, failedReason: `spawn error: ${tail(r.error.message)}`, durationMs };
+  }
+  const stdout = r.stdout || '';
+  const stderr = r.stderr || '';
+  const lastLine = stdout.trim().split(/\r?\n/).pop() || '';
+  let json;
+  try {
+    json = JSON.parse(lastLine);
+  } catch (e) {
+    return { verdict: 'FAIL', exitCode, failedReason: `last stdout line is not JSON (${tail(e.message)}); stdout tail: ${tail(stdout)}; stderr tail: ${tail(stderr)}`, durationMs };
+  }
+  let expected = false;
+  try { expected = row.expectJson(json) === true; } catch { expected = false; }
+  const verdict = exitCode === 0 && expected ? 'PASS' : 'FAIL';
+  const failedReason = verdict === 'PASS'
+    ? null
+    : `exit ${exitCode}, expectJson ${expected ? 'true' : 'false'}, script verdict ${JSON.stringify(json && json.verdict)}, failures ${tail(JSON.stringify(json && json.failures))}`;
+  return { verdict, exitCode, failedReason, durationMs };
+}
+
 (async () => {
   // --list-rows is the row-id contract and must work with nothing deployed
   // (it is read before the build-existence check on purpose).
@@ -180,7 +225,9 @@ async function runServeContract(dir) {
     const dir = row.build === 'serve-contract' ? BUILDS.ampang.dir : row.build ? BUILDS[row.build].dir : null;
     console.error(`[gate] ${id} …`);
     const t0 = Date.now();
-    const r = row.serve
+    const r = row.kind === 'check'
+      ? runCheckRow(row)
+      : row.serve
       ? await runServeContract(dir)
       : await (async () => {
           const v = await verify(dir, row.opts);
@@ -208,17 +255,21 @@ async function runServeContract(dir) {
           if (!failedMarkers.length && verdict !== 'PASS') failedMarkers.push('(no marker named; see errors)');
           return { verdict, failedMarkers, errors, screenshots, durationMs: v.durationMs ?? Date.now() - t0 };
         })();
-    results.push({
-      id,
-      ...(row.build ? { build: row.build, scenario: row.label } : {}),
-      verdict: r.verdict,
-      failedMarkers: r.failedMarkers,
-      ...(r.errors && r.errors.length ? { errors: r.errors } : {}),
-      ...(r.screenshots ? { screenshots: r.screenshots } : {}),
-      ...(row.control ? { control: true } : {}),
-      durationMs: r.durationMs,
-    });
-    console.error(`[gate] ${id} → ${r.verdict}${r.failedMarkers.length ? ` (${r.failedMarkers.join(', ')})` : ''}`);
+    if (row.kind === 'check') {
+      results.push({ id, kind: 'check', verdict: r.verdict, exitCode: r.exitCode, failedReason: r.failedReason || null, durationMs: r.durationMs });
+    } else {
+      results.push({
+        id,
+        ...(row.build ? { build: row.build, scenario: row.label } : {}),
+        verdict: r.verdict,
+        failedMarkers: r.failedMarkers,
+        ...(r.errors && r.errors.length ? { errors: r.errors } : {}),
+        ...(r.screenshots ? { screenshots: r.screenshots } : {}),
+        ...(row.control ? { control: true } : {}),
+        durationMs: r.durationMs,
+      });
+    }
+    console.error(`[gate] ${id} → ${r.verdict}${r.failedMarkers && r.failedMarkers.length ? ` (${r.failedMarkers.join(', ')})` : r.failedReason ? ` (${r.failedReason.slice(0, 160)})` : ''}`);
   }
 
   const gating = gatingFailures(results);
