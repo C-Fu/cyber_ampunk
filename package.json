@@ -14,6 +14,7 @@
     "check:putrajaya-world": "node tools/check-putrajaya-world.js",
     "check:spawn-road": "node tools/check-spawn-road.js",
     "check:wrong-tree": "node tools/check-wrong-tree-binding.js",
+    "check:parity": "node tools/check-parity.js",
     "check:geo": "node tools/check-geo-module.js",
     "check:bake": "node tools/check-bake-extract.js --final-pin",
     "check:viewer": "node tools/check-viewer.js",

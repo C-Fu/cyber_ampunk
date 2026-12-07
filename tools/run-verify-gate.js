@@ -72,6 +72,8 @@ const ROWS = [
   { id: 'check/putrajaya-world-selfcheck', kind: 'check', cmd: ['tools/check-putrajaya-world.js', '--self-check'], expectJson: (j) => j.ok === true && j.caught.wrongTreeBinding === true && j.caught.emptyBuildings === true, timeoutMs: 300000 },
   { id: 'check/geo-mirror', kind: 'check', cmd: ['tools/check-geo-module.js', '--self-check'], expectJson: (j) => j.ok === true && j.detected.includes('mirrored-x') && j.detected.includes('mirrored-z'), timeoutMs: 120000 },
   { id: 'check/wrong-tree-binding', kind: 'check', cmd: ['tools/check-wrong-tree-binding.js'], expectJson: (j) => j.ok === true && j.markers.wrongTreeRejected === true && j.markers.rightTreeAccepted === true && j.markers.predicateNotVacuous === true, timeoutMs: 120000 },
+  // Parity (GATE-06): extract ≡ viewer ≡ game map over the single active pin.
+  { id: 'check/parity', kind: 'check', cmd: ['tools/check-parity.js'], expectJson: (j) => j.ok === true, timeoutMs: 300000 },
 ];
 
 // The stable row id: the audit contract and the --only match string. Check
