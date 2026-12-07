@@ -65,11 +65,13 @@
 //                     (PENDING-EVIDENCE only for Visual/Perf while 17-04 has
 //                     not recorded runtime verdicts) and the merged-prism rule
 // Usage: node tools/check-putrajaya-world.js [--self-check]
-//   --self-check runs the same section predicates against eight in-memory
+//   --self-check runs the same section predicates against ten in-memory
 //   mutations (non-square texture bounds, map name metro on the putrajaya tree,
 //   spawn position +50 m, duplicated third shell card, filler row shifted onto
 //   a road centreline, filler row removed, filler height +5 m, largest-coverage
-//   buildings shrunk to 10%) and exits 0 only if each is caught by its section
+//   buildings shrunk to 10%, putrajaya map body under the metro tree rejected
+//   by the real servedMapNameMatches predicate, empty fillers failing the
+//   buildings section) and exits 0 only if each is caught by its section
 //   while the unmutated control passes.
 // Exit codes: 0 pass, 1 a check failed, 2 harness error.
 const fs = require('node:fs');
@@ -1107,6 +1109,27 @@ async function main() {
       const errs = coverageErrors(mut, fake, pin.features, pin.origin);
       out.controls.coverageShrink = clean.length === 0;
       out.caught.coverageShrink = errs.some((m) => /^coverage aggregate .* < 95%/.test(m)) && !errs.some((m) => /lowCoverage/.test(m));
+    }
+    {
+      // Phase 18 fixture: the REAL servedMapNameMatches predicate (the one the
+      // select row gates on) must reject a putrajaya map body served under the
+      // metro tree while accepting the metro body at the metro path. A
+      // reimplementation here would prove nothing about the gate.
+      const { servedMapNameMatches } = require('../toolkit/lib/verify.js');
+      out.controls.wrongTreeBinding =
+        servedMapNameMatches('metro', 'metro', null, '/maps/metro/map.json') === true &&
+        servedMapNameMatches('putrajaya_test', 'putrajaya_test', null, '/maps/putrajaya_test/map.json') === true;
+      out.caught.wrongTreeBinding = servedMapNameMatches('putrajaya_test', 'metro', null, '/maps/metro/map.json') === false;
+    }
+    {
+      // Phase 18 fixture: an empty filler carrier must fail the buildings
+      // section with a count/rows message (never a vague crash).
+      const clean = buildingsErrors(map, sidecar, graph, pin.features, pin.origin);
+      const mut = JSON.parse(JSON.stringify(map));
+      mut.fillers = [];
+      const errs = buildingsErrors(mut, sidecar, graph, pin.features, pin.origin);
+      out.controls.emptyBuildings = clean.length === 0;
+      out.caught.emptyBuildings = errs.some((m) => /^buildings: .*(rows|fillers)/.test(m));
     }
     out.ok = Object.values(out.caught).every(Boolean) && Object.values(out.controls).every(Boolean);
     out.verdict = out.ok ? 'PASS' : 'FAIL';

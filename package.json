@@ -13,6 +13,7 @@
     "check:minimap-landmarks": "node tools/check-minimap-landmarks.js",
     "check:putrajaya-world": "node tools/check-putrajaya-world.js",
     "check:spawn-road": "node tools/check-spawn-road.js",
+    "check:wrong-tree": "node tools/check-wrong-tree-binding.js",
     "check:geo": "node tools/check-geo-module.js",
     "check:bake": "node tools/check-bake-extract.js --final-pin",
     "check:viewer": "node tools/check-viewer.js",

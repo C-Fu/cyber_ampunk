@@ -65,6 +65,13 @@ const ROWS = [
   { id: 'check/viewer', kind: 'check', cmd: ['tools/check-viewer.js'], expectJson: (j) => j.ok === true, timeoutMs: 300000 },
   { id: 'check/bake-final-pin', kind: 'check', cmd: ['tools/check-bake-extract.js', '--final-pin'], expectJson: (j) => j.ok === true, timeoutMs: 300000 },
   { id: 'check/spawn-road', kind: 'check', cmd: ['tools/check-spawn-road.js'], expectJson: (j) => j.ok === true, timeoutMs: 120000 },
+  // Phase 18 negative-fixture rows (GATE-02): each asserts the EXPECTED-FAIL
+  // verdict of its mutation, never merely that the script runs. The map-name
+  // predicate is the real one; the putrajaya body under the metro tree must be
+  // rejected, and the mirror row requires BOTH axes to be detected.
+  { id: 'check/putrajaya-world-selfcheck', kind: 'check', cmd: ['tools/check-putrajaya-world.js', '--self-check'], expectJson: (j) => j.ok === true && j.caught.wrongTreeBinding === true && j.caught.emptyBuildings === true, timeoutMs: 300000 },
+  { id: 'check/geo-mirror', kind: 'check', cmd: ['tools/check-geo-module.js', '--self-check'], expectJson: (j) => j.ok === true && j.detected.includes('mirrored-x') && j.detected.includes('mirrored-z'), timeoutMs: 120000 },
+  { id: 'check/wrong-tree-binding', kind: 'check', cmd: ['tools/check-wrong-tree-binding.js'], expectJson: (j) => j.ok === true && j.markers.wrongTreeRejected === true && j.markers.rightTreeAccepted === true && j.markers.predicateNotVacuous === true, timeoutMs: 120000 },
 ];
 
 // The stable row id: the audit contract and the --only match string. Check
