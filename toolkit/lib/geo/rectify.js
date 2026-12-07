@@ -592,7 +592,10 @@ function shrinkRectOutside(obb, quad, minArea) {
 // re-checks each converted OBB against the corridor it was clipped from, and
 // caps survivors at pieceCap (largest first). Bridges are exempt and counted.
 function clearancePieces(poly, roads, opts = {}) {
-  const { margin = 0.6, pieceCap = 8, minArea = 4, minFrac = 0.25, iterations = 10 } = opts;
+  // minFrac is retained in the result shape for sidecar compatibility but the
+  // fraction drop rule was removed 2026-12-07 by user decision (it discarded
+  // real building area); only minArea drops remain.
+  const { margin = 0.6, pieceCap = 8, minArea = 4, iterations = 10 } = opts;
   const result = {
     pieces: [],
     dropped: 0,
@@ -689,7 +692,6 @@ function clearancePieces(poly, roads, opts = {}) {
       for (const sub of subs) {
         const a = absArea(sub);
         if (a < minArea) { result.dropped++; result.droppedByCause.area++; bumpType(type).droppedPieces++; continue; }
-        if (a < minFrac * origArea) { result.dropped++; result.droppedByCause.fraction++; bumpType(type).droppedPieces++; continue; }
         next.push(sub);
       }
     }

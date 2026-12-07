@@ -214,18 +214,21 @@ test('clearance: rect straddling avenue keeps two halves', () => {
   assert.strictEqual(r.dropped, 0);
 });
 
-test('clearance: 40x40 rect on avenue drops both halves as fraction', () => {
+test('clearance: 40x40 rect on avenue keeps both halves (fraction rule removed)', () => {
+  // 9.4x40 = 376 m2 per half (23.5% of the original 1600 m2): above minArea 4,
+  // below the retired 25% fraction rule - kept by the 2026-12-07 amendment.
   const r = clearancePieces(fixtures.rect(0, 0, 40, 40), [fixtures.roadCorridor.avenue]);
-  assert.strictEqual(r.pieces.length, 0);
-  assert.strictEqual(r.dropped, 2);
-  assert.strictEqual(r.droppedByCause.fraction, 2);
+  assert.strictEqual(r.pieces.length, 2);
+  for (const p of r.pieces) assert.ok(Math.abs(p.w * p.d - 376) < 0.5, `piece area ${p.w * p.d}`);
+  assert.strictEqual(r.dropped, 0);
+  assert.strictEqual(r.droppedByCause.fraction, 0);
 });
 
 test('clearance: rect fully inside corridor is dropped', () => {
   const r = clearancePieces(fixtures.rect(0, 0, 3, 3), [fixtures.roadCorridor.avenue]);
   assert.strictEqual(r.pieces.length, 0);
   assert.ok(r.dropped >= 1);
-  assert.ok(r.droppedByCause.area + r.droppedByCause.fraction >= 1);
+  assert.ok(r.droppedByCause.area >= 1);
 });
 
 test('clearance: bridge edge is exempt and counted', () => {

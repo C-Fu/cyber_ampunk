@@ -195,3 +195,8 @@ None - no external service configuration required.
 
 - Files exist: toolkit/lib/geo/rectify.js, toolkit/test/buildings.test.js, toolkit/test/fixtures/buildings.js
 - Commits exist: 4d8a727, 2ad57df, 3ee7738
+
+## Amendment (2026-12-07, user-approved)
+
+- The clearance fraction drop rule (<25% of original) was removed after this probe measured 93.86% post-clearance coverage vs the locked >=95% bar. Only the <4 m2 drop remains (`droppedByCause.fraction` stays 0 for sidecar shape compatibility).
+- Re-measured with the amended rule on the same active pin: **96.78%** union coverage (0.5 m grid, area-weighted), 923 rects, 102 violating rects, 1028 kept / 65 dropped pieces (area 39, cap 18, recheck 7, iteration 1), 14 buildings below 85% (2 at zero, recorded honestly), 0 fraction drops. Fixture '40x40 rect on avenue' now asserts both halves are kept.
