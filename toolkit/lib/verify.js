@@ -25,6 +25,10 @@ const { chromium } = require('playwright-core');
 // fixed expectation, never a self-comparison against the tree's own map.json).
 const { WORLDS } = require('./worlds.js');
 
+// Repo root for paths that must not depend on the caller's CWD (the overlay /
+// generation-record identity cross-check in the drive-stop scenario).
+const REPO = path.join(__dirname, '..', '..');
+
 // The ONE predicate behind every `mapNameMatches` marker (VER-02, D-17). It used to exist as
 // three copies - one of them dead, one referencing a name out of scope - so an edit to one
 // could silently diverge from the others.
@@ -1107,8 +1111,8 @@ function loadDriveStopTarget(dir, world) {
   };
   if (world === 'putrajaya_test') {
     try {
-      const overlay = JSON.parse(fs.readFileSync(path.join('mods', 'putrajaya_test', 'overlay', 'maps', 'putrajaya_test', 'map.json'), 'utf8'));
-      const rec = JSON.parse(fs.readFileSync(path.join('mods', 'putrajaya_test', 'overlay', 'generation-record.json'), 'utf8'));
+      const overlay = JSON.parse(fs.readFileSync(path.join(REPO, 'mods', 'putrajaya_test', 'overlay', 'maps', 'putrajaya_test', 'map.json'), 'utf8'));
+      const rec = JSON.parse(fs.readFileSync(path.join(REPO, 'mods', 'putrajaya_test', 'overlay', 'generation-record.json'), 'utf8'));
       const oRows = fillerRows(overlay.fillers);
       const oSpawn = rec.spawn && Array.isArray(rec.spawn.position) ? rec.spawn.position.slice(0, 2) : null;
       const oTarget = oRows.length && oSpawn ? nearestFillerRow(oRows, oSpawn) : null;
@@ -1151,7 +1155,8 @@ async function runDriveStopScenario(page, servePort, dir, opts, collector, start
     minDistM: null,
     finalSpeedKmh: null,
     fPresses: 0,
-    fPressesAfterHud: 0,
+    fPressesObserved: null,
+    fPressesAfterHud: null,
     steerSign: null,
     steerCalibration: null,
     steerDeadbandDeg: STEER_DEADBAND_DEG,
@@ -1184,6 +1189,9 @@ async function runDriveStopScenario(page, servePort, dir, opts, collector, start
   }
   markers.targetLoaded = true;
   probe.target = loaded.identity;
+  // WR-06: the overlay/deploy identity cross-check gates the verdict, not just
+  // recorded -- a stale deploy must not silently aim at another row.
+  markers.overlayAgrees = world !== 'putrajaya_test' || !!(loaded.identity.overlay && loaded.identity.overlay.agrees);
   const T = loaded.target;
   const envelopeOk = Math.abs(T.distanceM - TARGET_DISTANCE_M) <= TARGET_DISTANCE_TOL_M;
   markers.targetDistanceEnvelope = envelopeOk;
@@ -1256,13 +1264,31 @@ async function runDriveStopScenario(page, servePort, dir, opts, collector, start
   let hud = await inCarState();
   probe.hud.existsAtEntry = hud.exists;
   probe.hud.visibleAtEntry = hud.visible;
+  // WR-05: instrument the REAL F keydowns the page receives (capture phase)
+  // and whether the HUD was visible at that instant. A local counter guarded
+  // by the loop condition can never fail; this one can.
+  await page.evaluate(() => {
+    window.__fPressProbe = { total: 0, whileVisible: 0 };
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'f' && e.key !== 'F') return;
+      window.__fPressProbe.total += 1;
+      const el = document.querySelector('.drive-hud__speed');
+      const root = el && el.closest('.drive-hud');
+      if (document.body.classList.contains('is-driving') || (root && root.classList.contains('is-visible'))) window.__fPressProbe.whileVisible += 1;
+    }, true);
+  }).catch(() => {});
   for (let i = 0; i < 10 && !hud.visible; i++) {
-    if (hud.exists && hud.visible) { probe.fPressesAfterHud += 1; break; }
+    // Re-read immediately before pressing: the state can change between presses.
+    hud = await inCarState();
+    if (hud.visible) break;
     await page.keyboard.press('f');
     probe.fPresses += 1;
     await page.waitForTimeout(1500);
     hud = await inCarState();
   }
+  const fProbe = await page.evaluate(() => window.__fPressProbe || null).catch(() => null);
+  probe.fPressesObserved = fProbe ? fProbe.total : null;
+  probe.fPressesAfterHud = fProbe ? fProbe.whileVisible : null;
   markers.inCar = hud.visible === true;
   if (!markers.inCar) {
     errors.push(`car never entered: drive HUD never visible after ${probe.fPresses} F presses (element exists: ${hud.exists})`);
@@ -1441,6 +1467,22 @@ async function runDriveStopScenario(page, servePort, dir, opts, collector, start
   probe.stopWindowKmh = stopWindow;
   probe.stopKmh = stopWindow.length ? [...stopWindow].sort((a, b) => a - b)[Math.floor(stopWindow.length / 2)] : null;
 
+  // Two-run stability gate (17-DRIVE-STOP.md): |stop1 - stop2| / max(stop1,
+  // stop2, 0.1) <= 0.20 against the recorded first run, when that artifact
+  // exists. A single run cannot compare with itself, so the check is recorded
+  // as not-checked rather than silently passed.
+  let stability = null;
+  try {
+    const prior = JSON.parse(fs.readFileSync(path.join(outDir, 'probe-run1.json'), 'utf8'));
+    const a = Number(prior.stopKmh);
+    const b = Number(probe.stopKmh);
+    if (Number.isFinite(a) && Number.isFinite(b)) {
+      const delta = Math.abs(a - b) / Math.max(a, b, 0.1);
+      stability = { checked: true, priorStopKmh: a, stopKmh: b, delta: round2(delta), limit: 0.2, pass: delta <= 0.2 };
+    }
+  } catch { /* no prior run artifact */ }
+  probe.twoRunStability = stability || { checked: false, reason: 'no probe-run1.json stop reading' };
+
   const finalS = await sample();
   probe.finalSpeedKmh = finalS && finalS.speedKmh !== null ? finalS.speedKmh : null;
   const stopPath = path.join(outDir, 'stop.png');
@@ -1457,6 +1499,14 @@ async function runDriveStopScenario(page, servePort, dir, opts, collector, start
 
   markers.hudNumericObserved = probe.hud.numericObserved === true;
   markers.fPressesAfterHudZero = probe.fPressesAfterHud === 0;
+  // WR-04: the verdict gates on the locked stop reading and the final speed,
+  // not only on the two-sample collapse that set them.
+  markers.stopReadingLow = probe.stopKmh !== null && probe.thresholds.stopKmh !== null && probe.stopKmh <= probe.thresholds.stopKmh;
+  markers.finalSpeedLow = probe.finalSpeedKmh !== null && probe.thresholds.stopKmh !== null && probe.finalSpeedKmh <= probe.thresholds.stopKmh;
+  const settleTail = settleClean.slice(-2);
+  markers.sustainedStop = settleTail.length === 2 && settleTail.every((v) => v <= probe.thresholds.stopKmh);
+  markers.noPageErrors = collector.pageErrors.length === 0;
+  if (probe.twoRunStability.checked) markers.twoRunStable = probe.twoRunStability.pass;
   markers.approached = peak !== null && peak >= APPROACH_KMH;
   markers.closedDistance = probe.minDistM !== null && probe.minDistM <= 60;
   markers.speedCollapsed = stopDetected;
