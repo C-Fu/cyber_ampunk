@@ -130,7 +130,7 @@ Plans:
 | 14. Bake Spikes, Pinned Extract & Shared Geo Module | 5/5 | Complete   | 2026-12-06 |
 | 15. Offline MapLibre Viewer | 5/5 | Complete   | 2026-12-06 |
 | 16. Generator Roads, Spawn & Three-World Routing | 5/5 | Complete   | 2026-12-07 |
-| 17. Building Fillers & Parameterization Proof | 0/0 | Not started | - |
+| 17. Building Fillers & Parameterization Proof | 5/5 | Complete   | 2026-12-07 |
 | 18. Three-World Gate & Perf Proof | 0/0 | Not started | - |
 
 ## Next
