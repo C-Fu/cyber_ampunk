@@ -42,15 +42,31 @@ function numOr(v, fallback) {
 // Default pin provenance (the single pin-path literal in this file): the
 // active pointer names the pin whose manifest carries the origin. Used when
 // buildGraph is called without an explicit origin, and by the verb wiring.
-function loadActivePin() {
-  const activePath = path.join(REPO, ACTIVE_JSON_REL);
-  const active = JSON.parse(fs.readFileSync(activePath, 'utf8'));
+// The argument is an extract root's active.json path or a pin dir itself
+// (manifest.json + features.geojson), so generate-world --pin can aim the
+// generator at an arbitrary contained pin while the default call keeps the
+// exact active-pointer behavior and sidecar path.
+function loadActivePin(activePath = path.join(REPO, ACTIVE_JSON_REL)) {
+  const sourceAbs = path.resolve(activePath);
+  if (fs.existsSync(path.join(sourceAbs, 'manifest.json'))) {
+    // Pin dir given directly: no active.json pointer is involved.
+    const manifest = JSON.parse(fs.readFileSync(path.join(sourceAbs, 'manifest.json'), 'utf8'));
+    return {
+      activeJsonPath: null,
+      pinDir: relPosix(sourceAbs),
+      pinDirAbs: sourceAbs,
+      manifest,
+    };
+  }
+  const active = JSON.parse(fs.readFileSync(sourceAbs, 'utf8'));
   const pinName = active && typeof active.pin === 'string' ? active.pin : '';
   if (!pinName) throw new Error('active pin pointer has no pin name');
-  const pinDirAbs = path.join(path.dirname(activePath), pinName);
+  const pinDirAbs = path.join(path.dirname(sourceAbs), pinName);
+  // A pointer must never smuggle a pin dir outside the repo (T-17-09).
+  if (!insideRepo(pinDirAbs)) throw new Error(`active pin pointer escapes the repo: ${pinName}`);
   const manifest = JSON.parse(fs.readFileSync(path.join(pinDirAbs, 'manifest.json'), 'utf8'));
   return {
-    activeJsonPath: ACTIVE_JSON_REL,
+    activeJsonPath: relPosix(sourceAbs),
     pinDir: relPosix(pinDirAbs),
     pinDirAbs,
     manifest,
@@ -938,13 +954,29 @@ async function generateWorld(flags, pos) {
     return fail('args', `--out sidecar path must resolve inside the repo: ${outRaw}`);
   }
 
-  // Feature source is ALWAYS the active pin (both flag modes); --from-pin
-  // only switches origin/bbox defaults to the pin manifest.
+  // Feature source is the active pin by default, or an explicit contained
+  // --pin source (extract root with active.json, or a pin dir with
+  // manifest.json + features.geojson) resolved and containment-checked
+  // before any pin read (T-17-09). --from-pin only switches origin/bbox
+  // defaults to the pin manifest.
+  let pinSource = null;
+  if (f.pin !== undefined) {
+    const pinRootAbs = path.resolve(String(f.pin));
+    if (!insideRepo(pinRootAbs)) return fail('args', `--pin must resolve inside the repo: ${f.pin}`);
+    if (fs.existsSync(path.join(pinRootAbs, 'active.json'))) {
+      pinSource = path.join(pinRootAbs, 'active.json');
+      if (!insideRepo(pinSource)) return fail('args', `--pin active.json must resolve inside the repo: ${f.pin}`);
+    } else if (fs.existsSync(path.join(pinRootAbs, 'manifest.json')) && fs.existsSync(path.join(pinRootAbs, 'features.geojson'))) {
+      pinSource = pinRootAbs;
+    } else {
+      return fail('args', '--pin must point at an extract root with active.json or a pin dir with manifest.json + features.geojson');
+    }
+  }
   let pin;
   let features;
   let clippedRoadFeatures;
   try {
-    pin = loadActivePin();
+    pin = pinSource ? loadActivePin(pinSource) : loadActivePin();
     const fc = JSON.parse(fs.readFileSync(path.join(pin.pinDirAbs, 'features.geojson'), 'utf8'));
     features = fc && typeof fc === 'object' && Array.isArray(fc.features) ? fc.features : fc;
     if (!Array.isArray(features) || features.length === 0 || features.length > 1000000) {

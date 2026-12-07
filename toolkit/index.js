@@ -13,6 +13,9 @@ const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'
 // the positional list (WR-01: `deploy mods/ampang --map metro` must never read
 // 'metro' as the build dir). Every other `--flag` is a boolean.
 const FLAGS_WITH_VALUE = new Set(['--port', '--host', '--map', '--scenario', '--map-name', '--from', '--settle', '--only', '--mod', '--build-dir', '--seconds', '--ceiling',
+  // generate-world (GEN-07): --pin takes a contained pin source path; the
+  // pin-defaults flag (--from-pin) stays BOOLEAN and must never join this set.
+  '--pin',
   // forma-build (TOOL-02): every verb flag that consumes a following token is listed
   // here, so `--out builds/x` can never be read as the <script> positional (T-12-01).
   '--out', '--name', '--lod1', '--mode', '--matid', '--validator-bin', '--entries',
