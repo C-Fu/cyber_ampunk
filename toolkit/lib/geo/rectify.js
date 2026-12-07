@@ -8,6 +8,19 @@
 // deterministic function of the inputs.
 const { widthForClass } = require('./widths.js');
 
+// Adversarial-input caps (T-17-01): pin data is untrusted, so ring/hole sizes,
+// OBB hull work, hole-split slabs and the coverage raster are bounded with
+// recorded reasons instead of letting a crafted pin hang generation. The
+// active pin's real maxima sit far below every cap (76-vertex outer ring,
+// 0 holes, 3.8e6 raster work per part), so none of them can change its output.
+const MAX_RING_VERTS = 4096;
+const MAX_HOLES = 256;
+const MAX_HOLE_VERTS = 16384;
+const MAX_HOLE_SPLIT_PIECES = 64;
+const MAX_OBB_HULL = 512;
+const MAX_COVERAGE_CELLS = 4000000;
+const MAX_COVERAGE_WORK = 200000000;
+
 // Round to 1e-6 for stable emitted values (and -0 normalized to 0).
 function r6(v) {
   const r = Math.round(v * 1e6) / 1e6;
@@ -115,9 +128,27 @@ function convexHull(points) {
 // Minimum-area oriented bounding box via rotating calipers over hull edges.
 // Returns {cx, cz, w, d, ux, uz, vx, vz, area} with `u` the axis carrying `w`
 // and `v = (-uz, ux)` carrying `d`; null for degenerate (collinear) hulls.
+// Hulls above MAX_OBB_HULL use the axis-aligned box instead (O(h) instead of
+// O(h^2)) and carry `capped: <hull length>` so callers can count the fallback:
+// adversarial rings must cost bounded time, never a hang (T-17-01).
 function minAreaOBB(points) {
   const hull = convexHull(points);
   if (hull.length < 3) return null;
+  if (hull.length > MAX_OBB_HULL) {
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const p of hull) {
+      if (p[0] < minX) minX = p[0];
+      if (p[0] > maxX) maxX = p[0];
+      if (p[1] < minZ) minZ = p[1];
+      if (p[1] > maxZ) maxZ = p[1];
+    }
+    const w = maxX - minX, d = maxZ - minZ;
+    if (!(w > 0) || !(d > 0)) return null;
+    return {
+      cx: (minX + maxX) / 2, cz: (minZ + maxZ) / 2, w, d,
+      ux: 1, uz: 0, vx: 0, vz: 1, area: w * d, capped: hull.length,
+    };
+  }
   let best = null;
   for (let i = 0; i < hull.length; i++) {
     const a = hull[i], b = hull[(i + 1) % hull.length];
@@ -216,8 +247,12 @@ function netCovered(rectPoly, outer, holes) {
 
 // Union coverage of rects over (outer minus holes) on a fixed cell grid:
 // a cell counts once however many rects cover it (never double-counts).
-// Returns the covered fraction in [0, 1].
-function unionCoverageGrid(rects, outer, holes = [], cell = 0.5) {
+// Returns the covered fraction in [0, 1]. The raster is capped (cells and
+// cells x ring vertices) so an adversarial ring cannot hang the caller: a
+// capped call returns 0 and increments `stats.capped` when a stats object is
+// given (honest recorded skip, never a silent zero). `stats.remaining` is an
+// optional shared work budget so a whole run is bounded, not just one call.
+function unionCoverageGrid(rects, outer, holes = [], cell = 0.5, stats = null) {
   if (!outer || outer.length < 3) return 0;
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (const p of outer) {
@@ -229,6 +264,15 @@ function unionCoverageGrid(rects, outer, holes = [], cell = 0.5) {
   if (!Number.isFinite(minX) || !Number.isFinite(maxX) || maxX <= minX || maxZ <= minZ) return 0;
   const cols = Math.max(1, Math.ceil((maxX - minX) / cell));
   const rows = Math.max(1, Math.ceil((maxZ - minZ) / cell));
+  let holeVerts = 0;
+  for (const h of holes) holeVerts += h.length;
+  const work = cols * rows * (outer.length + holeVerts);
+  if (cols * rows > MAX_COVERAGE_CELLS || work > MAX_COVERAGE_WORK ||
+      (stats && Number.isFinite(stats.remaining) && work > stats.remaining)) {
+    if (stats) stats.capped++;
+    return 0;
+  }
+  if (stats && Number.isFinite(stats.remaining)) stats.remaining -= work;
   const prepared = rects.map((r) => {
     const ux = Math.cos(r.yaw), uz = -Math.sin(r.yaw);
     return { x: r.x, z: r.z, hw: r.w / 2, hd: r.d / 2, ux, uz, vx: -uz, vz: ux };
@@ -269,10 +313,14 @@ function fnv1a32(str) {
 // Footprint -> rect decomposition. Largest piece first; emit when the OBB
 // overfill ratio is within maxOverfill or the cap is reached; otherwise split
 // at the median projection along the longer OBB axis (fallback: shorter axis)
-// requiring both children to carry >= balance of the parent area. The
-// iteration guard accepts the OBB instead of looping forever. Accepted rects
-// are hole-split against each hole's bbox; slabs whose OBB still overlaps a
-// hole ring are dropped and counted, so no emitted rect contains hole area.
+// requiring both children to carry >= balance of the parent area. When no
+// balanced split exists, an area-halving split is forced so the overfill rule
+// is still enforced (children under minArea are skipped and a piece that
+// cannot be split into anything usable is dropped, never emitted over the
+// rule). The iteration guard drops an overfill piece instead of accepting it,
+// and the entry caps bound what one iteration can cost. Accepted rects are
+// hole-split against each hole's bbox; slabs whose OBB still overlaps a hole
+// ring are dropped and counted, so no emitted rect contains hole area.
 function decomposeFootprint(outerRing, holes = [], opts = {}) {
   const { cap = 8, maxOverfill = 0.15, balance = 0.15, minArea = 4, iterationGuard = 10000 } = opts;
   const result = {
@@ -282,6 +330,11 @@ function decomposeFootprint(outerRing, holes = [], opts = {}) {
     holesExcluded: 0,
     holeDropped: 0,
     holeBboxConservative: 0,
+    holePiecesCapped: 0,
+    hullCapped: 0,
+    overfillForced: 0,
+    overfillDropped: 0,
+    overfillRequeued: 0,
     guardTripped: 0,
     capReached: false,
     iterations: 0,
@@ -291,15 +344,24 @@ function decomposeFootprint(outerRing, holes = [], opts = {}) {
     result.skipped = 'nonfinite';
     return result;
   }
+  if (outerRaw.length > MAX_RING_VERTS) {
+    result.skipped = 'vertexCap';
+    return result;
+  }
   const outer = cleanRing(outerRaw);
   const holeRings = [];
+  let holeVerts = 0;
   for (const h of holes || []) {
     const hr = openRing(h);
     if (!hr) {
       result.skipped = 'nonfinite';
       return result;
     }
-    if (hr.length >= 3) holeRings.push(hr);
+    if (hr.length >= 3) { holeVerts += hr.length; holeRings.push(hr); }
+  }
+  if (holeRings.length > MAX_HOLES || holeVerts > MAX_HOLE_VERTS) {
+    result.skipped = 'holeCap';
+    return result;
   }
   if (outer.length < 3) {
     result.skipped = 1;
@@ -319,7 +381,9 @@ function decomposeFootprint(outerRing, holes = [], opts = {}) {
   const excludedHoles = new Set();
 
   // Split one accepted rect OBB against every hole bbox; keep only slabs
-  // whose OBB does not overlap any hole ring.
+  // whose OBB does not overlap any hole ring. The slab list is capped per
+  // hole (largest kept) so many holes cannot explode the work; the drops are
+  // counted, and every kept slab is still hole-free.
   function holeSplit(rectPoly) {
     let pieces = [rectPoly];
     for (let hi = 0; hi < holeRings.length; hi++) {
@@ -337,6 +401,7 @@ function decomposeFootprint(outerRing, holes = [], opts = {}) {
           if (absArea(slab) < minArea) { result.skipped++; continue; }
           const sobb = minAreaOBB(slab);
           if (!sobb) { result.skipped++; continue; }
+          if (sobb.capped) result.hullCapped++;
           const sPoly = obbPoly(sobb);
           let hit = false;
           for (let hj = 0; hj < holeRings.length; hj++) {
@@ -347,11 +412,20 @@ function decomposeFootprint(outerRing, holes = [], opts = {}) {
         }
       }
       pieces = next;
+      if (pieces.length > MAX_HOLE_SPLIT_PIECES) {
+        pieces.sort((a, b) => absArea(b) - absArea(a));
+        result.holePiecesCapped += pieces.length - MAX_HOLE_SPLIT_PIECES;
+        pieces = pieces.slice(0, MAX_HOLE_SPLIT_PIECES);
+      }
     }
     return pieces;
   }
 
   // Accept one OBB: exclude holes, then emit each surviving slab under cap.
+  // A slab can overhang its footprint even when its parent OBB did not, so a
+  // slab over maxOverfill is re-queued for a split while there is room under
+  // the cap; with no room the cap is the recorded reason (the same rule as the
+  // main loop's slots check). Nothing over the rule is emitted unexcused.
   function emit(obb) {
     const poly = obbPoly(obb);
     for (let hi = 0; hi < holeRings.length; hi++) {
@@ -361,10 +435,21 @@ function decomposeFootprint(outerRing, holes = [], opts = {}) {
     for (const slab of slabs) {
       const sobb = minAreaOBB(slab);
       if (!sobb || sobb.area < minArea) continue;
+      if (sobb.capped) result.hullCapped++;
       if (result.rects.length >= cap) {
         result.capReached = true;
         result.cappedPieces++;
         continue;
+      }
+      const covered = netCovered(obbPoly(sobb), outer, holeRings);
+      const slabRatio = sobb.area > 0 ? (sobb.area - covered) / sobb.area : 1;
+      if (slabRatio > maxOverfill) {
+        if (result.rects.length + queue.length + 1 < cap) {
+          queue.push(slab);
+          result.overfillRequeued++;
+          continue;
+        }
+        result.capReached = true;
       }
       result.rects.push({
         x: sobb.cx,
@@ -372,9 +457,34 @@ function decomposeFootprint(outerRing, holes = [], opts = {}) {
         w: sobb.w,
         d: sobb.d,
         yaw: Math.atan2(-sobb.uz, sobb.ux),
-        covered: netCovered(obbPoly(sobb), outer, holeRings),
+        covered,
       });
     }
+  }
+
+  // Area-halving split along an OBB axis: binary-search the cut whose greater
+  // side holds half the piece area. Deterministic and bounded (40 clips), and
+  // each forced split halves the larger child, so forced splits terminate.
+  function halvingSplit(piece, obb) {
+    const ax = obb.w >= obb.d ? obb.ux : obb.vx;
+    const az = obb.w >= obb.d ? obb.uz : obb.vz;
+    const target = absArea(piece) / 2;
+    let lo = Infinity, hi = -Infinity;
+    for (const p of piece) {
+      const v = p[0] * ax + p[1] * az;
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    let p1 = null, p2 = null, a1 = 0, a2 = 0;
+    for (let it = 0; it < 40; it++) {
+      const cut = (lo + hi) / 2;
+      p1 = cleanRing(clipHalfPlane(piece, ax, az, cut, true));
+      p2 = cleanRing(clipHalfPlane(piece, ax, az, cut, false));
+      a1 = absArea(p1);
+      a2 = absArea(p2);
+      if (a1 > target) lo = cut; else hi = cut;
+    }
+    return { p1, p2, a1, a2 };
   }
 
   const queue = [outer];
@@ -391,6 +501,7 @@ function decomposeFootprint(outerRing, holes = [], opts = {}) {
     if (pieceArea < minArea) { result.skipped++; continue; }
     const obb = minAreaOBB(piece);
     if (!obb || obb.area < minArea) { result.skipped++; continue; }
+    if (obb.capped) result.hullCapped++;
     const covered = netCovered(obbPoly(obb), outer, holeRings);
     const ratio = obb.area > 0 ? (obb.area - covered) / obb.area : 1;
     if (!guard) {
@@ -402,6 +513,13 @@ function decomposeFootprint(outerRing, holes = [], opts = {}) {
     }
     const slots = cap - result.rects.length - queue.length;
     if (guard || ratio <= maxOverfill || slots <= 1) {
+      if (guard && ratio > maxOverfill) {
+        // The iteration guard is a hang bound, not an overfill excuse: never
+        // emit over the rule unless the cap is the recorded reason.
+        result.overfillDropped++;
+        result.skipped++;
+        continue;
+      }
       if (!guard && ratio > maxOverfill) result.capReached = true;
       emit(obb);
       continue;
@@ -423,12 +541,25 @@ function decomposeFootprint(outerRing, holes = [], opts = {}) {
       if (a1 < balance * pieceArea || a2 < balance * pieceArea) return;
       const o1 = minAreaOBB(p1), o2 = minAreaOBB(p2);
       if (!o1 || !o2) return;
+      if (o1.capped) result.hullCapped++;
+      if (o2.capped) result.hullCapped++;
       candidates.push({ p1, p2, overhang: (o1.area - a1) + (o2.area - a2), longer });
     };
     tryAxis(obb.ux, obb.uz, obb.w >= obb.d);
     tryAxis(obb.vx, obb.vz, obb.w < obb.d);
     if (!candidates.length) {
-      emit(obb);
+      // No balanced split exists: halve the area along the longer OBB axis
+      // instead of accepting the overfill. Children under minArea are skipped
+      // by the loop, so the overfill rule keeps hold; a piece that cannot be
+      // split into anything usable is dropped, never emitted over the rule.
+      const hs = halvingSplit(piece, obb);
+      if (hs && hs.a1 > 0 && hs.a2 > 0 && (hs.a1 >= minArea || hs.a2 >= minArea)) {
+        result.overfillForced++;
+        queue.push(hs.p1, hs.p2);
+        continue;
+      }
+      result.overfillDropped++;
+      result.skipped++;
       continue;
     }
     // Prefer the split whose children overhang their own area least; ties
@@ -588,13 +719,14 @@ function shrinkRectOutside(obb, quad, minArea) {
 
 // Rect polygon -> surviving rects after road-corridor clearance. Deepest
 // violation first; each iteration subtracts ONLY the deepest corridor quad
-// per piece, drops pieces under minArea or under minFrac of the original,
-// re-checks each converted OBB against the corridor it was clipped from, and
-// caps survivors at pieceCap (largest first). Bridges are exempt and counted.
+// per piece, drops pieces under minArea, re-checks each converted OBB against
+// the corridor it was clipped from, and caps survivors at pieceCap (largest
+// first). Bridges are exempt and counted once per edge (the distinct edge
+// indices are returned so callers can union them across rects).
 function clearancePieces(poly, roads, opts = {}) {
   // minFrac is retained in the result shape for sidecar compatibility but the
   // fraction drop rule was removed 2026-12-07 by user decision (it discarded
-  // real building area); only minArea drops remain.
+  // real building area); only minArea, recheck, iteration and cap drops remain.
   const { margin = 0.6, pieceCap = 8, minArea = 4, iterations = 10 } = opts;
   const result = {
     pieces: [],
@@ -602,16 +734,17 @@ function clearancePieces(poly, roads, opts = {}) {
     droppedByCause: { area: 0, fraction: 0, cap: 0, recheck: 0, iteration: 0 },
     byRoadType: {},
     bridgesExemptEdges: 0,
+    bridgesExemptEdgeIds: [],
     violatingRects: 0,
   };
   const input = openRing(poly);
   if (!input) return result;
   const ring = cleanRing(input);
   if (ring.length < 3) return result;
-  const origArea = absArea(ring);
 
   const roadList = [];
-  for (const edge of roads || []) {
+  for (let ei = 0; ei < (roads || []).length; ei++) {
+    const edge = roads[ei];
     if (!edge || !Array.isArray(edge.points)) continue;
     const pts = [];
     for (const p of edge.points) {
@@ -629,7 +762,7 @@ function clearancePieces(poly, roads, opts = {}) {
       for (let i = 0; i + 1 < pts.length && !near; i++) {
         if (ringDistanceToSegment(ring, pts[i], pts[i + 1]) <= width / 2 + margin + 1e-9) near = true;
       }
-      if (near) result.bridgesExemptEdges++;
+      if (near) { result.bridgesExemptEdges++; result.bridgesExemptEdgeIds.push(ei); }
       continue;
     }
     roadList.push({ points: pts, half: width / 2, type });

@@ -58,6 +58,32 @@ const roadCorridor = {
 // Ring with one non-finite vertex: must be dropped, never projected.
 const nanRing = [[0, 0], [NaN, 0], [10, 10], [0, 0]];
 
+// 400x400 outer ring with `n` disjoint 1x1 m square holes on a 19 m grid
+// (inside the ring). The pin has zero holes, so the hole-split cap is only
+// reachable synthetically.
+function manyHoles(n) {
+  const outer = [[-200, -200], [200, -200], [200, 200], [-200, 200], [-200, -200]];
+  const holes = [];
+  for (let i = 0; i < n; i++) {
+    const cx = -190 + (i % 20) * 19;
+    const cz = -190 + Math.floor(i / 20) * 19;
+    holes.push([[cx, cz], [cx + 1, cz], [cx + 1, cz + 1], [cx, cz + 1], [cx, cz]]);
+  }
+  return { outer, holes };
+}
+
+// Convex n-gon of radius r centred at (r, r): hull size equals n, so n above
+// the OBB hull cap exercises the axis-aligned fallback.
+function convexRing(n, r) {
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    pts.push([r + r * Math.cos(a), r + r * Math.sin(a)]);
+  }
+  pts.push(pts[0].slice());
+  return pts;
+}
+
 // Axis-aligned rectangle ring helper (game metres, closed).
 function rect(cx, cz, w, d) {
   const hw = w / 2, hd = d / 2;
@@ -82,4 +108,6 @@ module.exports = {
   roadCorridor,
   nanRing,
   rect,
+  manyHoles,
+  convexRing,
 };

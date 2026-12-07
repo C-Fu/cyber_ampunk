@@ -198,6 +198,65 @@ test('decompose: fnv1a32 is deterministic FNV-1a', () => {
   assert.strictEqual(fnv1a32('foobar'), 0xbf9cf968);
 });
 
+test('decompose: overfill rule holds unless the cap was reached', () => {
+  // Every emitted rect must be within the 0.15 ratio unless the per-building
+  // cap is the recorded reason (17-01 must-have). Checked on the adversarial
+  // fixtures that exercise the forced area-halving split.
+  for (const [name, ring] of [['uShape', fixtures.uShape], ['stress77', fixtures.stress77], ['sliver', fixtures.sliver]]) {
+    const r = decomposeFootprint(ring, []);
+    if (r.capReached) continue;
+    for (const rect of r.rects) {
+      const a = rect.w * rect.d;
+      const overfill = a > 0 ? (a - rect.covered) / a : 1;
+      assert.ok(overfill <= 0.15 + 1e-9, `${name}: rect ${JSON.stringify(rect)} overfill ${overfill} without the cap`);
+    }
+  }
+});
+
+test('decompose: many holes are capped with a recorded reason', () => {
+  const { outer, holes } = fixtures.manyHoles(300);
+  const r = decomposeFootprint(outer, holes);
+  assert.strictEqual(r.rects.length, 0);
+  assert.strictEqual(r.skipped, 'holeCap');
+});
+
+test('decompose: hole splitting stays bounded under the cap', () => {
+  const { outer, holes } = fixtures.manyHoles(32);
+  const r = decomposeFootprint(outer, holes);
+  assert.ok(r.rects.length >= 1);
+  // No emitted rect may contain hole area (sample the hole centres).
+  for (const rect of r.rects) {
+    const ux = Math.cos(rect.yaw), uz = -Math.sin(rect.yaw);
+    const vx = -uz, vz = ux;
+    for (const h of holes) {
+      const c = [(h[0][0] + h[2][0]) / 2, (h[0][1] + h[2][1]) / 2];
+      const dx = c[0] - rect.x, dz = c[1] - rect.z;
+      const inRect = Math.abs(dx * ux + dz * uz) <= rect.w / 2 && Math.abs(dx * vx + dz * vz) <= rect.d / 2;
+      assert.ok(!inRect, `rect ${JSON.stringify(rect)} contains hole centre ${c}`);
+    }
+  }
+});
+
+test('decompose: oversized ring is capped at entry', () => {
+  const r = decomposeFootprint(fixtures.convexRing(5000, 30), []);
+  assert.strictEqual(r.rects.length, 0);
+  assert.strictEqual(r.skipped, 'vertexCap');
+});
+
+test('decompose: hull above the OBB cap uses the AABB fallback and counts it', () => {
+  const r = decomposeFootprint(fixtures.convexRing(600, 30), []);
+  assert.ok(r.rects.length >= 1);
+  assert.ok(r.hullCapped >= 1, `hullCapped ${r.hullCapped}`);
+});
+
+test('coverage: oversized raster is capped with a recorded skip', () => {
+  const stats = { remaining: Infinity, capped: 0 };
+  const huge = [[-50000, -50000], [50000, -50000], [50000, 50000], [-50000, 50000], [-50000, -50000]];
+  const cov = unionCoverageGrid([], huge, [], 0.5, stats);
+  assert.strictEqual(cov, 0);
+  assert.strictEqual(stats.capped, 1);
+});
+
 // --- clearance: fixtures ---------------------------------------------------
 test('clearance: rect straddling avenue keeps two halves', () => {
   const rect = fixtures.rect(0, 0, 40, 60);
