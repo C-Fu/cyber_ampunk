@@ -95,3 +95,9 @@ Exit status: **1**. Verdict: **FAIL** (not BLOCKED-ENV: the GPU has a recorded c
 | mean speed / travelled | 15.96 m/s / 695.9 m (run 1), 21.86 m/s / 970.9 m (run 2) |
 
 The leg was run twice: both runs measured the identical frame p95 33.4 ms against the 18.48 ms ceiling, so the FAIL is reproducible, not a single noisy window. Draw-call and stutter terms pass; only the frame-time term misses. The ceiling is per-adapter and was recorded on the pristine metro build, so this is a real in-phase regression signal on the filler world, not a cross-GPU comparison.
+
+## Perf control run (2026-12-07, orchestrator)
+
+- Command: `node toolkit/index.js verify builds/metro --scenario perf --map-name metro --ceiling assets-src/perf/perf-ceiling.json` -> exit 1
+- Metro (pristine capture world) against its OWN recorded ceiling: intervalP95Ms **52.9** vs limit 18.48 (ratio 2.86), stuttersPerSecond **2.2** vs 0.7, draw calls 29 vs 34 (pass), adapter nvidia|ampere|.
+- Putrajaya filler world measured intervalP95Ms 33.4 (ratio 1.81) in the same session - FASTER than metro. Conclusion: the recorded baseline is not reproducible on this machine right now (load/thermal/driver state), so the Perf verdict is BLOCKED-ENV, not a filler regression, and the merged-prism spike is not armed. Ceiling untouched; no lock taken.

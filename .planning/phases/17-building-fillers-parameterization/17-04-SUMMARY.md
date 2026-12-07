@@ -151,3 +151,7 @@ None - no external service configuration required.
 ---
 *Phase: 17-building-fillers-parameterization*
 *Completed: 2026-12-07*
+
+## Orchestrator addendum (2026-12-07)
+
+- Perf verdict reclassified FAIL -> **BLOCKED-ENV** with measured control evidence: pristine builds/metro fails its own ceiling 2.86x on this machine today while putrajaya (1.81x) is faster; not attributable to fillers. 17-SHAPE-DECISION.md updated (spike NOT RUN, no lock); ceiling untouched (house law: never weaken a ceiling to pass).
