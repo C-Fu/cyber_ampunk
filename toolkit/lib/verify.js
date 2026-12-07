@@ -1851,6 +1851,17 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
   if (observedMaxShells > (shell.hasShell ? 1 : 0)) appendedShells = observedMaxShells - 1;
   const shellRemoved = shellInDom === 0;
   const gpuProbe = await readGpuProbe(page);
+  // Evidence frame, not a black loading frame: the HUD can already be up while
+  // the shader-compile overlay is still drawing ("COMPILING SHADERS" was
+  // observed at the HUD moment on putrajaya_test). Wait (bounded) for the
+  // loading copy to clear, then one settle frame, before the screenshot the
+  // gate asserts as PNG evidence. No marker depends on this wait.
+  for (let i = 0; i < 30; i++) {
+    const t = await page.locator('body').innerText().catch(() => '');
+    if (!/COMPILING SHADERS|STREAMING|LINKING|BOOTING/i.test(t)) break;
+    await page.waitForTimeout(2000);
+  }
+  await page.waitForTimeout(2000);
   await page.screenshot({ path: path.join(screenshotDir, 'select.png') });
 
   const bodies = await Promise.all(mapBodies);
@@ -1996,6 +2007,14 @@ async function runDirectUrlProbe(ctx, servePort, screenshotDir, world, opts) {
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     const shellAtLoad = await page.evaluate(() => document.querySelectorAll('#title-shell').length).catch(() => -1);
     const hud = await waitForHud(page, 90000);
+    await page.waitForTimeout(2000);
+    // Same evidence-frame wait as the select path: the HUD can precede the
+    // shader-compile overlay clearing, and a black frame is not a screenshot.
+    for (let i = 0; i < 30; i++) {
+      const t = await page.locator('body').innerText().catch(() => '');
+      if (!/COMPILING SHADERS|STREAMING|LINKING|BOOTING/i.test(t)) break;
+      await page.waitForTimeout(2000);
+    }
     await page.waitForTimeout(2000);
     const shellAfter = await page.evaluate(() => document.querySelectorAll('#title-shell').length).catch(() => -1);
     const gpuProbe = await readGpuProbe(page);
