@@ -83,9 +83,12 @@ const EXPECTED = {
   minimap: '819a423159ab0bca78d487f043b20ae79063c66703d622adb43e737b96bdc0be',
 };
 
-// Putrajaya emitted hashes (from 16-03's real emit, re-verified on disk).
+// Putrajaya emitted hashes (re-verified on disk). map.json is the
+// filler-bearing emit (Phase 17, 1028 stride-7 fillers); landuse.png and
+// minimap.png are the invariance assertion -- they must stay byte-identical
+// under filler addition, so these two constants are never re-locked.
 const EXPECTED_OUTPUTS = {
-  'map.json': '2cc27ea6ca1456cce467dfb81d5a642a8f5884d11e9e33049a7d3ef2975feaae',
+  'map.json': 'a709e7e1bd15a62c304c528992f55aed8f624961290615de1ece92fd7256f5d1',
   'landuse.png': 'd2cf2f9f1352d938477fbf0d8542e2cddee993b0506e9ffd737b278ac8f4a693',
   'minimap.png': '62e54a2731d89765bd1fa3104e44b699e5753113bc664073eac0cee3371750ca',
 };

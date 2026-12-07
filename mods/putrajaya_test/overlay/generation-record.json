@@ -66,18 +66,57 @@
     "straightness": 0.998766,
     "distCentreM": 377.86
   },
+  "buildings": {
+    "footprints": 485,
+    "rects": 1028,
+    "coveragePct": 96.78,
+    "overfillPct": 9.62,
+    "lowCoverage": 14,
+    "holesExcluded": 0,
+    "clippedRects": 102,
+    "droppedRects": 1,
+    "multiPolygons": 0,
+    "capDroppedParts": 0,
+    "guardTripped": 0,
+    "clearance": {
+      "marginM": 0.6,
+      "bridgesExemptEdges": 0,
+      "violatingRects": 102,
+      "droppedPieces": 65,
+      "droppedByCause": {
+        "area": 47,
+        "fraction": 0,
+        "cap": 18
+      },
+      "keptPieces": 1028,
+      "byRoadType": {
+        "avenue": {
+          "violatingRects": 0,
+          "droppedPieces": 0
+        },
+        "boulevard": {
+          "violatingRects": 0,
+          "droppedPieces": 0
+        },
+        "street": {
+          "violatingRects": 102,
+          "droppedPieces": 49
+        }
+      }
+    }
+  },
   "outputsSha256": {
-    "map.json": "2cc27ea6ca1456cce467dfb81d5a642a8f5884d11e9e33049a7d3ef2975feaae",
+    "map.json": "a709e7e1bd15a62c304c528992f55aed8f624961290615de1ece92fd7256f5d1",
     "landuse.png": "d2cf2f9f1352d938477fbf0d8542e2cddee993b0506e9ffd737b278ac8f4a693",
     "minimap.png": "62e54a2731d89765bd1fa3104e44b699e5753113bc664073eac0cee3371750ca"
   },
   "splice": {
     "entry": "mods/ampang/overlay/assets/index-BF0aHqAk.js",
     "patched": true,
-    "sha256": "34237762a12b9ef0f1969cc1cf39c7a30e405fc06946e9b180c85b6f1e0c47e4"
+    "sha256": "6f54f7d8a5f6ed1868e15c612578e775fc47d91d325c414421187763ec47516c"
   },
   "still": {
     "file": "title/putrajaya_test-still.webp",
-    "source": "game-camera"
+    "source": null
   }
 }
