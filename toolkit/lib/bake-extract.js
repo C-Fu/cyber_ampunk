@@ -354,51 +354,111 @@ function bboxesOverlapPositive(a, b) {
   return w > 1e-9 && h > 1e-9;
 }
 
-// Circular arc index sequences between two ring vertices, both directions.
-function arcIndices(len, from, to, forward) {
-  const idx = [from];
+// Seam length of one arc from -> to (inclusive) when every vertex is within the
+// seam tolerance of the line, else null. Same predicate as walking the arc and
+// checking each vertex, without materialising the index array.
+function arcSeamCount(openPts, from, to, forward, line, m) {
+  const n = openPts.length;
   let cur = from;
+  let count = 1;
+  if (distToSeamLineM(openPts[cur], line, m) > SEAM_TOLERANCE_M) return null;
   while (cur !== to) {
-    cur = forward ? (cur + 1) % len : ((cur - 1) % len + len) % len;
-    idx.push(cur);
-    if (idx.length > len + 1) break;
+    cur = forward ? (cur + 1) % n : ((cur - 1) % n + n) % n;
+    if (distToSeamLineM(openPts[cur], line, m) > SEAM_TOLERANCE_M) return null;
+    count++;
   }
-  return idx;
+  return count;
 }
 
 // Split one ring at two matched vertices into the seam chain (every vertex
 // within 1.5 m of the candidate line) and the non-seam arc from->to.
 function splitRingAtSeam(openPts, i1, i2, line, m) {
   const n = openPts.length;
-  const fwd = arcIndices(n, i1, i2, true);
-  const bwd = arcIndices(n, i1, i2, false);
-  const fwdSeam = fwd.every((idx) => distToSeamLineM(openPts[idx], line, m) <= SEAM_TOLERANCE_M);
-  const bwdSeam = bwd.every((idx) => distToSeamLineM(openPts[idx], line, m) <= SEAM_TOLERANCE_M);
-  if (fwdSeam === bwdSeam) return null;
-  const seamIdx = fwdSeam ? fwd : bwd;
-  const otherIdx = fwdSeam ? bwd : fwd;
-  return { other: otherIdx.map((idx) => openPts[idx]), seamCount: seamIdx.length };
+  const fwdCount = arcSeamCount(openPts, i1, i2, true, line, m);
+  const bwdCount = arcSeamCount(openPts, i1, i2, false, line, m);
+  if ((fwdCount === null) === (bwdCount === null)) return null;
+  const seamFwd = fwdCount !== null;
+  // Non-seam arc points, exactly the arcIndices-style index walk mapped to points.
+  const other = [];
+  let cur = i1;
+  const forward = !seamFwd;
+  other.push(openPts[cur]);
+  while (cur !== i2) {
+    cur = forward ? (cur + 1) % n : ((cur - 1) % n + n) % n;
+    other.push(openPts[cur]);
+  }
+  return { other, seamCount: seamFwd ? fwdCount : bwdCount };
+}
+
+// Vertex matches within the seam tolerance: identical pairs and order to the
+// former double loop (i ascending, then j ascending), with ringB vertices
+// bucketed on a tolerance-sized grid so only nearby vertices are distance-tested
+// (grid only pays off above GRID_MIN_PRODUCT; below it the plain loop is exact
+// and cheaper).
+const GRID_MIN_PRODUCT = 4096;
+function seamMatches(ringA, ringB, m, stats) {
+  if (stats) stats.matchProducts += ringA.length * ringB.length;
+  const matches = [];
+  if (ringA.length * ringB.length <= GRID_MIN_PRODUCT) {
+    for (let i = 0; i < ringA.length; i++) {
+      for (let j = 0; j < ringB.length; j++) {
+        if (distM(ringA[i], ringB[j], m) <= SEAM_TOLERANCE_M) matches.push([i, j]);
+      }
+    }
+    return matches;
+  }
+  const cell = SEAM_TOLERANCE_M;
+  const grid = new Map();
+  for (let j = 0; j < ringB.length; j++) {
+    const k = `${Math.floor((ringB[j][0] * m.lon) / cell)},${Math.floor((ringB[j][1] * m.lat) / cell)}`;
+    let bucket = grid.get(k);
+    if (!bucket) grid.set(k, bucket = []);
+    bucket.push(j);
+  }
+  for (let i = 0; i < ringA.length; i++) {
+    const cx = Math.floor((ringA[i][0] * m.lon) / cell);
+    const cy = Math.floor((ringA[i][1] * m.lat) / cell);
+    const near = [];
+    for (let gx = cx - 1; gx <= cx + 1; gx++) {
+      for (let gy = cy - 1; gy <= cy + 1; gy++) {
+        const bucket = grid.get(`${gx},${gy}`);
+        if (bucket) for (const j of bucket) near.push(j);
+      }
+    }
+    near.sort((a, b) => a - b);
+    for (const j of near) {
+      if (distM(ringA[i], ringB[j], m) <= SEAM_TOLERANCE_M) matches.push([i, j]);
+    }
+  }
+  return matches;
 }
 
 // Attempt one seam splice between two polygons. Returns the merged polygon
 // [shell, ...holes] or null when no qualifying shared seam exists.
-function trySplicePair(polyA, polyB, lines, m) {
+function trySplicePair(polyA, polyB, lines, m, stats) {
+  if (stats) stats.spliceCalls++;
   const ringA = ringOpen(polyA[0]);
   const ringB = ringOpen(polyB[0]);
   if (ringA.length < 3 || ringB.length < 3) return null;
-  const matches = [];
-  for (let i = 0; i < ringA.length; i++) {
-    for (let j = 0; j < ringB.length; j++) {
-      if (distM(ringA[i], ringB[j], m) <= SEAM_TOLERANCE_M) matches.push([i, j]);
-    }
-  }
+  const matches = seamMatches(ringA, ringB, m, stats);
+  if (stats) stats.matchesTotal += matches.length;
   if (matches.length < 2) return null;
+  const nA = ringA.length;
+  const nB = ringB.length;
   let best = null;
   for (let c1 = 0; c1 < matches.length; c1++) {
     for (let c2 = c1 + 1; c2 < matches.length; c2++) {
       const [i1, j1] = matches[c1];
       const [i2, j2] = matches[c2];
       if (i1 === i2 || j1 === j2) continue;
+      // Upper bound: splitRingAtSeam can only return one of the two arcs, so a
+      // pair's score never exceeds the longer arc of each ring. Ties never
+      // replace best (strict > below), so an upper bound <= best.score is exact.
+      if (best) {
+        const upper = Math.max(((i2 - i1 + nA) % nA) + 1, ((i1 - i2 + nA) % nA) + 1) +
+          Math.max(((j2 - j1 + nB) % nB) + 1, ((j1 - j2 + nB) % nB) + 1);
+        if (upper <= best.score) continue;
+      }
       const pt1 = [(ringA[i1][0] + ringB[j1][0]) / 2, (ringA[i1][1] + ringB[j1][1]) / 2];
       const pt2 = [(ringA[i2][0] + ringB[j2][0]) / 2, (ringA[i2][1] + ringB[j2][1]) / 2];
       const candidates = [];
@@ -416,8 +476,10 @@ function trySplicePair(polyA, polyB, lines, m) {
       }
       candidates.push({ kind: 'segment', a: pt1, b: pt2 });
       for (const line of candidates) {
+        if (stats) stats.splitCalls++;
         const splitA = splitRingAtSeam(ringA, i1, i2, line, m);
         if (!splitA || splitA.other.length < 3) continue;
+        if (stats) stats.splitCalls++;
         const splitB = splitRingAtSeam(ringB, j1, j2, line, m);
         if (!splitB || splitB.other.length < 3) continue;
         const open = splitA.other.slice().reverse().concat(splitB.other.slice(1, -1));
@@ -433,6 +495,7 @@ function trySplicePair(polyA, polyB, lines, m) {
         for (let h = 1; h < polyB.length; h++) merged.push(cloneJSON(polyB[h]));
         // Stage attribution: a splice that would self-intersect is a splice
         // failure (residual split), never a later validity drop.
+        if (stats) stats.classifyCalls++;
         const cls = classifyRing(merged[0]);
         if (cls.selfIntersects || cls.degenerate) continue;
         // Prefer the maximal seam (extreme matched vertices along the cut),
@@ -499,8 +562,59 @@ function groupTileInfo(group) {
   return { sameTileTwice, tileKeys: Array.from(keys) };
 }
 
+// Min-heap over [idA, verA, idB, verB] entries ordered by (idA, idB): the
+// splice queue's scan order. Versions make stale entries detectable on pop.
+function spliceHeapCmp(a, b) {
+  return (a[0] - b[0]) || (a[2] - b[2]);
+}
+
+function spliceHeapPush(heap, e) {
+  heap.push(e);
+  let i = heap.length - 1;
+  while (i > 0) {
+    const p = (i - 1) >> 1;
+    if (spliceHeapCmp(heap[p], heap[i]) <= 0) break;
+    const tmp = heap[p]; heap[p] = heap[i]; heap[i] = tmp;
+    i = p;
+  }
+}
+
+function spliceHeapPop(heap) {
+  const top = heap[0];
+  const last = heap.pop();
+  if (heap.length) {
+    heap[0] = last;
+    let i = 0;
+    for (;;) {
+      const l = i * 2 + 1;
+      const r = l + 1;
+      let s = i;
+      if (l < heap.length && spliceHeapCmp(heap[l], heap[s]) < 0) s = l;
+      if (r < heap.length && spliceHeapCmp(heap[r], heap[s]) < 0) s = r;
+      if (s === i) break;
+      const tmp = heap[s]; heap[s] = heap[i]; heap[i] = tmp;
+      i = s;
+    }
+  }
+  return top;
+}
+
+// Optional stage timing for profiling (BAKE_PROFILE=1). stderr only, so the
+// stdout JSON contract is untouched; disabled by default and never read by
+// the bake logic itself.
+function stageProfiler(enabled) {
+  if (!enabled) return null;
+  const t = Object.create(null);
+  return {
+    add(k, ms) { t[k] = (t[k] || 0) + ms; },
+    report() { process.stderr.write(`bake-profile ${JSON.stringify(t)}\n`); },
+  };
+}
+
 function dissolveFragments(intermediates, opts) {
   const o = opts || {};
+  const prof = stageProfiler(process.env.BAKE_PROFILE === '1');
+  let t0 = prof ? performance.now() : 0;
   const originLat = o.origin && Number.isFinite(o.origin.lat0)
     ? o.origin.lat0
     : (o.bbox ? (o.bbox.south + o.bbox.north) / 2 : 2.934);
@@ -530,6 +644,7 @@ function dissolveFragments(intermediates, opts) {
     const tileInfo = groupTileInfo(group);
     if (group.layer === 'building') {
       // Step 1: exact ring dedupe by canonical hash (both windings).
+      if (prof) t0 = performance.now();
       const seenRings = new Set();
       let polygons = [];
       for (const part of group.parts) {
@@ -544,8 +659,10 @@ function dissolveFragments(intermediates, opts) {
           polygons.push(cloneJSON(poly));
         }
       }
+      if (prof) prof.add('buildingDedupe', performance.now() - t0);
       // Step 2: containment dedupe — drop any ring whose every vertex lies
       // inside-or-on another ring of the same osm_id.
+      if (prof) t0 = performance.now();
       const kept = [];
       for (let idx = 0; idx < polygons.length; idx++) {
         const innerOpen = ringOpen(polygons[idx][0]);
@@ -565,6 +682,7 @@ function dissolveFragments(intermediates, opts) {
         }
       }
       polygons = kept;
+      if (prof) prof.add('buildingContainment', performance.now() - t0);
       if (!polygons.length) {
         vanishedBuildings++;
         if (vanishedBuildingIds.length < 100) vanishedBuildingIds.push(group.osm_id);
@@ -572,23 +690,47 @@ function dissolveFragments(intermediates, opts) {
       }
       // Step 3: seam splice fragment pairs sharing at least 2 vertices
       // within 1.5 m on a common tile-edge line, excising the cut edges.
-      let merged = true;
-      while (merged) {
-        merged = false;
-        outerSplice:
-        for (let i = 0; i < polygons.length; i++) {
-          for (let j = i + 1; j < polygons.length; j++) {
-            const res = trySplicePair(polygons[i], polygons[j], lines, m);
-            if (res) {
-              polygons.splice(j, 1);
-              polygons[i] = res;
-              stitched++;
-              merged = true;
-              break outerSplice;
-            }
-          }
+      if (prof) t0 = performance.now();
+      // Candidate-pair queue: the original loop restarts the i<j scan after
+      // every merge and merges the FIRST spliceable pair. All pairs before that
+      // one were tried and failed; a failed pair can only change when one of its
+      // polygons changes. So the same merge sequence is produced by keeping the
+      // not-yet-failed pairs in (idA, idB) order and re-queuing only pairs that
+      // involve the polygon just merged. Ids are per group and ascending with
+      // array order (removals preserve it), so (idA, idB) is the scan order.
+      const spliceStats = prof ? { pairPops: 0, stalePops: 0, spliceCalls: 0, matchProducts: 0, matchesTotal: 0, splitCalls: 0, classifyCalls: 0 } : null;
+      const alive = new Map();
+      const polyById = new Map();
+      for (let k = 0; k < polygons.length; k++) { alive.set(k, 0); polyById.set(k, polygons[k]); }
+      const queue = [];
+      const initialIds = [...alive.keys()];
+      for (let a = 0; a < initialIds.length; a++) {
+        for (let b = a + 1; b < initialIds.length; b++) spliceHeapPush(queue, [initialIds[a], 0, initialIds[b], 0]);
+      }
+      while (queue.length) {
+        const [ia, va, ib, vb] = spliceHeapPop(queue);
+        if (spliceStats) spliceStats.pairPops++;
+        if (alive.get(ia) !== va || alive.get(ib) !== vb) {
+          if (spliceStats) spliceStats.stalePops++;
+          continue;
+        }
+        const res = trySplicePair(polyById.get(ia), polyById.get(ib), lines, m, spliceStats);
+        if (!res) continue;
+        const nextVer = va + 1;
+        polyById.set(ia, res);
+        polyById.delete(ib);
+        alive.set(ia, nextVer);
+        alive.delete(ib);
+        stitched++;
+        for (const [otherId, otherVer] of alive) {
+          if (otherId === ia) continue;
+          if (otherId < ia) spliceHeapPush(queue, [otherId, otherVer, ia, nextVer]);
+          else spliceHeapPush(queue, [ia, nextVer, otherId, otherVer]);
         }
       }
+      polygons = [...alive.keys()].sort((a, b) => a - b).map((id) => polyById.get(id));
+      if (spliceStats) for (const [k, v] of Object.entries(spliceStats)) prof.add(`splice.${k}`, v);
+      if (prof) prof.add('buildingSplice', performance.now() - t0);
       if (polygons.length > 1) residualSplits++;
       // Duplicate evidence for the scan is recomputed on the RESIDUAL
       // polygons after splice (WR-05): fragments the splice healed into
@@ -620,6 +762,7 @@ function dissolveFragments(intermediates, opts) {
       // Water dissolve (WR-10): merge every polygon component for this
       // osm_id into one feature, with the same canonical-ring exact
       // dedupe as buildings, instead of shipping tile fragments.
+      if (prof) t0 = performance.now();
       const seenRings = new Set();
       const polygons = [];
       for (const part of group.parts) {
@@ -638,6 +781,7 @@ function dissolveFragments(intermediates, opts) {
         vanishedWater++;
         continue;
       }
+      if (prof) prof.add('waterDedupe', performance.now() - t0);
       // Preserve the MultiPolygon wrapper when any source part was a
       // MultiPolygon, even if dedupe leaves one component: wrapper type
       // is part of the byte-exact output.
@@ -675,7 +819,9 @@ function dissolveFragments(intermediates, opts) {
         vanishedRoads++;
         continue;
       }
+      if (prof) t0 = performance.now();
       const chained = chainRoadParts(parts, m);
+      if (prof) prof.add('roadChain', performance.now() - t0);
       // Duplicate evidence recomputed on the residual chains after
       // chaining (WR-05): a bent multi-part road that chained into one
       // line is healed geometry, not a duplicate.
@@ -707,6 +853,7 @@ function dissolveFragments(intermediates, opts) {
       });
     }
   }
+  if (prof) prof.report();
   return {
     items,
     counts: { duplicatesRemoved, stitched, residualSplits, polygonRoadsNormalized, vanishedBuildings, vanishedRoads, vanishedWater },

@@ -121,6 +121,23 @@ To close GEN-07: `winget install osmium-tool.osmium`, download `https://download
 - GEN-07 stays open until osmium is available; the MVT bake cost (~92 min) is worth knowing before any future creation-tool bbox bake.
 - The Perf item from 17-04 remains BLOCKED-ENV (no lock) per the shape record.
 
+## WG2 - Bake dissolve profile and scoped fix
+
+The dissolve runs **pre-clip** over the fetched tile range, so a 250×250 m Merdeka probe fetches the same 9 tiles as 800×800 and is fully representative; stage timers are env-gated (`BAKE_PROFILE=1`, stderr only, no effect on the stdout contract).
+
+- **MVT-path oracle** (`--redecode` of the stored 12-tile MVT pin, byte-exact hash gate): CPU **25,453 ms before → 4,969-5,750 ms after**, with `featuresSha256` unchanged at `265b5887…`. Stage split before: `buildingSplice` **26,308 ms** of ~26,800 ms dissolve (`buildingContainment` 444 ms, `roadChain` 33 ms, `waterDedupe` 3 ms); after: `buildingSplice` ~2.0 s.
+- **Instrumented counts** (before the fix, same pin): 102M pair lookups, 1,709,975 unique pair evaluations, average ring product **39** (tiny rings), only 9,923 `splitRingAtSeam` calls and 2,387 `classifyRing` calls — the cost was the **O(F³) restart-scan enumeration**, not big-ring matching.
+- **Merdeka probe 250×250** (9 tiles): after the fix it completed in **59.2 s wall** under the same `--cpu-prof` flag and emitted the **exact recorded scan payload** (`affectedPct 7.383101`, 810/10971, perDetector 20/3/586/660, stitched 8022, residualSplits 982, duplicatesRemoved 375, containmentRemoved 291) — identical to the 800×800 bake recorded in `17-SECOND-BBOX.md`. The before run on the old code was still computing at this point (multi-hour wall).
+
+**Fix (scoped, exact-equivalence only):**
+
+- **Splice candidate queue** (`spliceHeapPush/Pop`): a min-heap of `(idA, idB)` pairs with lazy version invalidation replaces the O(F³) restart scan. The same pairs are evaluated in the same order: a failed pair is only re-tested when one of its polygons changed, and every pair before the next merge was already known to fail.
+- **`seamMatches`**: grid-indexed neighbour prefetch above a 4096 ring-product threshold; the plain double loop below it. Identical match list and order.
+- **`splitRingAtSeam`**: allocation-free arc walk with early exit (same predicate).
+- **Arc upper-bound prune** before split evaluation (a pair's score can never exceed its two longest arcs; ties never replace best, so the prune is exact).
+
+**Equivalence gates:** `bake-extract --redecode mods/putrajaya_test/extract` → exit 0, `featuresSha256 94b0322ab95ee84ef4a10be884aaff5a2f81558a79d14bf68bdb9a35c8683b59` (manifest parity); `node tools/check-bake-extract.js --final-pin` → PASS (24/24 checks); MVT oracle hash unchanged.
+
 ## Self-Check: PASSED
 
 - Files exist: toolkit/index.js (`--pin`), toolkit/lib/generate-world.js (`loadActivePin(activePath)`), .planning/phases/17-building-fillers-parameterization/17-SECOND-BBOX.md
