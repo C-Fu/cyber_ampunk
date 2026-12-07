@@ -71,6 +71,10 @@ const ROWS = [
   // parseable verdict is not a pass, and exit code alone is never the verdict.
   { id: 'check/putrajaya-world', kind: 'check', cmd: ['tools/check-putrajaya-world.js'], expectJson: (j) => j.ok === true, timeoutMs: 300000 },
   { id: 'check/viewer', kind: 'check', cmd: ['tools/check-viewer.js'], expectJson: (j) => j.ok === true, timeoutMs: 300000 },
+  // Real-browser blocked-network smoke (Phase 18, GATE-03 viewer half): the
+  // viewer renders over loopback with zero off-origin requests, and the
+  // interceptor is proven live by an external control that must be caught.
+  { id: 'check/viewer-smoke', kind: 'check', cmd: ['tools/check-viewer-smoke.js'], expectJson: (j) => j.ok === true, timeoutMs: 300000 },
   { id: 'check/bake-final-pin', kind: 'check', cmd: ['tools/check-bake-extract.js', '--final-pin'], expectJson: (j) => j.ok === true, timeoutMs: 300000 },
   { id: 'check/spawn-road', kind: 'check', cmd: ['tools/check-spawn-road.js'], expectJson: (j) => j.ok === true, timeoutMs: 120000 },
   // The drive-route marker helpers carry their own controls AND named mutants,

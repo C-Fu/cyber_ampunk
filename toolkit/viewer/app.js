@@ -139,6 +139,9 @@ function clearWatchdog() {
 
 function showOverlay(heading, body) {
   clearWatchdog();
+  // Read-only QA signal (Phase 18, plan 18-05): any shown overlay means the
+  // viewer is not ready; the blocked-network smoke reads this instead of pixels.
+  window.__viewerReady = { loaded: false, error: heading };
   if (!overlayEl || !overlayHeadingEl) return;
   overlayHeadingEl.textContent = heading;
   if (body && overlayBodyEl) {
@@ -416,6 +419,16 @@ async function main() {
       showOverlay('No buildings in this extract', 'This pin contains no building polygons. Roads and water still render — bake a pin that includes buildings, then reload.');
     } else {
       hideOverlay();
+      // Read-only QA signal (Phase 18, plan 18-05): the blocked-network smoke
+      // waits for this instead of guessing from pixels. Counts are the exact
+      // per-kind feature lengths; layers are the style layer ids that exist
+      // (the plan's list named the `roads` SOURCE, which has no layer id).
+      window.__viewerReady = {
+        loaded: true,
+        pin,
+        counts: { buildings: byKind.building.length, roads: byKind.road.length, water: byKind.water.length },
+        layers: ['water', 'road-surface', 'bld-3d', 'road-labels'].filter((id) => !!map.getLayer(id)),
+      };
     }
   });
 }
