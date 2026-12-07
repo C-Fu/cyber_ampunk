@@ -53,3 +53,15 @@ and re-run the same bake command (the bake switches to the PBF leg on its own de
 ## Why this is BLOCKED and not forced
 
 The whole-window switch is the bake's own recorded decision from the artifact scan (7.38% affected against a 1% tolerance). Forcing the MVT path would ship a pin with seam-cut/duplicate/truncated geometry at 7x the recorded tolerance; the plan records this branch BLOCKED instead. GEN-07 stays open until osmium is available (or a `--pbf-geojson` window artifact for this bbox is supplied) and the bake can complete.
+
+## Toolchain reinstall and PBF re-download (2026-12-07, later session)
+
+The osmium prerequisite recorded in 14-03 was no longer on disk, so it was rebuilt in scratch (no system install):
+
+- micromamba: user-level win-64 binary from `https://micro.mamba.pm/api/micromamba/win-64/latest`, unpacked under `%TEMP%\opencode\bake17-osmium\`
+- env: `micromamba create -y -p %TEMP%\opencode\bake17-osmium\env -c conda-forge osmium-tool` → `osmium version 1.19.1`, `libosmium version 2.23.1`
+- PBF: `curl -sS -L -o %TEMP%\opencode\bake17-pbf\malaysia-singapore-brunei-latest.osm.pbf https://download.geofabrik.de/asia/malaysia-singapore-brunei-latest.osm.pbf`
+  - bytes **254,415,059** (14-03 recorded 254,374,271 → **+40,788 B drift**; Geofabrik regenerates the extract, so feature counts may move slightly)
+  - sha256 `A1A44DF62F85710DF1DD9484AF473540D164A44976ACAB6F69198BB99FEC9723`
+- Nothing is committed for the env or the download: both live in system-temp scratch only.
+
