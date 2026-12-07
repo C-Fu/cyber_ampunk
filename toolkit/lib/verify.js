@@ -24,6 +24,18 @@ const { chromium } = require('playwright-core');
 // one of them; each expects the world it names (CR-02: content identity is a
 // fixed expectation, never a self-comparison against the tree's own map.json).
 const { WORLDS } = require('./worlds.js');
+// The road graph the drive-route proof steers over, built from the active pin
+// with the generator's own buildGraph (one graph semantics, not a copy).
+const { buildGraph } = require('./generate-world.js');
+const {
+  findBridgeTarget,
+  findRoundaboutRing,
+  routeTo,
+  bridgeSpan,
+  ringProgress,
+  ringLoopPoints,
+  projectOnPolyline,
+} = require('./drive-route.js');
 
 // Repo root for paths that must not depend on the caller's CWD (the overlay /
 // generation-record identity cross-check in the drive-stop scenario).
@@ -432,7 +444,7 @@ function cameraInitScript() {
 // captured build. Fail-closed: unidentified/software adapter, missing ceiling,
 // GPU mismatch, short window, no drive or an unstable drawing buffer are all
 // `insufficient:` evidence failures, never a PASS.
-const SCENARIOS = ['boot', 'walk', 'drive', 'title', 'select', 'serve', 'perf', 'drive-stop'];
+const SCENARIOS = ['boot', 'walk', 'drive', 'title', 'select', 'serve', 'perf', 'drive-stop', 'drive-route'];
 const PERF_DRIVE_SCRIPT = 'title settle -> dismiss story -> prove in-car by W-displacement (>15m/2s; metro spawns on foot so F enters, ampang spawns in-car so F is never pressed) -> hold w 5s -> hold w+a; whenever 2s displacement < 3m, reverse 1.5s and toggle steering (stuck recovery at the spawn connector end wall); camera breadcrumb each second';
 
 function isSoftwareAdapter(info) {
@@ -1522,6 +1534,529 @@ async function runDriveStopScenario(page, servePort, dir, opts, collector, start
 
 
 
+// -------------------------------------------------------------- drive-route --
+// Phase 18 (GATE-01): prove the nearest bridge is actually crossed and the
+// nearest roundabout ring is actually circled by a scripted drive from the
+// proven spawn. The target is found deterministically from the active pin's
+// road graph (never a hard-coded osm id or coordinate), the route follows the
+// graph respecting oneway where a directed path exists, and the crossing /
+// circling verdicts are geometric accumulations (arc span / unwrapped angle),
+// never a single sample. Same honesty rules as drive-stop: HUD VISIBILITY is
+// the in-car signal, F is never pressed once visible, speed is numeric only,
+// and a timebox expiry is a FAIL with honestGap recorded.
+const DRIVE_ROUTE_SCRIPT = 'follow the planned road-graph waypoints from the proven spawn (bearing bang-bang, 10 deg deadband; advance within 15 m; ring points followed in order; stuck recovery: reverse 1.5 s + toggle steer when 2 s displacement < 3 m); numeric .drive-hud__speed only; F never pressed once the in-car HUD is visible';
+const DRIVE_ROUTE_SAMPLE_MS = 500;
+const DRIVE_ROUTE_ADVANCE_M = 15;
+const DRIVE_ROUTE_TIMEBUDGET_MS = { bridge: 180000, roundabout: 300000 };
+const DRIVE_ROUTE_TARGETS = ['bridge', 'roundabout'];
+
+function nearestGraphNode(graph, point) {
+  let best = null;
+  for (let i = 0; i < graph.nodes.length; i++) {
+    const n = graph.nodes[i];
+    const d = Math.hypot(n[0] - point[0], n[1] - point[1]);
+    if (!best || d < best.distanceM) best = { index: i, distanceM: d };
+  }
+  return best;
+}
+
+function nearestRingEdge(graph, edgeIndexes, point) {
+  let best = null;
+  for (const ei of edgeIndexes) {
+    const e = graph.edges[ei];
+    for (const n of [e.a, e.b]) {
+      const d = Math.hypot(graph.nodes[n][0] - point[0], graph.nodes[n][1] - point[1]);
+      if (!best || d < best.distanceM) best = { edgeIndex: ei, distanceM: d };
+    }
+  }
+  return best ? best.edgeIndex : edgeIndexes[0];
+}
+
+// Node-side target + route computation. The served map provides the spawn (the
+// same map the game boots); the ACTIVE pin provides the graph. The finder
+// identity is returned as data and recorded in the probe.
+function loadDriveRouteTarget(dir, world, targetKind) {
+  const mapPath = path.join(dir, 'maps', world, 'map.json');
+  let map;
+  try { map = JSON.parse(fs.readFileSync(mapPath, 'utf8')); } catch (e) { return { error: `cannot read served map ${mapPath}: ${e.message}` }; }
+  const spawn = map.spawn && Array.isArray(map.spawn.position) ? map.spawn.position.slice(0, 2) : null;
+  if (!spawn) return { error: `served map ${mapPath} has no spawn.position` };
+  const activePath = path.join(REPO, 'mods', 'putrajaya_test', 'extract', 'active.json');
+  let active, manifest, features;
+  try {
+    active = JSON.parse(fs.readFileSync(activePath, 'utf8'));
+    const pinDir = path.join(path.dirname(activePath), active.pin);
+    manifest = JSON.parse(fs.readFileSync(path.join(pinDir, 'manifest.json'), 'utf8'));
+    const fc = JSON.parse(fs.readFileSync(path.join(pinDir, 'features.geojson'), 'utf8'));
+    features = Array.isArray(fc) ? fc : fc.features;
+    if (!Array.isArray(features)) throw new Error('features.geojson is not a feature array');
+  } catch (e) { return { error: `cannot read active pin: ${e.message}` }; }
+  const graph = buildGraph(features, manifest.origin);
+  const target = targetKind === 'roundabout' ? findRoundaboutRing(graph, spawn) : findBridgeTarget(graph, spawn);
+  const found = target && !target.reason && (target.edgeIndex !== undefined || Array.isArray(target.edgeIndexes));
+  if (!found) return { spawn, pin: active.pin, target: target || { reason: 'finder returned nothing' }, graphStats: graph.stats, error: null };
+  const spawnNode = nearestGraphNode(graph, spawn);
+  const representativeEdge = targetKind === 'roundabout' ? nearestRingEdge(graph, target.edgeIndexes, spawn) : target.edgeIndex;
+  const route = routeTo(graph, spawnNode.index, representativeEdge);
+  let traversal = null;
+  if (targetKind === 'bridge') {
+    const e = graph.edges[target.edgeIndex];
+    const entry = route.destinationNode;
+    const pts = e.a === entry ? e.points : e.points.slice().reverse();
+    traversal = { kind: 'bridge', entryNode: entry, points: pts };
+  } else {
+    const entry = route.destinationNode;
+    const loop = ringLoopPoints(graph, target.edgeIndexes, entry);
+    // Ring waypoints are a smooth circle at the MEASURED radius, in the
+    // loop's rotational sense: the ring is a coarse polygon (4 straight edges,
+    // ~90 degree corners) and chasing its corners with bang-bang steering
+    // oscillates across the ring, cancelling the accumulated angle. The circle
+    // keeps the target always ahead in one direction. Three laps.
+    let area = 0;
+    for (let i = 0; i + 1 < loop.points.length; i++) {
+      area += loop.points[i][0] * loop.points[i + 1][1] - loop.points[i + 1][0] * loop.points[i][1];
+    }
+    const ccw = area > 0;
+    const N = 16;
+    const circle = [];
+    for (let k = 1; k <= 3 * N; k++) {
+      const ang = (ccw ? 1 : -1) * (k / N) * 2 * Math.PI;
+      circle.push([target.centre[0] + target.radiusM * Math.cos(ang), target.centre[1] + target.radiusM * Math.sin(ang)]);
+    }
+    traversal = { kind: 'roundabout', entryNode: entry, points: circle, complete: loop.complete, loopPointCount: loop.points.length, rotation: ccw ? 'ccw' : 'cw' };
+  }
+  return { spawn, pin: active.pin, spawnNode, graphStats: graph.stats, target, route, traversal };
+}
+
+async function runDriveRouteScenario(page, servePort, dir, opts, collector, startup) {
+  const t0 = Date.now();
+  const world = opts.mapName || 'metro';
+  const targetKind = opts.target || 'bridge';
+  const outDir = path.join('builds', '18-drive-route');
+  try { fs.mkdirSync(outDir, { recursive: true }); } catch {}
+  const errors = [];
+  const markers = {};
+  const screenshots = [];
+  const probe = {
+    scenario: 'drive-route',
+    world,
+    dir,
+    targetKind,
+    script: DRIVE_ROUTE_SCRIPT,
+    startedAt: new Date().toISOString(),
+    pin: null,
+    target: null,
+    route: null,
+    traversal: null,
+    samples: [],
+    markers: null,
+    bridgeSpan: null,
+    ringProgress: null,
+    closeFastSamples: null,
+    nearestTargetM: null,
+    travelledM: null,
+    peakKmh: null,
+    peakAtMs: null,
+    fPresses: 0,
+    fPressesObserved: null,
+    fPressesAfterHud: null,
+    steerSign: null,
+    steerCalibration: null,
+    steerDeadbandDeg: STEER_DEADBAND_DEG,
+    recoveries: 0,
+    hud: { existsAtEntry: null, visibleAtEntry: null, numericObserved: false },
+    timeboxMs: DRIVE_ROUTE_TIMEBUDGET_MS[targetKind] || null,
+    honestGap: null,
+    durationMs: 0,
+    screenshots: {},
+    screenshot: null,
+  };
+  const fail = () => {
+    probe.durationMs = Date.now() - t0;
+    probe.markers = markers;
+    return { markers, errors, probe, screenshots, evidenceDir: outDir };
+  };
+
+  const loaded = loadDriveRouteTarget(dir, world, targetKind);
+  if (loaded.error) {
+    markers.targetLoaded = false;
+    errors.push(`target: ${loaded.error}`);
+    probe.honestGap = { nearestM: null, reason: loaded.error };
+    return fail();
+  }
+  probe.pin = loaded.pin;
+  if (loaded.target && loaded.target.reason) {
+    markers.targetLoaded = false;
+    errors.push(`target: ${loaded.target.reason}`);
+    probe.target = { kind: targetKind, error: loaded.target.reason };
+    probe.honestGap = { nearestM: null, reason: loaded.target.reason };
+    return fail();
+  }
+  markers.targetLoaded = true;
+  const T = loaded.target;
+  probe.target = targetKind === 'bridge'
+    ? { kind: 'bridge', edgeIndex: T.edgeIndex, osm_id: T.osm_id, midpoint: T.midpoint.map(round2), distanceM: round2(T.distanceM), graphStats: loaded.graphStats }
+    : { kind: 'roundabout', edgeIndexes: T.edgeIndexes, osm_ids: T.osm_ids, centre: T.centre.map(round2), radiusM: round2(T.radiusM), perimeterM: round2(T.perimeterM), circularity: Math.round(T.circularity * 1000) / 1000, distanceM: round2(T.distanceM), graphStats: loaded.graphStats };
+  probe.route = {
+    fromNode: loaded.spawnNode.index,
+    spawnNodeDistanceM: round2(loaded.spawnNode.distanceM),
+    destinationNode: loaded.route.destinationNode,
+    waypoints: loaded.route.waypoints,
+    lengthM: round2(loaded.route.lengthM),
+    respectsOneway: loaded.route.respectsOneway,
+    directedFound: loaded.route.directedFound,
+    fallbackReason: loaded.route.fallbackReason,
+  };
+  probe.traversal = {
+    kind: loaded.traversal.kind,
+    entryNode: loaded.traversal.entryNode,
+    points: loaded.traversal.points.length,
+    complete: loaded.traversal.complete === undefined ? null : loaded.traversal.complete,
+  };
+  markers.routePlanned = loaded.route.waypoints.length >= 1 && loaded.route.destinationNode !== null;
+
+  if (!startup || !startup.probe || !startup.probe.init) {
+    markers.probeSeam = false;
+    errors.push('probe missing: serve --probe startup object has no probe.init (renderer/camera seam unavailable)');
+    return fail();
+  }
+  markers.probeSeam = true;
+
+  let metroLog = false;
+  page.on('console', (m) => { if (m.text().includes('[metro]')) metroLog = true; });
+
+  await page.setViewportSize({ width: 1280, height: 720 }).catch(() => {});
+  await page.goto(`http://localhost:${servePort}/?map=${world}&nointro&quality=ultra&dpr=1#lm-probe`, { waitUntil: 'domcontentloaded' });
+
+  let hook = null;
+  const deadline = Date.now() + 240000;
+  while (Date.now() < deadline) {
+    await page.waitForTimeout(2000);
+    const body = await page.locator('body').innerText().catch(() => '');
+    if (/LINK FAILED|Failed to load/i.test(body)) break;
+    hook = await page.evaluate(() => {
+      const H = window.__lmHook;
+      return H ? { live: !!H.live, camera: !!H.camera, renderer: !!H.renderer } : null;
+    }).catch(() => null);
+    if (metroLog && hook && hook.live && hook.camera && hook.renderer) break;
+  }
+  markers.booted = metroLog && !!(hook && hook.live);
+  markers.cameraAvailable = !!(hook && hook.camera);
+  if (!markers.booted || !markers.cameraAvailable) {
+    errors.push(`boot: ${JSON.stringify({ metroLog, hook })}`);
+    return fail();
+  }
+
+  // Story dismissal: same sequence as the perf / drive-stop scenarios.
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(2000);
+    const t = await page.locator('body').innerText().catch(() => '');
+    if (!/THROUGH THE GLASS/.test(t)) break;
+  }
+  for (let i = 0; i < 30; i++) {
+    const t = await page.locator('body').innerText().catch(() => '');
+    if (!/COMPILING SHADERS|STREAMING|LINKING|BOOTING/i.test(t)) break;
+    await page.waitForTimeout(2000);
+  }
+  for (let i = 0; i < 15; i++) {
+    const t = await page.locator('body').innerText().catch(() => '');
+    if (!/INCOMING MESSAGE|LET'S RIDE/.test(t)) break;
+    await page.locator('button.story-screen__go').first().click({ timeout: 3000 }).catch(() => {});
+    await page.keyboard.press('Enter').catch(() => {});
+    await page.waitForTimeout(2000);
+  }
+  await page.waitForTimeout(2000);
+
+  // In-car state: HUD element presence is not the signal, visibility is.
+  const inCarState = () => page.evaluate(() => {
+    const el = document.querySelector('.drive-hud__speed');
+    if (!el) return { exists: false, visible: false, speedText: null };
+    const root = el.closest('.drive-hud');
+    const visible = document.body.classList.contains('is-driving') || !!(root && root.classList.contains('is-visible'));
+    return { exists: true, visible, speedText: String(el.textContent || '') };
+  }).catch(() => ({ exists: false, visible: false, speedText: null }));
+  let hud = await inCarState();
+  probe.hud.existsAtEntry = hud.exists;
+  probe.hud.visibleAtEntry = hud.visible;
+  // Capture-phase F counter: counts the keydowns the page really receives and
+  // whether the HUD was visible at that instant (a local counter could never fail).
+  await page.evaluate(() => {
+    window.__fPressProbe = { total: 0, whileVisible: 0 };
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'f' && e.key !== 'F') return;
+      window.__fPressProbe.total += 1;
+      const el = document.querySelector('.drive-hud__speed');
+      const root = el && el.closest('.drive-hud');
+      if (document.body.classList.contains('is-driving') || (root && root.classList.contains('is-visible'))) window.__fPressProbe.whileVisible += 1;
+    }, true);
+  }).catch(() => {});
+  for (let i = 0; i < 10 && !hud.visible; i++) {
+    hud = await inCarState();
+    if (hud.visible) break;
+    await page.keyboard.press('f');
+    probe.fPresses += 1;
+    await page.waitForTimeout(1500);
+    hud = await inCarState();
+  }
+  const fProbe = await page.evaluate(() => window.__fPressProbe || null).catch(() => null);
+  probe.fPressesObserved = fProbe ? fProbe.total : null;
+  probe.fPressesAfterHud = fProbe ? fProbe.whileVisible : null;
+  markers.inCar = hud.visible === true;
+  if (!markers.inCar) {
+    errors.push(`car never entered: drive HUD never visible after ${probe.fPresses} F presses (element exists: ${hud.exists})`);
+    return fail();
+  }
+
+  const sample = () => page.evaluate(() => {
+    const H = window.__lmHook;
+    const cam = H && H.camera;
+    const el = document.querySelector('.drive-hud__speed');
+    const speedText = el ? String(el.textContent || '') : null;
+    const parsed = speedText === null ? NaN : parseFloat(speedText);
+    const e = cam && cam.matrixWorld ? cam.matrixWorld.elements : null;
+    return {
+      speedKmh: Number.isFinite(parsed) ? parsed : null,
+      speedText,
+      pos: e ? [e[12], e[14]] : null,
+      fwd: e ? [-e[8], -e[10]] : null,
+    };
+  }).catch(() => null);
+
+  const first = await sample();
+  if (!first || !first.pos || !first.fwd) {
+    errors.push('probe camera matrixWorld unavailable (no pixel guessing)');
+    return fail();
+  }
+  const headingDeg = (fwd) => (Math.atan2(fwd[0], fwd[1]) * 180) / Math.PI;
+  probe.start = { pos: [round2(first.pos[0]), round2(first.pos[1])], headingDeg: round2(headingDeg(first.fwd)) };
+
+  const waypoints = [...loaded.route.waypoints];
+  const ringStartIdx = waypoints.length;
+  for (const p of loaded.traversal.points) {
+    const last = waypoints[waypoints.length - 1];
+    if (!last || last[0] !== p[0] || last[1] !== p[1]) waypoints.push([p[0], p[1]]);
+  }
+  probe.waypointCount = waypoints.length;
+  probe.ringStartIdx = targetKind === 'roundabout' ? ringStartIdx : null;
+
+  await page.keyboard.down('w');
+  const driveStart = Date.now();
+
+  // Steer-sign calibration at speed (drive-stop pattern): hold `a` 1.2 s.
+  await page.waitForTimeout(1500);
+  const cal1 = await sample();
+  await page.keyboard.down('a');
+  await page.waitForTimeout(1200);
+  const cal2 = await sample();
+  await page.keyboard.up('a').catch(() => {});
+  let steerSign = null;
+  if (cal1 && cal2 && cal1.fwd && cal2.fwd) {
+    const delta = wrapDeg(headingDeg(cal2.fwd) - headingDeg(cal1.fwd));
+    if (delta > 0.5) steerSign = 'a';
+    else if (delta < -0.5) steerSign = 'd';
+    probe.steerCalibration = { beforeDeg: round2(headingDeg(cal1.fwd)), afterDeg: round2(headingDeg(cal2.fwd)), deltaDeg: round2(delta), calibratedFrom: 'a' };
+  }
+  probe.steerSign = steerSign;
+  const posKey = steerSign === 'd' ? 'd' : 'a';
+  const negKey = posKey === 'a' ? 'd' : 'a';
+
+  let held = null;
+  const setSteer = async (key) => {
+    if (held === key) return;
+    if (held) await page.keyboard.up(held).catch(() => {});
+    held = key;
+    if (key) await page.keyboard.down(key).catch(() => {});
+  };
+
+  const posHist = [];
+  let lastRecoverAt = 0;
+  let peak = null;
+  let wpIdx = 0;
+  let proofCaptured = false;
+  let routeCompleted = false;
+  let throttle = true;
+  const setThrottle = async (on) => {
+    if (throttle === on) return;
+    throttle = on;
+    if (on) await page.keyboard.down('w').catch(() => {});
+    else await page.keyboard.up('w').catch(() => {});
+  };
+  const timeboxMs = DRIVE_ROUTE_TIMEBUDGET_MS[targetKind];
+  // The ring is a ~10 m radius loop: full-lock steering at 55 km/h cannot follow
+  // it, so the ring phase runs slower (the band metric stays the same).
+  const governor = targetKind === 'roundabout' ? { releaseKmh: 30, resumeKmh: 12 } : { releaseKmh: 55, resumeKmh: 30 };
+  probe.governor = governor;
+
+  while (Date.now() - driveStart < timeboxMs) {
+    const s = await sample();
+    if (!s || !s.pos || !s.fwd) { errors.push('probe camera lost during the drive'); break; }
+    // Advance when the waypoint is reached OR (on the approach only) is well
+    // behind the car: a full-lock overshoot must not turn the follower into an
+    // orbit around a waypoint it already passed. On the ring the points are
+    // followed IN ORDER and at most ONE per sample: on a 10 m ring many points
+    // sit within any advance radius, and a while-loop would burn the whole ring
+    // while the car drives straight across it.
+    const onRing = targetKind === 'roundabout' && wpIdx >= ringStartIdx;
+    if (onRing) {
+      if (wpIdx < waypoints.length - 1) {
+        const w = waypoints[wpIdx];
+        const d = Math.hypot(w[0] - s.pos[0], w[1] - s.pos[1]);
+        const aheadM = (w[0] - s.pos[0]) * s.fwd[0] + (w[1] - s.pos[1]) * s.fwd[1];
+        if (d < 5 || (aheadM < 0 && d < 20)) wpIdx++;
+      }
+    } else {
+      while (wpIdx < waypoints.length - 1) {
+        const w = waypoints[wpIdx];
+        const d = Math.hypot(w[0] - s.pos[0], w[1] - s.pos[1]);
+        const aheadM = (w[0] - s.pos[0]) * s.fwd[0] + (w[1] - s.pos[1]) * s.fwd[1];
+        if (d < DRIVE_ROUTE_ADVANCE_M || (aheadM < -10 && d < 40)) wpIdx++;
+        else break;
+      }
+    }
+    const wp = waypoints[Math.min(onRing ? wpIdx + 3 : wpIdx, waypoints.length - 1)];
+    const dist = Math.hypot(wp[0] - s.pos[0], wp[1] - s.pos[1]);
+    const hdg = headingDeg(s.fwd);
+    const brg = (Math.atan2(wp[0] - s.pos[0], wp[1] - s.pos[1]) * 180) / Math.PI;
+    const err = wrapDeg(brg - hdg);
+    const speed = s.speedKmh;
+    if (speed !== null) probe.hud.numericObserved = true;
+    const idx = probe.samples.length;
+    probe.samples.push({ tMs: Date.now() - driveStart, speedKmh: speed, pos: [round2(s.pos[0]), round2(s.pos[1])], waypoint: wpIdx, distToWaypointM: round2(dist), headingDeg: round2(hdg), bearingDeg: round2(brg), errorDeg: round2(err), steer: null });
+    if (speed !== null && (peak === null || speed > peak)) { peak = speed; probe.peakAtMs = Date.now() - driveStart; }
+
+    const key = Math.abs(err) <= STEER_DEADBAND_DEG ? null : (err > 0 ? posKey : negKey);
+    await setSteer(key);
+    probe.samples[idx].steer = key;
+
+    // Speed governor: full throttle reaches ~200 km/h here, where bang-bang
+    // steering at 500 ms decisions can only orbit. Keep the car in a
+    // controllable band by releasing/holding the throttle (no brake key: `s`
+    // reverses once stopped).
+    if (speed !== null) {
+      if (speed > governor.releaseKmh) await setThrottle(false);
+      else if (speed < governor.resumeKmh) await setThrottle(true);
+    }
+
+    // Proof moment: geometric accumulation over all samples so far.
+    if (!proofCaptured) {
+      const positions = probe.samples.map((x) => x.pos);
+      let proven = false;
+      if (targetKind === 'bridge') {
+        // The crossing marker uses the CLOSE band (8 m): a 30 m band can be
+        // touched at both bridge ends without ever driving the deck.
+        const close = bridgeSpan(positions, loaded.traversal.points, 8);
+        const closeFast = probe.samples.filter((x) => x.speedKmh !== null && x.speedKmh >= 5 && projectOnPolyline(x.pos, loaded.traversal.points).distance <= 8).length;
+        proven = close.span >= 0.8 && closeFast >= 2;
+      } else {
+        const prog = ringProgress(positions, T.centre, T.radiusM);
+        proven = Math.abs(prog.degrees) >= 300;
+      }
+      if (proven) {
+        const p = path.join(outDir, `${targetKind}.png`);
+        await page.screenshot({ path: p }).catch(() => {});
+        probe.screenshots.proof = p;
+        screenshots.push(p);
+        probe.proofAtMs = Date.now() - driveStart;
+        proofCaptured = true;
+      }
+    }
+
+    // The planned path is finished once its last waypoint is actually reached
+    // (8 m): the drive ends instead of orbiting the endpoint. Facing away from
+    // it early is not completion.
+    if (wpIdx === waypoints.length - 1 && dist < 8) { routeCompleted = true; break; }
+
+    // Stuck recovery (perf / drive-stop pattern).
+    const now = Date.now();
+    posHist.push({ t: now, x: s.pos[0], z: s.pos[1] });
+    while (posHist.length && now - posHist[0].t > 2600) posHist.shift();
+    const oldest = posHist[0];
+    let recovered = false;
+    if (oldest && now - oldest.t >= 1900 && now - lastRecoverAt > 5000) {
+      const moved = Math.hypot(s.pos[0] - oldest.x, s.pos[1] - oldest.z);
+      if (moved < 3) {
+        await page.keyboard.up('w').catch(() => {});
+        await setSteer(null);
+        await page.keyboard.down('s').catch(() => {});
+        await page.keyboard.down(negKey).catch(() => {});
+        await page.waitForTimeout(1500);
+        await page.keyboard.up('s').catch(() => {});
+        await page.keyboard.up(negKey).catch(() => {});
+        await page.keyboard.down('w').catch(() => {});
+        throttle = true;
+        lastRecoverAt = Date.now();
+        posHist.length = 0;
+        probe.recoveries += 1;
+        recovered = true;
+      }
+    }
+    if (recovered) {
+      await page.waitForTimeout(DRIVE_ROUTE_SAMPLE_MS);
+      continue;
+    }
+    // Steering duty cycle: hold the steer key for a share of the sample
+    // interval proportional to the error (full lock only for large errors),
+    // then coast the remainder. Bang-bang sign, modulated hold: the ring is a
+    // ~10 m loop and permanent full lock just oscillates across it.
+    const holdMs = key === null ? 0 : Math.max(120, Math.min(450, Math.round(Math.abs(err) * 5)));
+    if (holdMs > 0) await page.waitForTimeout(holdMs);
+    if (holdMs < DRIVE_ROUTE_SAMPLE_MS) {
+      await setSteer(null);
+      await page.waitForTimeout(DRIVE_ROUTE_SAMPLE_MS - holdMs);
+    }
+  }
+
+  await setSteer(null);
+  await page.keyboard.up('w').catch(() => {});
+
+  const positions = [probe.start.pos, ...probe.samples.map((x) => x.pos)];
+  let travelled = 0;
+  for (let i = 1; i < positions.length; i++) travelled += Math.hypot(positions[i][0] - positions[i - 1][0], positions[i][1] - positions[i - 1][1]);
+  probe.travelledM = round2(travelled);
+
+  const identityPoint = targetKind === 'bridge' ? T.midpoint : T.centre;
+  probe.nearestTargetM = positions.length
+    ? round2(Math.min(...positions.map((p) => Math.hypot(p[0] - identityPoint[0], p[1] - identityPoint[1]))))
+    : null;
+
+  if (targetKind === 'bridge') {
+    probe.bridgeSpan = bridgeSpan(positions, loaded.traversal.points, 30);
+    probe.bridgeSpanClose = bridgeSpan(positions, loaded.traversal.points, 8);
+    probe.closeFastSamples = probe.samples.filter((x) => x.speedKmh !== null && x.speedKmh >= 5 && projectOnPolyline(x.pos, loaded.traversal.points).distance <= 8).length;
+    markers.bridgeCrossed = probe.bridgeSpanClose.span >= 0.8 && probe.closeFastSamples >= 2;
+  } else {
+    probe.ringProgress = ringProgress(positions, T.centre, T.radiusM);
+    markers.roundaboutCircled = Math.abs(probe.ringProgress.degrees) >= 300;
+  }
+  probe.routeCompleted = routeCompleted;
+  probe.peakKmh = peak;
+  markers.hudNumericObserved = probe.hud.numericObserved === true;
+  markers.fPressesAfterHudZero = probe.fPressesAfterHud === 0;
+  markers.travelled100m = travelled >= 100;
+  markers.reachedTarget = probe.nearestTargetM !== null && probe.nearestTargetM <= 40;
+  markers.noPageErrors = collector.pageErrors.length === 0;
+
+  if (!proofCaptured) {
+    const p = path.join(outDir, `${targetKind}.png`);
+    await page.screenshot({ path: p }).catch(() => {});
+    probe.screenshots.final = p;
+    screenshots.push(p);
+  }
+  probe.screenshot = screenshots[screenshots.length - 1] || null;
+
+  if (targetKind === 'bridge' && !markers.bridgeCrossed) {
+    probe.honestGap = { nearestM: probe.nearestTargetM, reason: `timebox ${timeboxMs} ms expired with close bridge span ${probe.bridgeSpanClose ? round2(probe.bridgeSpanClose.span) : null} < 0.8 (close-fast samples ${probe.closeFastSamples})` };
+  }
+  if (targetKind === 'roundabout' && !markers.roundaboutCircled) {
+    probe.honestGap = { nearestM: probe.nearestTargetM, reason: `timebox ${timeboxMs} ms expired with ring degrees ${probe.ringProgress ? round2(probe.ringProgress.degrees) : null} (< 300)` };
+  }
+
+  for (const [name, ok] of Object.entries(markers)) {
+    if (ok !== true) errors.push(`marker failed: ${name}`);
+  }
+  return fail();
+}
+
 // ------------------------------------------------------------------ scenario --
 
 // The pre-Phase-11 boot flow (unchanged semantics for shell builds), plus the
@@ -2063,6 +2598,9 @@ async function verify(dir, opts = {}) {
   const scenario = opts.scenario || 'boot';
   // Unknown scenarios refuse up front: a typo must never silently run `boot`.
   if (!SCENARIOS.includes(scenario)) return { ok: false, verb: 'verify', error: `unknown --scenario: ${scenario}` };
+  if (scenario === 'drive-route' && opts.target !== undefined && !DRIVE_ROUTE_TARGETS.includes(opts.target)) {
+    return { ok: false, verb: 'verify', error: `unknown --target: ${opts.target} (only ${DRIVE_ROUTE_TARGETS.join('|')})` };
+  }
   const headed = !!opts.headed;
   const started = Date.now();
   const runId = `run-${Date.now()}`;
@@ -2145,7 +2683,7 @@ async function verify(dir, opts = {}) {
 
   try {
     // 1. Serve the deployed build (stdout piped, never forwarded — stdout purity).
-    serveProc = spawn(process.execPath, ['toolkit/index.js', 'serve', dir, '--port', String(servePort), ...(scenario === 'perf' || scenario === 'drive-stop' ? ['--probe'] : [])], {
+    serveProc = spawn(process.execPath, ['toolkit/index.js', 'serve', dir, '--port', String(servePort), ...(scenario === 'perf' || scenario === 'drive-stop' || scenario === 'drive-route' ? ['--probe'] : [])], {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let serveUp = false;
@@ -2312,6 +2850,72 @@ async function verify(dir, opts = {}) {
         out.artifact = outPath;
       } catch (e) {
         out.errors.push(`could not write drive-stop artifact: ${e.message}`);
+        out.ok = false;
+        out.verdict = 'FAIL';
+      }
+      return out;
+    }
+
+    if (scenario === 'drive-route') {
+      const page = await ctx.newPage();
+      await page.addInitScript(gpuInitScript);
+      await page.addInitScript(baseInitScript);
+      // Same stylesheet seam capture-landmarks.js uses: a shell-less direct URL
+      // serves the document without its CSS link, leaving hidden HUD elements
+      // visible (unstyled page, polluted innerText).
+      try {
+        const html2 = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+        const cssMatch = html2.match(/\/assets\/index-[A-Za-z0-9_-]+\.css/);
+        if (cssMatch) {
+          await page.addInitScript((href) => {
+            document.addEventListener('DOMContentLoaded', () => {
+              if (document.getElementById('lm-perf-style')) return;
+              const l = document.createElement('link');
+              l.id = 'lm-perf-style';
+              l.rel = 'stylesheet';
+              l.href = href;
+              document.head.appendChild(l);
+            });
+          }, cssMatch[0]);
+        }
+      } catch {}
+      if (startupObj && startupObj.probe && startupObj.probe.init) {
+        await page.addInitScript(({ src, announce }) => {
+          if (location.hash !== announce) return;
+          window.__lmHook = window.__lmHook || { camera: null, scene: null, renderer: null, loops: 0, armed: false };
+          (0, eval)('(function(){\n' + src + '\n})();');
+        }, { src: startupObj.probe.init, announce: '#lm-probe' });
+      }
+      const collector = attachCollector(page);
+      const r = await runDriveRouteScenario(page, servePort, dir, opts, collector, startupObj);
+      await page.close().catch(() => {});
+      const profileUsed = fs.existsSync(profileDir) && fs.readdirSync(profileDir).length > 0;
+      const freshProfile = profileExistedBefore === false && profileUsed;
+      const allTrue = Object.values(r.markers || {}).every((v) => v === true);
+      const verdict = !(r.errors || []).length && allTrue ? 'PASS' : 'FAIL';
+      const out = {
+        ok: verdict === 'PASS',
+        verb: 'verify',
+        scenario: 'drive-route',
+        verdict,
+        dir,
+        buildShell: shellExpected,
+        shellExpected,
+        ...r.probe,
+        markers: r.markers,
+        errors: r.errors || [],
+        freshProfile,
+        profileUsed,
+        screenshots: r.screenshots || [],
+        durationMs: Date.now() - started,
+      };
+      const outPath = opts.outPath || path.join(r.evidenceDir || path.join('builds', '18-drive-route'), `${opts.target || 'bridge'}.json`);
+      try {
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        fs.writeFileSync(outPath, JSON.stringify(out, null, 2));
+        out.artifact = outPath;
+      } catch (e) {
+        out.errors.push(`could not write drive-route artifact: ${e.message}`);
         out.ok = false;
         out.verdict = 'FAIL';
       }

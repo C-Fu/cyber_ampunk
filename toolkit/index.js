@@ -12,7 +12,7 @@ const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'
 // Flags that take a value. Parsed ONCE here so a flag's value can never leak into
 // the positional list (WR-01: `deploy mods/ampang --map metro` must never read
 // 'metro' as the build dir). Every other `--flag` is a boolean.
-const FLAGS_WITH_VALUE = new Set(['--port', '--host', '--map', '--scenario', '--map-name', '--from', '--settle', '--only', '--mod', '--build-dir', '--seconds', '--ceiling',
+const FLAGS_WITH_VALUE = new Set(['--port', '--host', '--map', '--scenario', '--map-name', '--from', '--settle', '--only', '--mod', '--build-dir', '--seconds', '--ceiling', '--target',
   // generate-world (GEN-07): --pin takes a contained pin source path; the
   // pin-defaults flag (--from-pin) stays BOOLEAN and must never join this set.
   '--pin',
@@ -93,7 +93,7 @@ verbs.lintglb = (args) => {
   const file = args.pos[0];
   return file ? lintGlb(file) : { ok: false, error: 'usage: lintglb <glb> [--selftest]' };
 };
-const VERIFY_USAGE = 'usage: verify <dir> [--scenario boot|walk|drive|title|select|serve|perf|drive-stop] [--map-name <w>] [--direct-url] [--settle <ms>] [--num <name>] [--headed] [--seconds <s>] [--ceiling <file>] [--out <file>] [--allow-software]';
+const VERIFY_USAGE = 'usage: verify <dir> [--scenario boot|walk|drive|title|select|serve|perf|drive-stop|drive-route] [--map-name <w>] [--target bridge|roundabout] [--direct-url] [--settle <ms>] [--num <name>] [--headed] [--seconds <s>] [--ceiling <file>] [--out <file>] [--allow-software]';
 verbs.verify = async (args) => {
   const dir = args.pos[0];
   if (!dir) return { ok: false, error: VERIFY_USAGE };
@@ -112,6 +112,7 @@ verbs.verify = async (args) => {
   return verify(dir, {
     scenario: args.flags.scenario,
     mapName: args.flags['map-name'],
+    target: args.flags.target,
     directUrl: args.flags['direct-url'] === true,
     settleMs,
     headed: args.flags.headed === true,
