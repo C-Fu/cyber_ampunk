@@ -150,7 +150,7 @@ Carried candidates (deferred): GATE-05 Intel leg (blocked-env, needs Intel-Gen9 
 
 - **Tech stack**: Node.js tooling (matches existing scripts); MCP server in Node; **forma (`forma-3d`, MCP + CLI)** for landmark/kit mesh authoring (replaces Blender); game build stays as captured (no rebuild).
 - **Compatibility**: All map/data mods must load in the captured build unchanged — formats must match exactly what the bundle's loaders expect (validated via verification scripts + boot test).
-- **Legal/ownership**: Game assets and bundle are third-party copyrighted work; mods are for personal use; no public redistribution.
+- **Legal/ownership**: Upstream game is MIT licensed (Copyright (c) 2026 Anderson Mancini and Sunag); user directed publishing the three-world build to GitHub Pages on 2026-12-09 (supersedes the earlier personal-use-only rule). Embedded third-party libraries (three.js MIT, Rapier Apache-2.0, MapLibre BSD-3) keep their notices; OSM data stays ODbL-attributed.
 - **Fragility**: Hashed filenames and WASM decoders are version-pinned; a future live-site rebuild invalidates bundle-derived knowledge — docs must record bundle offsets/names alongside semantic meaning.
 - **Performance (v2.0)**: Map v2 additions must stay within the captured build's draw-call budget — the title screen must not pay for world loading, and new kit pieces use instancing + KTX2 or GLB PBR.
 - **Tooling license**: forma is GPL-3.0 — used as a dev/build tool only; nothing from it is redistributed inside the game build.
