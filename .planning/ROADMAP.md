@@ -131,7 +131,7 @@ Plans:
 | 15. Offline MapLibre Viewer | 5/5 | Complete   | 2026-12-06 |
 | 16. Generator Roads, Spawn & Three-World Routing | 5/5 | Complete   | 2026-12-07 |
 | 17. Building Fillers & Parameterization Proof | 5/5 | Complete   | 2026-12-07 |
-| 18. Three-World Gate & Perf Proof | 0/0 | Not started | - |
+| 18. Three-World Gate & Perf Proof | 6/6 | Complete   | 2026-12-08 |
 
 ## Next
 
