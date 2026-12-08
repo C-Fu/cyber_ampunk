@@ -796,7 +796,20 @@ async function main() {
     // carry the full scan shape plus live prerequisites, and — when recorded
     // from a pin — match the active manifest scan including the pathTaken.
     before = failures.length;
-    const artifactPath = path.join(REPO, '.planning/phases/14-bake-spikes-pinned-extract-shared-geo-module/14-artifact-scan.json');
+    // Live under .planning/phases/ while active, archived under milestones/ after close.
+    const artifactPath = (() => {
+      const dir = '14-bake-spikes-pinned-extract-shared-geo-module';
+      const live = path.join(REPO, '.planning/phases', dir, '14-artifact-scan.json');
+      if (fs.existsSync(live)) return live;
+      const ms = path.join(REPO, '.planning/milestones');
+      if (fs.existsSync(ms)) {
+        for (const d of fs.readdirSync(ms).sort()) {
+          const p = path.join(ms, d, dir, '14-artifact-scan.json');
+          if (fs.existsSync(p)) return p;
+        }
+      }
+      return live;
+    })();
     const artifact = readJsonSafe(artifactPath);
     expect(artifact !== null, 'artifact-scan', '14-artifact-scan.json must exist in the phase dir');
     if (artifact !== null) {

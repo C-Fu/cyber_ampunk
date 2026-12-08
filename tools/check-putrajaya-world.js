@@ -150,7 +150,21 @@ const SPLICE = {
 // height, seed).
 const FILLER_STRIDE = 7;
 const FILLER_FIELDS = ['x', 'z', 'yaw', 'width', 'depth', 'height', 'seed'];
-const SHAPE_DECISION = path.join(REPO, '.planning', 'phases', '17-building-fillers-parameterization', '17-SHAPE-DECISION.md');
+// Phase docs live under .planning/phases/ while the milestone is active and are
+// moved into .planning/milestones/<version>-phases/ on archival - resolve both.
+const resolvePhaseDoc = (dir, file) => {
+  const live = path.join(REPO, '.planning', 'phases', dir, file);
+  if (fs.existsSync(live)) return live;
+  const ms = path.join(REPO, '.planning', 'milestones');
+  if (fs.existsSync(ms)) {
+    for (const d of fs.readdirSync(ms).sort()) {
+      const p = path.join(ms, d, dir, file);
+      if (fs.existsSync(p)) return p;
+    }
+  }
+  return live;
+};
+const SHAPE_DECISION = resolvePhaseDoc('17-building-fillers-parameterization', '17-SHAPE-DECISION.md');
 const EXPECTED_BUILDINGS = { footprints: 485, clearanceMarginM: 0.6, clearanceEpsilonM: 0.02 };
 
 // The seven allowlist touchpoints (16-01): worlds.js is the single source; the

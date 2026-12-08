@@ -56,6 +56,16 @@ function main() {
           }
         }
       }
+      // Unquoted CSS url(/fonts/...) and JS import(/assets/...) forms: paren-anchored.
+      for (const name of entries) {
+        const from = `(/${name}`;
+        let idx = 0;
+        while ((idx = text.indexOf(from, idx)) >= 0) {
+          text = text.slice(0, idx) + `(${base}/${name}` + text.slice(idx + from.length);
+          idx += base.length + name.length + 1;
+          replacements++;
+        }
+      }
       // The shell's post-pick URL rewrite targets the site root.
       for (const q of quotes) {
         const from = `${q}/?map=`;

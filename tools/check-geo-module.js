@@ -217,7 +217,21 @@ function main() {
   // unknown classes fall back to the minor entry, and the bake verb sources
   // its manifest widthTable from geo/widths.js (no local width literals).
   {
-    const widthsDocPath = path.join(REPO, '.planning/phases/14-bake-spikes-pinned-extract-shared-geo-module/width-sim/widths.json');
+    // Live under .planning/phases/ while active, archived under milestones/ after close.
+    const widthsDocPath = (() => {
+      const dir = '14-bake-spikes-pinned-extract-shared-geo-module';
+      const rel = path.join('width-sim', 'widths.json');
+      const live = path.join(REPO, '.planning/phases', dir, rel);
+      if (fs.existsSync(live)) return live;
+      const ms = path.join(REPO, '.planning/milestones');
+      if (fs.existsSync(ms)) {
+        for (const d of fs.readdirSync(ms).sort()) {
+          const p = path.join(ms, d, dir, rel);
+          if (fs.existsSync(p)) return p;
+        }
+      }
+      return live;
+    })();
     let widthsDoc = null;
     if (!fs.existsSync(widthsDocPath)) {
       fail('widths', 'missing width-sim/widths.json — hard failure, never a skip');
