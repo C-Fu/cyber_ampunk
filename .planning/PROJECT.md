@@ -30,9 +30,21 @@ Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the captured
 - **Gate:** 35-row three-world matrix PASS on the present adapter with negative fixture per marker, viewer smoke, parity, reproducibility (redecode + regenerate hash identity), tamper-refusing perf mechanism.
 - **Known gaps:** GATE-05 Intel leg unmeasured (BLOCKED-ENV, no Intel-Gen9 adapter; exact command recorded); perf ceiling currently not reproducible on this machine even for pristine metro (recorded, never weakened); Nyquist VALIDATION.md files remain draft; two drive-stop judgement calls (absolute tolerance at 0 prior, fail-closed prior) awaiting sign-off. Full list: `v2.1-MILESTONE-AUDIT.md` (archived).
 
-## Next Milestone Goals
+## Current Milestone: v2.2 Creation Tool UI
 
-Not yet scoped. Candidates: the future import-a-location creation tool UI (geocoder over the parameterized pipeline), GATE-05 Intel leg on suitable hardware, and the carried tech-debt list in ROADMAP.md. Start with `/gsd-new-milestone`.
+**Goal:** Turn the parameterized Putrajaya pipeline into a usable import-a-location creation tool: pick any place on a map, generate a drivable world from it, preview it, and deploy it into the game.
+
+**Target features:**
+- Create page (`create.html`/`create.js`) in the viewer tree reusing vendored MapLibre; its own check permits exactly one external host (`nominatim.openstreetmap.org`) while `check-viewer`'s zero-network scope for the viewer page stays untouched
+- Location input: place-name search (Nominatim, UA + rate-limited), map click/drag bbox pick, raw lat/lon; preset (800×800, 2400×2000) + custom W×H with live bbox preview
+- Dev-only job endpoints on `toolkit serve` (`/__jobs/...`): strict validation (repo-contained out, world-name regex, fixed verb argv arrays, no shell interpolation), stage-level progress (stage, elapsed, log tail) for multi-minute bakes
+- Outputs: census summary (buildings/roads/height-fallback share), auto-open the viewer on the new world, one-click deploy to the game build + launch hint
+- End-to-end proof: one fresh location through the whole flow, booted and driven in the game in-phase; existing Putrajaya gate rows stay green
+- Checks: create-page network scan (Nominatim-only), job-endpoint validation negatives (traversal/arg-injection/world-name), progress + e2e evidence
+
+**Key context:** v2.2; research first (new ground: Nominatim usage policy, local exec-endpoint security, draw-bbox interaction); scope fenced to UI + jobs + checks + one E2E proof.
+
+**Carried candidates (not scoped into v2.2):** GATE-05 Intel leg (needs Intel-Gen9 hardware), gate registry self-check rows, still.source metadata re-record, Nyquist `VALIDATION.md` reconciliation, drive-stop judgement-call sign-offs, moving train colliders, MCP/CLI parity, station vertex compaction, Intel perf repeat artifacts.
 
 <details>
 <summary>Archived: v2.0 milestone framing (shipped 2026-12-06)</summary>
@@ -84,10 +96,6 @@ Not yet scoped. Candidates: the future import-a-location creation tool UI (geoco
 - ✓ Per-adapter perf ceilings (schema 2) and Saloma LED breath measured at 4.0 s — v2.0 (Phase 13)
 - ✓ Moving LRT trains via guarded D-16 overlay splice (`?notrains` kill switch; static colliders — see Context) — v2.0 (Phase 13 gap closure)
 
-### Active
-
-<!-- Current scope. Building toward these. -->
-
 - ✓ Baked, pinned Putrajaya vector extract (roads + building polygons, 2400×2000 m at the Putra Mosque core) consumed offline by the generator and the viewer — Phase 14 (PBF path decided by measured scan)
 - ✓ MapLibre-style viewer: cyberpunk-coloured roads + 3D-extruded building boxes (resolved heights with provenance toggle), no contour lines, no detailed 3D models — Phase 15
 - ✓ `toolkit` generator verb: pinned extract → drivable `?map=putrajaya_test` world (road graph + landuse paint, collidable filler boxes, spawn on a real road), parameterized by center/bbox/`--pin` — Phases 16–17
@@ -97,6 +105,15 @@ Not yet scoped. Candidates: the future import-a-location creation tool UI (geoco
 - ✓ Second-bbox parameterization proof (Merdeka 800×800 m boot PASS) via contained `--pin` — Phase 17
 
 Carried candidates (deferred): GATE-05 Intel leg (blocked-env, needs Intel-Gen9 hardware); moving train colliders; MCP/CLI parity; station vertex compaction; Intel perf repeat artifacts; Nyquist `VALIDATION.md` reconciliation; gate registry self-check rows; still.source metadata re-record.
+
+### Active
+
+<!-- Current scope. Building toward these. -->
+
+- [ ] Create page with location search/pick/lat-lon + live bbox preview (Nominatim-only external host, checked)
+- [ ] Dev-only validated job endpoints + stage progress on `toolkit serve`
+- [ ] Census summary, auto-open viewer, one-click deploy of the generated world
+- [ ] One fresh-location end-to-end proof (boot + drive in game) with existing gate rows green
 
 ### Out of Scope
 
@@ -180,4 +197,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-08 after v2.1 milestone complete*
+*Last updated: 2026-12-09 after v2.2 milestone start*
