@@ -1,0 +1,894 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- analytics removed for offline build -->
+    <meta
+      name="viewport"
+      content="width=device-width, user-scalable=no, initial-scale=1, shrink-to-fit=no, minimum-scale=1.0, maximum-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#000000" />
+    <link rel="icon" href="/cyber_ampunk/icons/favicon-32.png" sizes="32x32" type="image/png" />
+    <link rel="apple-touch-icon" href="/cyber_ampunk/icons/apple-touch-icon.png" />
+    <!-- Install as an app (Android: fullscreen, landscape) -->
+    <link rel="manifest" href="/cyber_ampunk/manifest.webmanifest" />
+
+    <title>CYBER_AMPUNK | Cyberpunk Driving Game in WebGPU</title>
+    <meta
+      name="title"
+      content="CYBER_AMPUNK | Cyberpunk Driving Game in WebGPU"
+    />
+    <meta
+      name="description"
+      content="A free-to-play cyberpunk driving game in the browser: race a neon city at night in the rain, drift for points, nitro, traffic and a synthwave radio. Real-time WebGPU, Three.js and TSL "
+    />
+    <meta
+      name="keywords"
+      content="driving game, racing game, browser game, free to play, drift, cyberpunk, WebGPU, Three.js, TSL, Three Shading Language, neon city, rain, open world, C-Fu"
+    />
+    <meta name="author" content="C-Fu" />
+    <meta name="creator" content="C-Fu" />
+    <meta name="publisher" content="C-Fu" />
+    <meta
+      name="robots"
+      content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"
+    />
+    <meta name="googlebot" content="index, follow" />
+    <meta name="google" content="notranslate" />
+    <link rel="canonical" href="https://start.homelab.my/" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://start.homelab.my/" />
+    <meta
+      property="og:site_name"
+      content="CYBER_AMPUNK"
+    />
+    <meta
+      property="og:title"
+      content="CYBER_AMPUNK | Cyberpunk Driving Game in WebGPU"
+    />
+    <meta
+      property="og:description"
+      content="Meh try cyberpunk version of Ampunk bila diKelantankan"
+    />
+    <meta
+      property="og:image"
+      content="https://start.homelab.my/cyber_ampunk_banner.webp"
+    />
+    <meta property="og:image:type" content="image/webp" />
+    <meta property="og:image:width" content="2720" />
+    <meta property="og:image:height" content="1530" />
+    <meta
+      property="og:image:alt"
+      content="Meh try cyberpunk version of Ampunk bila diKelantankan"
+    />
+    <meta property="og:locale" content="en_US" />
+
+    <!-- Twitter -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:site" content="@C-Fu" />
+    <meta name="twitter:creator" content="@C-Fu" />
+    <meta property="twitter:domain" content="start.homelab.my" />
+    <meta
+      property="twitter:url"
+      content="https://start.homelab.my/"
+    />
+    <meta
+      name="twitter:title"
+      content="CYBER_AMPUNK | Cyberpunk Driving Game in WebGPU"
+    />
+    <meta
+      name="twitter:description"
+      content="Meh try cyberpunk version of Ampunk bila diKelantankan"
+    />
+    <meta
+      name="twitter:image"
+      content="https://start.homelab.my/cyber_ampunk_banner.webp"
+    />
+    <meta
+      name="twitter:image:alt"
+      content="Meh try cyberpunk version of Ampunk bila diKelantankan"
+    />
+
+    <!-- App / mobile -->
+    <meta name="application-name" content="CYBER_AMPUNK" />
+    <meta name="mobile-web-app-title" content="CYBER_AMPUNK" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="CYBER_AMPUNK" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="format-detection" content="telephone=no" />
+
+    <!-- Structured Data (JSON-LD). Kept classic: the page must carry no module script before a world pick. -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "VideoGame",
+        "name": "CYBER_AMPUNK",
+        "description": "A free-to-play cyberpunk driving game in the browser: race a neon city at night in the rain, drift for points, nitro, traffic and a synthwave radio. Real-time WebGPU, Three.js and TSL ",
+        "url": "https://start.homelab.my/",
+        "image": "https://start.homelab.my/cyber_ampunk_banner.webp",
+        "screenshot": "https://start.homelab.my/cyber_ampunk_banner.webp",
+        "author": [
+          {
+            "@type": "Person",
+            "name": "C-Fu"
+          }
+        ],
+        "genre": ["Racing", "Driving", "Open world"],
+        "gamePlatform": "Web Browser",
+        "playMode": "SinglePlayer",
+        "applicationCategory": "GameApplication",
+        "operatingSystem": "Web Browser",
+        "browserRequirements": "Requires JavaScript, WebGPU support",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "softwareVersion": "2.0",
+        "keywords": "driving game, drift, cyberpunk, WebGPU, Three.js, TSL, C-Fu"
+      }
+    </script>
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/cyber_ampunk/fonts/orbitron-latin.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/cyber_ampunk/fonts/gloock-latin.woff2" />
+    <!-- The captured game stylesheet (index-EZerhYt4.css) is NOT linked here: the
+         shell is self-contained (UI-SPEC §Asset Bindings), and pre-pick pages must
+         fetch no game assets. The boot loader injects it at pick/boot time
+         (loadGameStylesheet in importOnce) — the HUD the bundle builds is styled
+         by it, so without that injection the game renders unstyled. Do not
+         "simplify" this to a <head> link: retained shell-era rules also fought
+         this page's inline CSS (tagline size, force-glazed fonts) pre-pick. -->
+    <style>
+      /* CYBER_AMPUNK static title shell (UI-SPEC 10-UI-SPEC.md).
+         Self-contained: the captured game stylesheet is not relied on for these classes. */
+      @font-face {
+        font-family: "Orbitron";
+        font-style: normal;
+        font-weight: 400 700;
+        font-display: swap;
+        src: url("/cyber_ampunk/fonts/orbitron-latin.woff2") format("woff2");
+      }
+      @font-face {
+        font-family: "Gloock";
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url("/cyber_ampunk/fonts/gloock-latin.woff2") format("woff2");
+      }
+
+      body:has(#title-shell) {
+        margin: 0;
+        background: #05070a;
+        /* The page must never scroll before a pick: no 3D, no map, one viewport. */
+        overflow: hidden;
+      }
+      /* Block ↔ inline framing: the shell is a viewport-sized block box that must
+         never inherit inline line-box struts from the page's own reset styles. */
+      body:has(#title-shell) > * {
+        display: block;
+        flex: none;
+      }
+
+      #title-shell.intro-container {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        overflow-y: auto;
+        background: #05070a;
+        color: #c8d3e0;
+        font-family: "Orbitron", system-ui, -apple-system, "Segoe UI", sans-serif;
+        font-size: 16px;
+        font-weight: 400;
+        line-height: 1.5;
+        padding: 64px;
+        display: flex;
+        justify-content: center;
+        align-items: flex-start;
+        transition: opacity 200ms ease;
+      }
+      #title-shell.intro-container.is-handoff {
+        opacity: 0;
+        pointer-events: none;
+      }
+      #title-shell.intro-container::after {
+        content: "";
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        opacity: 0.04;
+        background: repeating-linear-gradient(
+          to bottom,
+          #ffffff 0,
+          #ffffff 1px,
+          transparent 1px,
+          transparent 3px
+        );
+      }
+
+      .intro-stack {
+        width: 100%;
+        max-width: 960px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 32px;
+        text-align: center;
+      }
+
+      .intro-kicker {
+        font-size: 12px;
+        font-weight: 700;
+        line-height: 1.4;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: #c8d3e0;
+        opacity: 0.7;
+        margin: 0;
+      }
+
+      .intro-brand {
+        margin: 0;
+        /* Display token (UI-SPEC §Typography, amendment A1): the 1.5rem floor
+           keeps the brand inside a 320 px viewport. */
+        font-size: clamp(1.5rem, min(7vw, 9vh), 4.25rem);
+        font-weight: 700;
+        line-height: 1.1;
+        letter-spacing: 0.08em;
+        color: #ffffff;
+        text-transform: uppercase;
+      }
+      .intro-brand-line {
+        color: #ffffff;
+      }
+      .intro-brand-line--accent {
+        color: #34f5e9;
+        text-shadow: 0 0 24px rgba(52, 245, 233, 0.45);
+      }
+
+      .intro-rule {
+        width: 40%;
+        height: 1px;
+        border: 0;
+        margin: 0;
+        background: #34f5e9;
+        box-shadow: 0 0 12px rgba(52, 245, 233, 0.7);
+      }
+
+      .intro-tagline {
+        margin: 0;
+        font-family: "Gloock", Georgia, "Times New Roman", serif;
+        font-size: 16px;
+        font-weight: 400;
+        line-height: 1.5;
+        color: #c8d3e0;
+        max-width: 60ch;
+        text-wrap: balance;
+      }
+      /* Defensive: even if a game stylesheet is present (e.g. a future build that
+         re-injects it before the pick), the UI-SPEC tagline sizing must win. */
+      #title-shell.intro-container .intro-tagline,
+      .intro-card .intro-card__tagline {
+        font-family: "Gloock", Georgia, "Times New Roman", serif;
+        font-size: 16px;
+        line-height: 1.5;
+        color: #c8d3e0;
+        text-shadow: none;
+      }
+
+      .intro-cards {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 24px;
+        margin-top: 32px;
+        width: 100%;
+      }
+
+      .intro-card {
+        margin: 0;
+        box-sizing: border-box;
+        flex: 1 1 calc(33.333% - 16px);
+        min-width: 0;
+        padding: 16px;
+        background: #0d131a;
+        border: 1px solid rgba(52, 245, 233, 0.18);
+        border-radius: 4px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        text-align: left;
+        cursor: pointer;
+      }
+      .intro-card:focus-within {
+        box-shadow: inset 0 0 0 2px #34f5e9;
+      }
+      .intro-card--chosen {
+        border-color: #34f5e9;
+      }
+      .intro-card__still {
+        display: block;
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        /* Explicit auto height wins over the img[height] attribute (else 9:16 sliver).
+           A real inline rule (IN-02): no insertRule/styleSheets ordering hack. */
+        height: auto;
+        object-fit: cover;
+        border-radius: 4px;
+        background: #0d131a;
+      }
+      .intro-card__body {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        flex: 1;
+      }
+      .intro-card .intro-button {
+        margin-top: auto;
+      }
+      .intro-card__name {
+        margin: 0;
+        font-size: clamp(1.25rem, 2.2vw, 1.75rem);
+        font-weight: 700;
+        line-height: 1.2;
+        letter-spacing: 0.08em;
+        color: #ffffff;
+        text-transform: uppercase;
+        overflow-wrap: anywhere;
+      }
+      .intro-card__tagline {
+        margin: 0;
+        font-family: "Gloock", Georgia, "Times New Roman", serif;
+        font-size: 16px;
+        font-weight: 400;
+        line-height: 1.5;
+        color: #c8d3e0;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .intro-card__meta {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 400;
+        line-height: 1.4;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: #c8d3e0;
+        opacity: 0.75;
+      }
+
+      .intro-button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+        padding: 8px 24px;
+        background: transparent;
+        border: 1px solid #34f5e9;
+        border-radius: 4px;
+        color: #34f5e9;
+        font-family: "Orbitron", system-ui, sans-serif;
+        font-size: 12px;
+        font-weight: 700;
+        line-height: 1.4;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        cursor: pointer;
+        transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+        text-align: center;
+      }
+      .intro-button:hover,
+      .intro-button:focus-visible {
+        background: #34f5e9;
+        color: #05070a;
+      }
+      .intro-button:focus-visible {
+        outline: 2px solid #34f5e9;
+        outline-offset: 2px;
+      }
+      .intro-button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+
+      /* ── Viewport-pinned boot status (UI-SPEC amendment A2) ─────────────────
+         The loading hint and the error alert are docked to the bottom edge of
+         the viewport, outside the scrolling stack: whichever way the stack is
+         scrolled, a failed import is seen the moment it fails (D-14) and focus
+         lands on RETRY. `.intro-status` is a transparent strip that blocks no
+         input; only the visible box inside it takes pointer events. */
+      .intro-status {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        pointer-events: none;
+      }
+      .intro-hint,
+      .intro-error {
+        box-sizing: border-box;
+        width: min(960px, calc(100vw - 32px));
+        margin: 0;
+        padding: 8px 16px calc(8px + env(safe-area-inset-bottom, 0px));
+        background: #05070a;
+        border: 1px solid;
+        border-bottom: 0;
+        border-radius: 4px 4px 0 0;
+        pointer-events: auto;
+      }
+      .intro-hint[hidden],
+      .intro-error[hidden] {
+        display: none;
+      }
+      .intro-hint {
+        border-color: #ffd60a;
+        font-size: 12px;
+        font-weight: 700;
+        line-height: 1.4;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        text-align: center;
+        color: #ffd60a;
+      }
+      /* One row while it fits — LINK FAILED · body · RETRY, 61 px tall, which
+         clears the ENTER row at every desktop height from 672 px up. Narrower
+         viewports wrap it into centred rows. */
+      .intro-error {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        gap: 8px 16px;
+        border-color: #ff4f5e;
+      }
+      /* Error state: never trap a control under the docked alert. Where the
+         wrapped alert is tall (narrow viewports) or the viewport is too short
+         for the ENTER row to clear the single-row alert, extend the scroll
+         range so every ENTER button can scroll clear of it. */
+      @media (max-width: 959px) {
+        #title-shell:has(.intro-error:not([hidden])) {
+          padding-bottom: 192px;
+        }
+      }
+      @media (min-width: 960px) and (max-height: 671px) {
+        #title-shell:has(.intro-error:not([hidden])) {
+          padding-bottom: 88px;
+        }
+      }
+      .intro-error__heading {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 700;
+        line-height: 1.4;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: #ff4f5e;
+      }
+      .intro-error__body {
+        margin: 0;
+        font-size: 16px;
+        line-height: 1.5;
+        color: #ff4f5e;
+      }
+      .intro-retry {
+        min-height: 44px;
+        padding: 8px 24px;
+        background: transparent;
+        border: 1px solid #ff4f5e;
+        border-radius: 4px;
+        color: #ff4f5e;
+        font-family: "Orbitron", system-ui, sans-serif;
+        font-size: 12px;
+        font-weight: 700;
+        line-height: 1.4;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        cursor: pointer;
+      }
+      /* `:focus`, not `:focus-visible`: showError() moves focus here by
+         script, and after a mouse pick a script-moved focus does not match
+         :focus-visible — the ring must show for mouse and keyboard alike. */
+      .intro-retry:focus {
+        outline: 2px solid #ff4f5e;
+        outline-offset: 2px;
+      }
+
+      .intro-credit {
+        /* 64 px below the cards (32 stack gap + 32): the rhythm the stack had
+           while the status row sat between them. */
+        margin: 32px 0 0;
+        font-size: 16px;
+        line-height: 1.5;
+        color: #c8d3e0;
+        opacity: 0.6;
+      }
+
+      .intro-visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      /* Short-viewport tier (UI-SPEC amendment A3): the desktop composition
+         keeps its order and typography; only the vertical rhythm steps down
+         the spacing scale (3xl 64 → xl 32, xl 32 → lg 24) and the still is
+         capped, so both ENTER buttons sit inside a 720 px-tall viewport. The
+         tier runs to 863 px: from 864 px the untiered composition clears both
+         the viewport and the docked error alert on its own. */
+      @media (min-width: 768px) and (max-height: 863px) {
+        #title-shell.intro-container {
+          padding-block: 32px;
+        }
+        .intro-stack {
+          gap: 24px;
+        }
+        .intro-cards {
+          margin-top: 0;
+        }
+        .intro-card__still {
+          max-height: 176px;
+        }
+        .intro-credit {
+          margin-top: 0;
+        }
+      }
+      @media (max-width: 767px) {
+        #title-shell.intro-container {
+          padding: 24px;
+        }
+        .intro-cards {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      @media (max-width: 479px) {
+        .intro-button {
+          width: 100%;
+        }
+      }
+      @media (forced-colors: active) {
+        /* The chosen card's teal border is forced to the same system color as
+           every other card; draw the choice as a shape so it stays perceivable
+           (UI-SPEC amendment A4). */
+        .intro-card--chosen {
+          outline: 2px solid;
+          outline-offset: 0;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #title-shell.intro-container,
+        .intro-button {
+          transition: none;
+        }
+        #title-shell.intro-container::after {
+          background: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <noscript>
+      CYBER_AMPUNK — a cyberpunk driving game in WebGPU and Three.js  Enable JavaScript to play.
+    </noscript>
+
+    <!-- Static title shell. data-ready flips to "true" once the loader has wired the
+         world buttons; before a pick this page carries no module script and requests
+         no bundle, map, model or texture. -->
+    <div id="title-shell" class="intro-container" data-shell="static" data-ready="false">
+      <div class="intro-stack">
+        <p class="intro-kicker">through the looking glass</p>
+        <h1 class="intro-brand" aria-label="CYBER_AMPUNK">
+          <span class="intro-brand-line">CYBER_</span><span class="intro-brand-line--accent">AMPUNK</span>
+        </h1>
+        <hr class="intro-rule" aria-hidden="true" />
+        <p class="intro-tagline">Three cities under the same rain. Pick your world.</p>
+
+        <div class="intro-cards">
+          <article class="intro-card" data-world="metro" aria-labelledby="card-name-metro">
+            <img
+              class="intro-card__still"
+              src="/cyber_ampunk/title/metro-still.webp"
+              alt=""
+              width="1280"
+              height="720"
+              loading="eager"
+              decoding="async"
+            />
+            <div class="intro-card__body">
+              <h2 class="intro-card__name" id="card-name-metro">METRO&#8203;</h2>
+              <p class="intro-card__tagline">Metro — rain-soaked neon megacity&#8203;</p>
+              <p class="intro-card__meta">KLCC · NEON · LRT</p>
+              <button type="button" class="intro-button intro-button--metro" data-world="metro">ENTER METRO</button>
+            </div>
+          </article>
+
+          <article class="intro-card" data-world="ampang" aria-labelledby="card-name-ampang">
+            <img
+              class="intro-card__still"
+              src="/cyber_ampunk/title/ampang-still.webp"
+              alt=""
+              width="1280"
+              height="720"
+              loading="eager"
+              decoding="async"
+            />
+            <div class="intro-card__body">
+              <h2 class="intro-card__name" id="card-name-ampang">AMPUNK&#8203;</h2>
+              <p class="intro-card__tagline">Ampang — KLCC skyline under the same rain&#8203;</p>
+              <p class="intro-card__meta">JALAN AMPANG · RAIN · NEON</p>
+              <button type="button" class="intro-button intro-button--ampang" data-world="ampang">ENTER AMPUNK</button>
+            </div>
+          </article>
+
+          <article class="intro-card" data-world="putrajaya_test" aria-labelledby="card-name-putrajaya_test">
+            <img
+              class="intro-card__still"
+              src="/cyber_ampunk/title/putrajaya_test-still.webp"
+              alt=""
+              width="1280"
+              height="720"
+              loading="eager"
+              decoding="async"
+            />
+            <div class="intro-card__body">
+              <h2 class="intro-card__name" id="card-name-putrajaya_test">PUTRAJAYA_<wbr>TEST&#8203;</h2>
+              <p class="intro-card__tagline">Putrajaya — lake city under the same rain&#8203;</p>
+              <p class="intro-card__meta">PUTRA MOSQUE · LAKE · NEON</p>
+              <button type="button" class="intro-button intro-button--putrajaya_test" data-world="putrajaya_test">ENTER PUTRAJAYA_TEST</button>
+            </div>
+          </article>
+        </div>
+
+        <p class="intro-credit">://BY C-Fu</p>
+        <p style="margin-top:24px"><a href="/cyber_ampunk/viewer/" style="color:#34f5e9;letter-spacing:.08em">MAP VIEWER</a></p>
+      </div>
+
+      <!-- Viewport-pinned boot status (UI-SPEC amendment A2): the loading hint,
+           the error alert and the live announcer sit outside the scrolling
+           stack, docked to the bottom edge of the viewport. #boot-status is the
+           single live region — the visible hint carries no aria-live of its
+           own, so one pick is announced once. -->
+      <div class="intro-status">
+        <p class="intro-hint" hidden>LOADING WORLD</p>
+        <div class="intro-error" role="alert" hidden>
+          <p class="intro-error__heading">LINK FAILED</p>
+          <p class="intro-error__body">Couldn't load the world. Check your connection and try again.</p>
+          <button type="button" class="intro-retry">RETRY</button>
+        </div>
+        <p id="boot-status" class="intro-visually-hidden" aria-live="polite" data-state="ready"></p>
+      </div>
+    </div>
+
+    <!-- Boot loader (classic, no module). Pinned entry: assets/index-BF0aHqAk.js (build marker 3.15.0).
+         One pick → history.replaceState('?map=<w>&nointro') → exactly one module import. -->
+    <script data-entry="/cyber_ampunk/assets/index-BF0aHqAk.js">
+      (function () {
+        'use strict';
+        // img[height] + CSS aspect-ratio: .intro-card__still carries an explicit
+        // `height: auto` rule in the inline stylesheet, so the HTML height
+        // attribute no longer wins the conflict (no insertRule hack — IN-02).
+        var EMPTY = '\u200B';
+        var script = document.currentScript;
+        var ENTRY = script && script.getAttribute('data-entry');
+        var WORLDS = { metro: 1, ampang: 1, putrajaya_test: 1 };
+        var WORLDS_TEXT = { metro: 'metro', ampang: 'ampang', putrajaya_test: 'putrajaya_test' };
+        var state = 'ready';
+        var lastWorld = null;
+        var handoffDone = false;
+        var shell = document.getElementById('title-shell');
+        var statusEl = document.getElementById('boot-status');
+
+        function setState(s) {
+          state = s;
+          if (statusEl) {
+            statusEl.setAttribute('data-state', s);
+            // aria-live announces only on TEXT change (WR-04): keep the machine
+            // hook in data-state, and give screen readers the human string.
+            statusEl.textContent = { ready: 'Ready', chosen: 'Loading world', handoff: 'Loaded', error: 'Load failed' }[s] || '';
+          }
+        }
+
+        function showError(msg) {
+          if (msg) console.error('[boot] ' + msg);
+          setState('error');
+          var stale = document.getElementById('boot-module');
+          if (stale && stale.parentNode) stale.parentNode.removeChild(stale);
+          if (!shell) return;
+          var hint = shell.querySelector('.intro-hint');
+          var errBox = shell.querySelector('.intro-error');
+          if (hint) hint.hidden = true;
+          if (errBox) errBox.hidden = false;
+          var btns = shell.querySelectorAll('button.intro-button');
+          for (var i = 0; i < btns.length; i++) {
+            btns[i].disabled = false;
+            btns[i].removeAttribute('aria-disabled');
+          }
+          // The alert is pinned to the viewport (never below the fold), and focus
+          // follows it: a keyboard or screen-reader user lands on RETRY instead
+          // of a dead <body>. Disabling the buttons had blurred the picked one.
+          var retry = shell.querySelector('.intro-retry');
+          if (retry) {
+            try { retry.focus({ preventScroll: true }); } catch (e) { retry.focus(); }
+          }
+        }
+
+        function setBusy(world) {
+          if (!shell) return;
+          var btns = shell.querySelectorAll('button.intro-button');
+          for (var i = 0; i < btns.length; i++) {
+            btns[i].disabled = true;
+            btns[i].setAttribute('aria-disabled', 'true');
+          }
+          // Exactly one card reads as chosen: clear the highlight an earlier,
+          // failed pick left behind (the forced-colors cue depends on it).
+          var stale = shell.querySelectorAll('.intro-card--chosen');
+          for (var j = 0; j < stale.length; j++) stale[j].classList.remove('intro-card--chosen');
+          var card = shell.querySelector('.intro-card[data-world="' + world + '"]');
+          if (card) card.classList.add('intro-card--chosen');
+          // The hint is no live region of its own: #boot-status is the single
+          // announcer, so one pick is "Loading world" once, never twice (WR-04).
+          var hint = shell.querySelector('.intro-hint');
+          var errBox = shell.querySelector('.intro-error');
+          if (hint) hint.hidden = false;
+          if (errBox) errBox.hidden = true;
+        }
+
+        // The captured game stylesheet styles the HUD/canvas layout the bundle
+        // builds. It is deliberately NOT linked in <head> (pre-pick pages must
+        // fetch no game assets), so it is injected here, synchronously with the
+        // one bundle import — by the time the bundle creates HUD DOM the rules
+        // are in flight and apply as they land. Idempotent; also the single
+        // injection point for the click, RETRY and ?nointro paths.
+        function loadGameStylesheet() {
+          if (document.getElementById('game-stylesheet')) return;
+          var link = document.createElement('link');
+          link.id = 'game-stylesheet';
+          link.rel = 'stylesheet';
+          link.href = '/cyber_ampunk/assets/index-EZerhYt4.css';
+          document.head.appendChild(link);
+        }
+
+        // Resize shim: the bundle registers its window-resize handler only late
+        // in boot (after the world is built), so a resize during loading —
+        // e.g. maximizing a snapped half-window — is missed forever and the
+        // renderer canvas keeps its boot size (game squeezed into part of the
+        // window, HUD at full width). Until the canvas size matches the
+        // window, re-dispatch resize; once the bundle handler is registered
+        // the next dispatch refits it properly via renderer.setSize.
+        var resizeShimStarted = false;
+        function startResizeShim() {
+          if (resizeShimStarted) return;
+          resizeShimStarted = true;
+          setInterval(function () {
+            var cs = document.querySelectorAll('canvas');
+            for (var i = 0; i < cs.length; i++) {
+              var w = cs[i].style && cs[i].style.width;
+              if (w && /^\d+px$/.test(w) && parseInt(w, 10) >= 300) {
+                if (w !== window.innerWidth + 'px' || cs[i].style.height !== window.innerHeight + 'px') {
+                  try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+                }
+                break;
+              }
+            }
+          }, 500);
+        }
+
+        function importOnce() {
+          if (handoffDone) return;
+          if (document.getElementById('boot-module')) return;
+          loadGameStylesheet();
+          startResizeShim();
+          var el = document.createElement('script');
+          el.id = 'boot-module';
+          el.type = 'module';
+          el.textContent =
+            'import(' + JSON.stringify(ENTRY) + ')' +
+            '.then(function () { window.__ampunkHandoff(); })' +
+            '.catch(function (e) { window.__ampunkBootFailed(e); });';
+          document.body.appendChild(el);
+        }
+
+        function enter(world, ev) {
+          if (ev && ev.preventDefault) ev.preventDefault();
+          if (state !== 'ready' && state !== 'error') return;
+          if (!WORLDS[world]) { showError('Unknown world: ' + String(world)); return; }
+          lastWorld = world;
+          setState('chosen');
+          setBusy(world);
+          // Gesture chain: URL rewrite and import happen synchronously inside the click
+          // task, so the bundle's module-eval (and its AudioContext) lands in an active
+          // user-activation chain (D-09).
+          try { history.replaceState(null, '', '/cyber_ampunk/?map=' + world + '&nointro'); } catch (e) {}
+          importOnce();
+        }
+
+        window.__ampunkHandoff = function () {
+          if (handoffDone) return;
+          handoffDone = true;
+          setState('handoff');
+          if (!shell) return;
+          shell.classList.add('is-handoff');
+          setTimeout(function () {
+            if (shell.isConnected) shell.remove();
+          }, 200);
+        };
+
+        window.__ampunkBootFailed = function (err) {
+          console.error('[boot] bundle import failed', err);
+          showError('bundle import failed');
+        };
+
+        var qp = new URLSearchParams(location.search);
+        if (qp.has('nointro')) {
+          // Deep link: no shell at all; boot straight into the URL's world.
+          if (shell && shell.parentNode) shell.parentNode.removeChild(shell);
+          shell = null;
+          var w = qp.get('map');
+          if (WORLDS[w]) {
+            setState('chosen');
+            importOnce();
+          } else {
+            setState('error');
+            console.error('[boot] unknown world', w);
+          }
+          return;
+        }
+
+        if (!shell) return;
+
+        shell.setAttribute('data-ready', 'true');
+        setState('ready');
+
+        var buttons = shell.querySelectorAll('button.intro-button');
+        for (var i = 0; i < buttons.length; i++) {
+          buttons[i].addEventListener('click', function (ev) {
+            enter(this.getAttribute('data-world'), ev);
+          });
+        }
+
+        var cards = shell.querySelectorAll('.intro-card');
+        for (var j = 0; j < cards.length; j++) {
+          cards[j].addEventListener('click', function (ev) {
+            // The button's own click already handled the pick.
+            if (ev.target && ev.target.closest && ev.target.closest('button.intro-button')) return;
+            if (ev.target && ev.target.closest && ev.target.closest('.intro-error')) return;
+            var card = ev.target && ev.target.closest ? ev.target.closest('.intro-card') : null;
+            if (!card) return;
+            enter(card.getAttribute('data-world'), ev);
+          });
+        }
+
+        shell.addEventListener('keydown', function (ev) {
+          if (ev.key !== 'ArrowRight' && ev.key !== 'ArrowLeft') return;
+          var all = shell.querySelectorAll('button.intro-button');
+          if (!all.length || !document.activeElement) return;
+          var idx = Array.prototype.indexOf.call(all, document.activeElement);
+          if (idx === -1) return;
+          ev.preventDefault();
+          var next = ev.key === 'ArrowRight' ? (idx + 1) % all.length : (idx - 1 + all.length) % all.length;
+          all[next].focus();
+        });
+
+        var retry = shell.querySelector('.intro-retry');
+        if (retry) {
+          retry.addEventListener('click', function (ev) {
+            if (lastWorld) enter(lastWorld, ev);
+          });
+        }
+      })();
+    </script>
+  </body>
+</html>

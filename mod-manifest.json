@@ -1,0 +1,12 @@
+{
+  "mod": "ampang",
+  "kind": "three-world",
+  "buildDefaultMap": "metro",
+  "worlds": [
+    "ampang",
+    "metro",
+    "putrajaya_test"
+  ],
+  "entry": "/cyber_ampunk/assets/index-BF0aHqAk.js",
+  "deployedAt": "2026-12-08T19:19:26.860Z"
+}
