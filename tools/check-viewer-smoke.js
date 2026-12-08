@@ -21,7 +21,7 @@ const process = require('node:process');
 const { spawn } = require('node:child_process');
 const { chromium } = require('playwright-core');
 const { serve } = require('../toolkit/lib/serve.js');
-const { findBrowser, waitForCdp, freePort } = require('../toolkit/lib/verify.js');
+const { findBrowser, waitForCdp, freePort, killTree } = require('../toolkit/lib/verify.js');
 
 const ROOT = path.join(__dirname, '..');
 const BUILD = path.join('builds', 'putrajaya_test');
@@ -186,6 +186,16 @@ async function runOnce(ctx, servePort, manifest, opts) {
   let browser = null;
   let clean = null;
   let self = null;
+  // WR-05: an interrupt must not orphan Chrome or the in-process server: the
+  // default signal handler exits without unwinding the finally below.
+  const onSignal = (sig) => {
+    try { killTree(chromeProc); } catch { /* already gone */ }
+    try { if (server) { if (typeof server.closeAllConnections === 'function') server.closeAllConnections(); server.close(); } } catch { /* already closed */ }
+    try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch { /* best effort */ }
+    process.exit(sig === 'SIGINT' ? 130 : 143);
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
   try {
     const started = await serve(BUILD, String(servePort), '127.0.0.1');
     if (!started || started.ok !== true) throw new Error(`serve failed: ${started && started.error}`);
@@ -205,8 +215,10 @@ async function runOnce(ctx, servePort, manifest, opts) {
     clean = await runOnce(ctx, servePort, manifest, { selfCheck: false });
     if (SELF_CHECK) self = await runOnce(ctx, servePort, manifest, { selfCheck: true });
   } finally {
+    process.removeListener('SIGINT', onSignal);
+    process.removeListener('SIGTERM', onSignal);
     try { if (browser) await browser.close(); } catch { /* already gone */ }
-    try { if (chromeProc) chromeProc.kill(); } catch { /* already gone */ }
+    try { if (chromeProc) killTree(chromeProc); } catch { /* already gone */ }
     try { if (server) { if (typeof server.closeAllConnections === 'function') server.closeAllConnections(); server.close(); } } catch { /* already closed */ }
     try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch { /* best effort */ }
   }

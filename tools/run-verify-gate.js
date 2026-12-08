@@ -23,8 +23,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const process = require('node:process');
-const { spawnSync } = require('node:child_process');
-const { verify } = require('../toolkit/lib/verify.js');
+const { spawn } = require('node:child_process');
+const { verify, killTree } = require('../toolkit/lib/verify.js');
 
 // Children run from the repo root regardless of the caller's cwd.
 const ROOT = path.join(__dirname, '..');
@@ -110,6 +110,12 @@ const ROWS = [
 // The stable row id: the audit contract and the --only match string. Check
 // rows carry an explicit id (`check/<name>`); CDP rows are `<build>/<label>`.
 const rowId = (r) => r.id || `${r.build}/${r.label}`;
+
+// WR-04: a CDP row is a browser session, not a file read: it needs a hard
+// deadline too (check rows get one below). Generous enough for the 300 s
+// roundabout timebox plus boot and story dismissal; a wedged renderer becomes a
+// named FAIL instead of a hung gate.
+const CDP_ROW_TIMEOUT_MS = 600000;
 
 function argValue(flag) {
   const i = process.argv.indexOf(flag);
@@ -268,28 +274,46 @@ function runCheckRow(row) {
   // Control-character-stripped tail: child output is untrusted text and goes
   // into the gate log (T-18-02).
   const tail = (s) => String(s === undefined || s === null ? '' : s).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(-400);
-  const r = spawnSync(process.execPath, row.cmd, { cwd: ROOT, encoding: 'utf8', timeout: row.timeoutMs || 300000 });
-  const durationMs = Date.now() - started;
-  const exitCode = r.status;
-  if (r.error) {
-    return { verdict: 'FAIL', exitCode, failedReason: `spawn error: ${tail(r.error.message)}`, durationMs };
-  }
-  const stdout = r.stdout || '';
-  const stderr = r.stderr || '';
-  const lastLine = stdout.trim().split(/\r?\n/).pop() || '';
-  let json;
-  try {
-    json = JSON.parse(lastLine);
-  } catch (e) {
-    return { verdict: 'FAIL', exitCode, failedReason: `last stdout line is not JSON (${tail(e.message)}); stdout tail: ${tail(stdout)}; stderr tail: ${tail(stderr)}`, durationMs };
-  }
-  let expected = false;
-  try { expected = row.expectJson(json) === true; } catch { expected = false; }
-  const verdict = exitCode === 0 && expected ? 'PASS' : 'FAIL';
-  const failedReason = verdict === 'PASS'
-    ? null
-    : `exit ${exitCode}, expectJson ${expected ? 'true' : 'false'}, script verdict ${JSON.stringify(json && json.verdict)}, failures ${tail(JSON.stringify(json && json.failures))}`;
-  return { verdict, exitCode, failedReason, durationMs };
+  const timeoutMs = row.timeoutMs || 300000;
+  // WR-05: async spawn (not spawnSync) so a timed-out check row can terminate
+  // its WHOLE subtree: the check script's Chrome and server grandchildren must
+  // not outlive the row.
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, row.cmd, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; killTree(child); }, timeoutMs);
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    child.on('error', (e) => {
+      clearTimeout(timer);
+      resolve({ verdict: 'FAIL', exitCode: null, failedReason: `spawn error: ${tail(e.message)}`, durationMs: Date.now() - started });
+    });
+    child.on('close', (exitCode) => {
+      clearTimeout(timer);
+      const durationMs = Date.now() - started;
+      if (timedOut) {
+        resolve({ verdict: 'FAIL', exitCode, failedReason: `timeout after ${timeoutMs} ms (process tree killed); stdout tail: ${tail(stdout)}; stderr tail: ${tail(stderr)}`, durationMs });
+        return;
+      }
+      const lastLine = String(stdout).trim().split(/\r?\n/).pop() || '';
+      let json;
+      try {
+        json = JSON.parse(lastLine);
+      } catch (e) {
+        resolve({ verdict: 'FAIL', exitCode, failedReason: `last stdout line is not JSON (${tail(e.message)}); stdout tail: ${tail(stdout)}; stderr tail: ${tail(stderr)}`, durationMs });
+        return;
+      }
+      let expected = false;
+      try { expected = row.expectJson(json) === true; } catch { expected = false; }
+      const verdict = exitCode === 0 && expected ? 'PASS' : 'FAIL';
+      const failedReason = verdict === 'PASS'
+        ? null
+        : `exit ${exitCode}, expectJson ${expected ? 'true' : 'false'}, script verdict ${JSON.stringify(json && json.verdict)}, failures ${tail(JSON.stringify(json && json.failures))}`;
+      resolve({ verdict, exitCode, failedReason, durationMs });
+    });
+  });
 }
 
 (async () => {
@@ -331,11 +355,19 @@ function runCheckRow(row) {
     console.error(`[gate] ${id} …`);
     const t0 = Date.now();
     const r = row.kind === 'check'
-      ? runCheckRow(row)
+      ? await runCheckRow(row)
       : row.serve
       ? await runServeContract(dir)
       : await (async () => {
-          const v = await verify(dir, row.opts);
+          const deadlineMs = row.timeoutMs || CDP_ROW_TIMEOUT_MS;
+          let v;
+          try {
+            v = await verify(dir, { ...row.opts, deadlineMs });
+          } catch (e) {
+            // WR-04: a row that throws (e.g. the deadline killed its browser
+            // mid-await) is a named FAIL with the reason, not a gate hang.
+            v = { verdict: 'FAIL', errors: [`verify threw under the ${deadlineMs} ms row deadline: ${e.message}`], failedMarkers: [] };
+          }
           // An `insufficient:` error counts as a failed marker for its row
           // (D-15: thin evidence fails the row, never silently passes).
           const insufficient = (v.errors || []).filter((e) => /^insufficient:/.test(String(e)));

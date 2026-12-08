@@ -83,6 +83,19 @@ function findBrowser() {
   return BROWSERS.find((p) => fs.existsSync(p)) || null;
 }
 
+// Terminate a child process AND its descendants (WR-05). On Windows
+// `proc.kill()` terminates only the direct child, leaving Chrome's renderer/GPU
+// children (or a spawned server) alive; `taskkill /T /F` walks the tree.
+// Elsewhere SIGKILL on the child; callers never rely on grandchild cleanup.
+function killTree(proc) {
+  if (!proc) return;
+  if (process.platform === 'win32' && proc.pid) {
+    try { execFileSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore', timeout: 15000 }); } catch { /* already gone */ }
+    return;
+  }
+  try { proc.kill('SIGKILL'); } catch { /* already gone */ }
+}
+
 // The pinned hashed bundle entry (CONTEXT D-03): one script, one hash name.
 // Query strings are ignored: a second import under `?cache-bust` is still a
 // second fetch of the bundle, and that is exactly the import-once failure.
@@ -2705,6 +2718,26 @@ async function verify(dir, opts = {}) {
   let chromeProc = null;
   let browser = null;
 
+  // WR-04: a per-row deadline. Most waits inside a scenario carry their own
+  // deadline, but page.evaluate has no Playwright timeout, so a wedged renderer
+  // would hang the gate forever. When the deadline fires the browser/server
+  // trees are killed: pending CDP calls reject, the scenario unwinds through the
+  // finally below, and the gate records a named FAIL instead of hanging.
+  const deadlineAt = Number.isFinite(opts.deadlineMs) && opts.deadlineMs > 0 ? started + opts.deadlineMs : null;
+  let deadlineHit = false;
+  let deadlineTimer = null;
+  // WR-05: Ctrl+C during a CDP row exits through Node's default signal handler
+  // WITHOUT unwinding the finally, orphaning Chrome and the server. Kill the
+  // trees explicitly (same helper as the finally).
+  const onSignal = (sig) => {
+    try { killTree(chromeProc); } catch { /* already gone */ }
+    try { killTree(serveProc); } catch { /* already gone */ }
+    try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch { /* best effort */ }
+    process.exit(sig === 'SIGINT' ? 130 : 143);
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+
   // Marker collectors (boot/walk/drive)
   const markers = {
     mapFetch200: false,
@@ -2744,6 +2777,17 @@ async function verify(dir, opts = {}) {
       '--no-default-browser-check',
       'about:blank',
     ].filter(Boolean), { stdio: 'ignore' });
+    if (deadlineAt) {
+      deadlineTimer = setTimeout(() => {
+        deadlineHit = true;
+        // A wedged renderer cannot be interrupted from JS: kill the trees so
+        // every pending CDP call rejects and the scenario unwinds.
+        try { killTree(chromeProc); } catch { /* already gone */ }
+        try { killTree(serveProc); } catch { /* already gone */ }
+        try { if (browser) browser.close().catch(() => {}); } catch { /* already gone */ }
+      }, Math.max(0, deadlineAt - Date.now()));
+      if (typeof deadlineTimer.unref === 'function') deadlineTimer.unref();
+    }
     if (!(await waitForCdp(cdpPort, 30000))) {
       return { ok: false, error: `Chrome CDP endpoint did not come up on port ${cdpPort}` };
     }
@@ -2787,6 +2831,7 @@ async function verify(dir, opts = {}) {
       }
       const collector = attachCollector(page);
       const r = await runPerfScenario(page, servePort, screenshotDir, opts, collector, startupObj);
+      if (deadlineHit) r.errors.push(`row deadline ${opts.deadlineMs} ms exceeded (browser killed; a wedged row is a named FAIL)`);
       await page.close().catch(() => {});
       const profileUsed = fs.existsSync(profileDir) && fs.readdirSync(profileDir).length > 0;
       const freshProfile = profileExistedBefore === false && profileUsed;
@@ -2857,6 +2902,7 @@ async function verify(dir, opts = {}) {
       }
       const collector = attachCollector(page);
       const r = await runDriveStopScenario(page, servePort, dir, opts, collector, startupObj);
+      if (deadlineHit) r.errors.push(`row deadline ${opts.deadlineMs} ms exceeded (browser killed; a wedged row is a named FAIL)`);
       await page.close().catch(() => {});
       const profileUsed = fs.existsSync(profileDir) && fs.readdirSync(profileDir).length > 0;
       const freshProfile = profileExistedBefore === false && profileUsed;
@@ -2923,6 +2969,7 @@ async function verify(dir, opts = {}) {
       }
       const collector = attachCollector(page);
       const r = await runDriveRouteScenario(page, servePort, dir, opts, collector, startupObj);
+      if (deadlineHit) r.errors.push(`row deadline ${opts.deadlineMs} ms exceeded (browser killed; a wedged row is a named FAIL)`);
       await page.close().catch(() => {});
       const profileUsed = fs.existsSync(profileDir) && fs.readdirSync(profileDir).length > 0;
       const freshProfile = profileExistedBefore === false && profileUsed;
@@ -3141,9 +3188,14 @@ async function verify(dir, opts = {}) {
       durationMs: Date.now() - started,
     };
   } finally {
+    if (deadlineTimer) clearTimeout(deadlineTimer);
+    process.removeListener('SIGINT', onSignal);
+    process.removeListener('SIGTERM', onSignal);
     try { if (browser) await browser.close(); } catch {}
-    try { if (chromeProc) chromeProc.kill(); } catch {}
-    try { if (serveProc) serveProc.kill(); } catch {}
+    // WR-05: tree-kill, not proc.kill() -- the direct child is not the whole
+    // browser/server tree on Windows.
+    try { if (chromeProc) killTree(chromeProc); } catch {}
+    try { if (serveProc) killTree(serveProc); } catch {}
     try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch {}
   }
 }
@@ -3278,5 +3330,6 @@ module.exports = {
   attachCollector,
   findBrowser,
   freePort,
+  killTree,
   waitForCdp,
 };
