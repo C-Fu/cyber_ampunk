@@ -140,8 +140,16 @@ function classifyBlockedEnv(results, rowDefs) {
     const row = rowDefs.find((x) => rowId(x) === r.id);
     if (!row || !row.opts || row.opts.scenario !== 'perf') return r;
     if (r.verdict !== 'FAIL') return r;
+    // CR-01: a failure carrying ANY non-ceiling error (page errors, an
+    // unwritable artifact, a lost probe, thin evidence) is a real failure,
+    // never machine state. The flag is computed from the full error list in
+    // the CDP branch, before the stored evidence slice drops entries.
+    if (r.nonCeilingFailure === true) return r;
     const fm = Array.isArray(r.failedMarkers) ? r.failedMarkers : [];
     if (!fm.length || !fm.every((m) => CEILING_MARKERS.includes(m))) return r;
+    // WR-01: the control must have failed the SAME ceiling term(s): a draw-call
+    // overrun is not explained by a control that only missed its frame term.
+    if (!fm.every((m) => controlFailedMarkers.includes(m))) return r;
     return {
       ...r,
       verdict: 'BLOCKED-ENV',
@@ -199,11 +207,16 @@ function selfCheck() {
     { id: 'x/evidence', opts: { scenario: 'perf' } },
     { id: 'x/control', opts: { scenario: 'perf' }, control: true },
   ];
-  const failingControl = { id: 'x/control', control: true, verdict: 'FAIL', failedMarkers: ['frameP95WithinCeiling'] };
+  const failingControl = { id: 'x/control', control: true, verdict: 'FAIL', failedMarkers: ['frameP95WithinCeiling', 'stuttersWithinCeiling'] };
   const classifyCases = [
     { name: 'ceiling-fail-with-failing-control', rows: [{ id: 'x/perf', verdict: 'FAIL', failedMarkers: ['frameP95WithinCeiling', 'stuttersWithinCeiling'] }, failingControl], expect: 'BLOCKED-ENV' },
     { name: 'evidence-fail-never-reclassified', rows: [{ id: 'x/evidence', verdict: 'FAIL', failedMarkers: ['insufficient: gpuIdentified'] }, failingControl], expect: 'FAIL' },
     { name: 'no-reclassify-when-control-passes', rows: [{ id: 'x/perf', verdict: 'FAIL', failedMarkers: ['frameP95WithinCeiling'] }, { id: 'x/control', control: true, verdict: 'PASS', failedMarkers: [] }], expect: 'FAIL' },
+    // CR-01: a page error / artifact-write error beside a ceiling fail is never
+    // machine state (the fail-open this guards).
+    { name: 'non-ceiling-failure-never-reclassified', rows: [{ id: 'x/evidence', verdict: 'FAIL', failedMarkers: ['frameP95WithinCeiling'], nonCeilingFailure: true }, failingControl], expect: 'FAIL' },
+    // WR-01: the control must have failed the SAME ceiling term.
+    { name: 'control-must-fail-same-term', rows: [{ id: 'x/perf', verdict: 'FAIL', failedMarkers: ['drawCallsWithinCeiling'] }, { id: 'x/control', control: true, verdict: 'FAIL', failedMarkers: ['frameP95WithinCeiling'] }], expect: 'FAIL' },
   ];
   const classify = classifyCases.map((c) => {
     const target = classifyBlockedEnv(c.rows, perfRowDefs).find((r) => r.control !== true);
@@ -333,7 +346,15 @@ function runCheckRow(row) {
             failedMarkers.push(insufficient[0].slice(0, 80));
           }
           let verdict = v.verdict || (v.ok ? 'PASS' : 'FAIL');
-          const errors = (v.errors || []).slice(0, 5);
+          // CR-01: BLOCKED-ENV reclassification is only for a row whose
+          // failure is EXCLUSIVELY ceiling-term markers. Any other recorded
+          // error (page errors, an unwritable perf artifact, a lost probe)
+          // keeps the row FAIL. Computed from the FULL error list, before the
+          // evidence slice below drops entries.
+          const ceilingErr = (e) => /^marker failed: (drawCallsWithinCeiling|frameP95WithinCeiling|stuttersWithinCeiling)\b/.test(String(e));
+          const allErrors = v.errors || [];
+          const nonCeilingFailure = verdict !== 'PASS' && (!allErrors.length || !allErrors.every(ceilingErr));
+          const errors = allErrors.slice(0, 5);
           let screenshots;
           if (row.requireScreenshots) {
             const sc = assertRowScreenshots(v);
@@ -345,7 +366,7 @@ function runCheckRow(row) {
             }
           }
           if (!failedMarkers.length && verdict !== 'PASS') failedMarkers.push('(no marker named; see errors)');
-          return { verdict, failedMarkers, errors, screenshots, durationMs: v.durationMs ?? Date.now() - t0 };
+          return { verdict, failedMarkers, nonCeilingFailure, errors, screenshots, durationMs: v.durationMs ?? Date.now() - t0 };
         })();
     if (row.kind === 'check') {
       results.push({ id, kind: 'check', control: row.control === true, verdict: r.verdict, exitCode: r.exitCode, failedReason: r.failedReason || null, durationMs: r.durationMs });
@@ -355,6 +376,8 @@ function runCheckRow(row) {
         ...(row.build ? { build: row.build, scenario: row.label } : {}),
         verdict: r.verdict,
         failedMarkers: r.failedMarkers,
+        // Only recorded when true, so a PASS row document stays unchanged.
+        ...(r.nonCeilingFailure ? { nonCeilingFailure: true } : {}),
         ...(r.errors && r.errors.length ? { errors: r.errors } : {}),
         ...(r.screenshots ? { screenshots: r.screenshots } : {}),
         control: row.control === true,
