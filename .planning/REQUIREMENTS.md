@@ -72,12 +72,31 @@ Deferred. Tracked but outside this roadmap.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
+| JOBS-01 | Phase 19 | Pending |
+| JOBS-02 | Phase 19 | Pending |
+| JOBS-03 | Phase 19 | Pending |
+| JOBS-04 | Phase 19 | Pending |
+| LOC-01 | Phase 20 | Pending |
+| LOC-02 | Phase 20 | Pending |
+| LOC-03 | Phase 20 | Pending |
+| PICK-01 | Phase 20 | Pending |
+| PICK-02 | Phase 20 | Pending |
+| PICK-03 | Phase 20 | Pending |
+| PICK-04 | Phase 20 | Pending |
+| RESULT-01 | Phase 21 | Pending |
+| RESULT-02 | Phase 21 | Pending |
+| RESULT-03 | Phase 21 | Pending |
+| RESULT-04 | Phase 21 | Pending |
+| PROOF-01 | Phase 22 | Pending |
+| PROOF-02 | Phase 22 | Pending |
+| PROOF-03 | Phase 22 | Pending |
+| PROOF-04 | Phase 22 | Pending |
 
 **Coverage:**
-- v2.2 requirements: 18 total
-- Mapped to phases: 0
-- Unmapped: 18 ⚠️ (roadmap pending)
+- v2.2 requirements: 19 enumerated IDs (the milestone brief said 18; the list above the table contains 19) — LOC ×3, PICK ×4, JOBS ×4, RESULT ×4, PROOF ×4
+- Mapped to phases: 19
+- Unmapped: 0 ✓
 
 ---
 *Requirements defined: 2026-12-09*
-*Last updated: 2026-12-09 after v2.2 scoping (all categories + all differentiators selected; research reconciled 7/7)*
+*Last updated: 2026-12-09 after v2.2 roadmap creation (Phases 19–22; traceability filled)*

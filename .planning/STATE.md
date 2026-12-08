@@ -3,10 +3,10 @@ gsd_state_version: 1.0
 milestone: v2.2
 milestone_name: Creation Tool UI
 status: planning
-last_updated: "2026-12-08T16:04:01.886Z"
-last_activity: 2026-12-08
+last_updated: "2026-12-09T01:12:46.402Z"
+last_activity: 2026-12-09
 progress:
-  total_phases: 0
+  total_phases: 4
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -17,17 +17,17 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-03)
+See: .planning/PROJECT.md (updated 2026-12-09)
 
 **Core value:** Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the captured game build — the map must load and be playable in the existing game without rebuilding it; map/content changes stay data-driven (exceptions are guarded, revertible overlay-entry splices only: the D-16 train animator and the v2.1 world-routing splice; the capture stays byte-pristine).
-**Current focus:** v2.1 "Putrajaya Test World" — Phase 16 complete (three-world routing, drivable Putrajaya roads, real spawn; verified passed, still re-captured). Phase 17 (Building Fillers & Parameterization Proof) is next.
+**Current focus:** v2.2 "Creation Tool UI" — roadmap created (Phases 19–22). Phase 19 (Job Server Foundation & Creation Root) is next; Phase 20 (Create Page & Location Input) is parallelizable with it.
 
 ## Current Position
 
-Phase: Not started (defining requirements)
+Phase: 19 (not started)
 Plan: —
-Status: Defining requirements
-Last activity: 2026-12-08 — Milestone v2.2 started
+Status: Roadmap created
+Last activity: 2026-12-09 — v2.2 roadmap created (4 phases, 19 requirement IDs mapped)
 
 ## Performance Metrics
 
@@ -43,7 +43,8 @@ Last activity: 2026-12-08 — Milestone v2.2 started
 | v1.0 | 1–6 | 21 | Complete |
 | v1.1 | 7–9 | — | Complete |
 | v2.0 | 10–13 | 18 (4 + 4 + 5 + 5) | Complete (shipped 2026-12-06; audit passed 30/30 on re-audit) |
-| v2.1 | 14–18 | 0 (TBD) | Roadmap created 2026-12-06 — 33/33 requirements mapped |
+| v2.1 | 14–18 | 26 | Complete (shipped 2026-12-08) |
+| v2.2 | 19–22 | 0 (TBD) | Roadmap created 2026-12-09 — 19/19 requirement IDs mapped |
 
 **v2.0 Phase Tracker:**
 
@@ -62,7 +63,16 @@ Last activity: 2026-12-08 — Milestone v2.2 started
 | 15 — Offline MapLibre Viewer | VIEW-01..05 | Not started |
 | 16 — Generator Roads, Spawn & Three-World Routing | GEN-01..04, GEN-08, ROUTE-01..03 | Not started |
 | 17 — Building Fillers & Parameterization Proof | GEN-05, GEN-06, GEN-07 | Not started |
-| 18 — Three-World Gate & Perf Proof | GATE-01..07 | Not started |
+| 18 — Three-World Gate & Perf Proof | GATE-01..07 | Complete (shipped 2026-12-08) |
+
+**v2.2 Phase Tracker:**
+
+| Phase | Requirements | Status |
+|---|---|---|
+| 19 — Job Server Foundation & Creation Root | JOBS-01..04 | Not started (roadmap created) |
+| 20 — Create Page & Location Input | LOC-01..03, PICK-01..04 | Not started (parallelizable with 19) |
+| 21 — Handoff & Deploy | RESULT-01..04 | Not started |
+| 22 — E2E Proof & Gate Integration | PROOF-01..04 | Not started |
 
 ## Accumulated Context
 
@@ -111,6 +121,10 @@ Last activity: 2026-12-08 — Milestone v2.2 started
 
 ## Session Continuity
 
+### Milestone v2.2 start (2026-12-09)
+
+Roadmap created for v2.2 "Creation Tool UI": Phases 19–22 (numbering continues from v2.1's Phase 18, no reset), 19/19 enumerated requirement IDs mapped exactly once (19: JOBS ×4; 20: LOC ×3 + PICK ×4; 21: RESULT ×4; 22: PROOF ×4). Research's four-phase spine adopted unchanged; Phases 19–20 are parallelizable (disjoint file sets). Locked: Putrajaya pin pointer and gate hashes untouched (creation root, `?pin=`, `builds/creation` reusing world id `putrajaya_test`), jobs off by default (`--jobs`, loopback-only), no fourth world id. Next: `/gsd-plan-phase 19`.
+
 ### Milestone v2.1 start (2026-12-06)
 
 Roadmap created for v2.1 "Putrajaya Test World": Phases 14–18 (numbering continues from v2.0's Phase 13, no reset), 33/33 requirements mapped exactly once (14: BAKE+GEO ×10, 15: VIEW ×5, 16: GEN roads/spawn/rasteriser + ROUTE ×8, 17: GEN buildings ×3, 18: GATE ×7). Research's 4-phase spine adopted with the generator phase split into roads/routing (16) and buildings (17); locked reconciliations recorded in `.planning/ROADMAP.md` and above. Next: `/gsd-plan-phase 14`.
@@ -123,4 +137,5 @@ Executed and verified Phase 12 (5 plans): `forma-3d@0.4.2` as an exact devDepend
 
 ### Next Steps
 
-1. `/gsd-plan-phase 14` — Bake Spikes, Pinned Extract & Shared Geo Module (v2.1 first phase). Plan the MVT boundary-artifact spike and census explicitly; exact-bbox numbers do not exist yet.
+1. `/gsd-plan-phase 19` — Job Server Foundation & Creation Root (v2.2 first phase). The `/__jobs` insertion point, validation rules and job mechanics are fully specified in `.planning/research/ARCHITECTURE.md` §3–4 and `PITFALLS.md` (P2); no research-phase needed. Phase 20 (create page) can run in parallel.
+2. `/gsd-plan-phase 20` afterwards (or in parallel) — Create Page & Location Input; the blank-canvas UX is a discuss-phase design question.
