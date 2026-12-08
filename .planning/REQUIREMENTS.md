@@ -34,6 +34,8 @@ Requirements for this milestone (user-scoped 2026-12-09 from the reconciled rese
 - [ ] **RESULT-02**: User can auto-open the viewer on the new world via `?pin=` (existing `/__extract/${` template and both fetches preserved), backed by a creation-root mount fallback so the Putrajaya pointer never moves
 - [ ] **RESULT-03**: User can deploy the generated world with one click (genTree override into `builds/creation` reusing world id `putrajaya_test`) and receives an honest launch hint (serve command shown; no server-side process launching)
 - [ ] **RESULT-04**: User can compare the new world against the pinned Putrajaya extract side by side (counts/extents and a visual view)
+- [ ] **RESULT-05**: The title shell exposes a MAP VIEWER link that opens the viewer, without regressing title-first zero-preload, the exactly-three-card contract, or the roving-focus/Enter behaviour
+- [ ] **RESULT-06**: The viewer lets the user pick which map to view from the available pins (default = active pin), driven by a served index rather than a hardcoded single pin
 
 ### Checks & Proof
 
@@ -87,14 +89,16 @@ Deferred. Tracked but outside this roadmap.
 | RESULT-02 | Phase 21 | Pending |
 | RESULT-03 | Phase 21 | Pending |
 | RESULT-04 | Phase 21 | Pending |
+| RESULT-05 | Phase 21 | Pending |
+| RESULT-06 | Phase 21 | Pending |
 | PROOF-01 | Phase 22 | Pending |
 | PROOF-02 | Phase 22 | Pending |
 | PROOF-03 | Phase 22 | Pending |
 | PROOF-04 | Phase 22 | Pending |
 
 **Coverage:**
-- v2.2 requirements: 19 enumerated IDs (the milestone brief said 18; the list above the table contains 19) — LOC ×3, PICK ×4, JOBS ×4, RESULT ×4, PROOF ×4
-- Mapped to phases: 19
+- v2.2 requirements: 21 enumerated IDs — LOC ×3, PICK ×4, JOBS ×4, RESULT ×6, PROOF ×4 (RESULT-05/06 added 2026-12-09 at user request: title-page viewer link + viewer map picker)
+- Mapped to phases: 21
 - Unmapped: 0 ✓
 
 ---

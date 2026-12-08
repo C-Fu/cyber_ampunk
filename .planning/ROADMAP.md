@@ -16,7 +16,7 @@
 
 - [ ] **Phase 19: Job Server Foundation & Creation Root** - Dev-only validated `/__jobs` control plane on `toolkit serve`, with stage progress, queueing, cancel (whole-tree kill) and a creation root that never touches the Putrajaya artifacts
 - [ ] **Phase 20: Create Page & Location Input** - `create.html`/`create.js`: Nominatim search, click/drag bbox with resize handles, raw lat/lon, presets + custom W×H with a live metre preview on a blank graticule canvas
-- [ ] **Phase 21: Handoff & Deploy** - Census summary, `?pin=` viewer auto-open backed by a creation-root mount fallback, one-click deploy to `builds/creation` with launch hint, and a side-by-side compare against the Putrajaya extract
+- [ ] **Phase 21: Handoff & Deploy** - Census summary, `?pin=` viewer auto-open backed by a creation-root mount fallback, one-click deploy to `builds/creation` with launch hint, a side-by-side compare against the Putrajaya extract, a title-shell MAP VIEWER link, and a viewer map picker over available pins
 - [ ] **Phase 22: E2E Proof & Gate Integration** - `check-create-ui` + `check-jobs` as gate rows with negative fixtures, one fresh-location end-to-end boot + drive proof, and multi-minute stage-progress evidence
 
 ## Phase Details
@@ -62,7 +62,7 @@ Research (`SUMMARY.md`) suggested four phases (job foundation, create page, hand
 ### Phase 21: Handoff & Deploy
 **Goal**: User can take a finished job from summary to playable: read the census, open the viewer on the new world, deploy it into a scratch build with one click, and get the exact launch hint.
 **Depends on**: Phases 19 and 20
-**Requirements**: RESULT-01, RESULT-02, RESULT-03, RESULT-04
+**Requirements**: RESULT-01, RESULT-02, RESULT-03, RESULT-04, RESULT-05, RESULT-06
 **Success Criteria** (what must be TRUE):
   1. After a job completes, the UI shows a census summary of the generated world (building/road counts, height-fallback share surfaced honestly, skipped coverage).
   2. User can open the viewer on the new world via `?pin=` (existing `/__extract/${pin}/features.geojson` template and both fetches preserved), backed by a creation-root mount fallback, and the Putrajaya pointer never moves.
