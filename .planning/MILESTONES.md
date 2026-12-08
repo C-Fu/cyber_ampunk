@@ -1,5 +1,38 @@
 # Milestones
 
+## v2.1 Putrajaya Test World (Shipped: 2026-12-08)
+
+**Phases completed:** 5 phases, 26 plans, 48 tasks
+
+**Key accomplishments:**
+
+- 1. [Rule 1 - Minor] npm install re-sorted the new devDep
+- 1. [Rule 1 - Bug] Splice chose adjacent matched pairs and created bowties counted as validity drops
+- Heights
+- 1. [Rule 1 - Bug] Census-sum validity identity cannot include dropped in the buildings total
+- PASS — fresh pin = historical pin + road names.
+- 1. [Rule 2 - Missing critical functionality] `.gitattributes` binary guard for vendored bytes
+- 1. [Rule 1 - Bug] Road-casing width expression rejected by style validation
+- 1. [Rule 1 - Bug] Glyphs rasterized empty — `draw.text` never called
+- Spike GO recorded on disk (anchor count 1), overlay Rm spliced under counted/parse-checked guard to the three-world ternary (+124 B), and the world allowlist single-sourced in `toolkit/lib/worlds.js` across all seven touchpoints with existing two-world builds still green.
+- Landuse/minimap rasteriser parameterised behind a named-field opts object (water carve, bridge repaint, junction discs) with byte-identical legacy Ampang defaults, contracted by a runnable hash check; sharp 0.35.5 declared exact.
+- Plan:
+- Plan:
+- Every GEN/ROUTE requirement now runs as a measured gate: the full offline phase check (11 sections, 4/4 self-check mutations caught), the 8-viewport 3-card title gate, and real-build CDP boot/walk/drive/select/direct-url/title proof on builds/putrajaya_test with Ampang + pristine metro regression and the verbatim VALIDATION full suite green.
+- Deterministic OBB-first footprint decomposition (923 rects, 9.62% overfill on the active pin) plus bounded deepest-first road-corridor clearance (93.86% post-clearance union coverage), proven by a 19-test plain-Node fixture suite.
+- generate-world now emits 1028 stride-7 filler rows from the 485 pin footprints (96.78% post-clearance union coverage, 9.62% overfill) with an additive buildings sidecar and a measured shape decision record.
+- The filler-bearing Putrajaya world is deployed and independently verified: every emitted filler float is re-derived from the pin, every rect clears every non-bridge road under an independent segment-distance test (one real residual was found and fixed in rectify.js), and the sidecar/decision record cross-check with 8/8 self-check mutations caught.
+- Filler colliders are proven real by a drive: the new drive-stop probe drove into filler row 936, read the numeric HUD, and observed the speed collapse from a 53-129 km/h peak to a settled 0 km/h within 12 m of the target centre in every run, never pressing F. The in-phase perf leg on the matched `nvidia|ampere|` ceiling fails the frame-p95 term (33.4 vs 18.48 ms), so the one-way lock is withheld and the merged-prism spike is armed.
+- `generate-world` can be aimed at any contained pin (`--pin`), the bake dissolve splice was profiled and cut from O(F³) restarts to an ordered pair queue with byte-exact output (MVT probe 51.7 min → 59 s), and the second 800×800 m Merdeka bbox is now fully boot-proven: scratch pin `2026-12-07T135856Z__pbf`, boot verdict PASS.
+- The measured gate is now three-world: putrajaya_test identity rows are contract rows with stable ids and asserted screenshots, subset runs can no longer pass over a failed row, and the offline check chain plus spawn≈0 run as parsed check rows with negative fixtures.
+- Every new marker now has a negative fixture that fails for its own reason: the wrong-tree binding is rejected by the real servedMapNameMatches, the empty-buildings and mirrored-transform mutations are caught, extract ≡ viewer ≡ game map parity is computed from the single active pin with a mutant per comparator, and the pin re-decodes and re-generates to identical hashes while the capture stays 333/333.
+- A scripted drive from the proven spawn crosses the nearest bridge (8 m-band span 1.0 with 6 close fast samples) and circles the nearest ring (-473 degrees, 109 in-band samples), with every target identity found from the active pin graph and every marker backed by a pure negative fixture.
+- Bridge crossing, roundabout circling and the building-collision stop are now three contract rows (`putrajaya_test/{bridge-drive,roundabout-drive,drive-stop}`) with checked screenshots, isolated evidence under `builds/18-gate/`, a hash-identical Phase 17 directory and a recorded calibration document.
+- The viewer is now proven in a real browser to render all four layers with zero off-origin requests under a live interceptor, and the perf mechanism is proven with exact-key adapter selection, six refused tamper variants, an Intel BLOCKED-ENV record and a control-evidence reclassification rule that can never weaken a ceiling.
+- The assembled 35-row three-world gate ran end to end and recorded verdict PASS: every metro, Ampang and putrajaya_test row passed, the perf mechanism measured the present adapter against its own schema-2 entry, the absent Intel adapter stayed BLOCKED-ENV, the pristine control's ceiling failure was recorded as machine state, and the validation contract is signed with SC5 explicitly not fully met.
+
+---
+
 ## v2.0 Title-First Boot & Ampang Map v2 (Shipped: 2026-12-06)
 
 **Phases completed:** 4 phases, 18 plans, 57 tasks

@@ -79,3 +79,41 @@
 1. **Verify in the real captured build, not on files alone** — v1's Playwright boot/drive harness and v2.0's in-browser gates (response-body map identity, live matrix read-back) both caught defects that static checks passed.
 2. **Data-driven mods keep the captured build compatible** — v1's map pipeline and v2.0's kit/generator work loaded unchanged; the single D-16 splice is the guarded, revertible exception that proves the rule.
 3. **The generator is the single source of truth; regenerate and gate the artifacts** — v1's procedural minimap/landuse and v2.0's seed-deterministic density both stay faithful only because checkers re-derive facts from the generated `map.json`.
+
+## Milestone: v2.1 - Putrajaya Test World
+
+**Shipped:** 2026-12-08
+**Phases:** 5 | **Plans:** 26
+
+### What Was Built
+- Pinned Putrajaya extract (measured MVT->PBF switch), shared geo module with locked height/width tables.
+- Offline vendored MapLibre viewer, exact glyph subset, blocked-network smoke.
+- Three-world routing via two guarded overlay splices, single-sourced allowlist, third title card.
+- Parameterized generate-world (roads graph + landuse paint + spawn), collidable fillers with clearance, second-bbox boot proof.
+- 35-row three-world gate with negative fixtures, parity, reproducibility, tamper-refusing perf mechanism.
+
+### What Worked
+- Measured-not-declared gates kept catching real defects (stale EXPECTED_OUTPUTS, vacuous probes, fail-open classification).
+- Independent checkers (code review, plan checker) each caught multiple blockers before execution.
+- Control runs prevented false attribution (metro failing its own ceiling exposed machine state, not filler cost).
+
+### What Was Inefficient
+- Long-running executors were interrupted by usage limits; orchestrator had to resume inline several times.
+- Several verify commands were written for bash and needed PowerShell-safe rewrites.
+- Perf ceilings are machine-bound: the recorded baseline was not reproducible the same day, leaving GATE-05's Intel leg unprovable here.
+
+### Patterns Established
+- Guarded overlay splices with counted anchors + revert hashes as the standard bundle-touch pattern.
+- Offline-honest reproducibility (redecode + regenerate hash identity) instead of network re-bakes.
+- BLOCKED-ENV as an explicit recorded verdict, never converted to PASS or FAIL.
+
+### Key Lessons
+- Never let a subset exit code or a check mark pass vacuously; fixtures must bite.
+- Re-lock artifact constants in the same commit that changes the artifact.
+- A performance verdict needs a same-session control run before any attribution.
+
+### Cost Observations
+- Model mix: single orchestrator model; many subagents (researcher/planner/checker/executor/verifier/reviewer/fixer).
+- Sessions: 1 long session with inline resumes.
+- Notable: inline completion after subagent interruptions kept the milestone moving without re-running finished work.
+
