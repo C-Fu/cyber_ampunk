@@ -14,7 +14,9 @@ const os = require('node:os');
 const { spawn } = require('node:child_process');
 
 const REPO = path.resolve(__dirname, '..');
-const OUT_REL = 'mods/ampang/overlay/title/putrajaya_test-still.webp';
+const OUT_REL_DEFAULT = 'mods/ampang/overlay/title/putrajaya_test-still.webp';
+const OUT_REL = (() => { const i = process.argv.indexOf('--out'); return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : OUT_REL_DEFAULT; })();
+const NO_SIDECAR = process.argv.includes('--no-sidecar');
 const OUT = path.join(REPO, OUT_REL);
 const SIDECAR = path.join(REPO, 'mods/putrajaya_test/overlay/generation-record.json');
 const ANNOUNCE = '#pt-still-probe';
@@ -156,8 +158,10 @@ async function captureGameCamera(build, sharp) {
     console.error(`capture failed (${e.message}) - writing recorded solid fallback`);
     verdict = await writeSolidFallback(sharp);
   }
-  const sc = JSON.parse(fs.readFileSync(SIDECAR, 'utf8'));
-  sc.still.source = verdict.source;
-  fs.writeFileSync(SIDECAR, JSON.stringify(sc, null, 2) + '\n');
+  if (!NO_SIDECAR) {
+    const sc = JSON.parse(fs.readFileSync(SIDECAR, 'utf8'));
+    sc.still.source = verdict.source;
+    fs.writeFileSync(SIDECAR, JSON.stringify(sc, null, 2) + '\n');
+  }
   console.log(JSON.stringify(verdict));
 })().catch((e) => { console.error('HARNESS ERROR:', e); process.exit(2); });
