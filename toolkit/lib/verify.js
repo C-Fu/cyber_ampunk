@@ -1495,6 +1495,9 @@ async function runDriveStopScenario(page, servePort, dir, opts, collector, start
   const stopWindow = [...(probe.stopPairKmh || []), ...settleClean];
   probe.stopWindowKmh = stopWindow;
   probe.stopKmh = stopWindow.length ? [...stopWindow].sort((a, b) => a - b)[Math.floor(stopWindow.length / 2)] : null;
+  // The locked stop threshold must exist BEFORE the stability comparison (the
+  // absolute mode at a zero prior uses it as its tolerance).
+  probe.thresholds.stopKmh = peak !== null ? Math.max(STOP_KMH_FLOOR, round2(STOP_FRACTION * peak)) : null;
 
   // Two-run stability gate (17-DRIVE-STOP.md): the locked relative rule
   // |stop1 - stop2| / max(stop1, stop2) <= 0.20 against the recorded first run.
@@ -1550,7 +1553,6 @@ async function runDriveStopScenario(page, servePort, dir, opts, collector, start
 
   probe.peakKmh = peak;
   probe.minDistM = probe.samples.length ? Math.min(...probe.samples.map((x) => x.distM)) : null;
-  probe.thresholds.stopKmh = peak !== null ? Math.max(STOP_KMH_FLOOR, round2(STOP_FRACTION * peak)) : null;
   probe.driveMs = Date.now() - driveStart;
   probe.durationMs = Date.now() - t0;
 
