@@ -1483,21 +1483,49 @@ async function runDriveStopScenario(page, servePort, dir, opts, collector, start
   probe.stopWindowKmh = stopWindow;
   probe.stopKmh = stopWindow.length ? [...stopWindow].sort((a, b) => a - b)[Math.floor(stopWindow.length / 2)] : null;
 
-  // Two-run stability gate (17-DRIVE-STOP.md): |stop1 - stop2| / max(stop1,
-  // stop2, 0.1) <= 0.20 against the recorded first run, when that artifact
-  // exists. A single run cannot compare with itself, so the check is recorded
-  // as not-checked rather than silently passed.
+  // Two-run stability gate (17-DRIVE-STOP.md): the locked relative rule
+  // |stop1 - stop2| / max(stop1, stop2) <= 0.20 against the recorded first run.
+  // WR-02: when the prior reading is 0 the relative rule is undefined (any
+  // non-zero reading is a 100 % delta), so the comparison switches to an
+  // ABSOLUTE tolerance equal to this row's locked stop threshold
+  // (max(2 km/h, 10 % of peak)): two runs that both measured a stop agree on the
+  // binary fact the marker proves. The mode and the tolerance are recorded in
+  // the probe, never implied by a 0.1 denominator.
+  // WR-03: a missing/unreadable prior is recorded explicitly (checked:false +
+  // reason + path) and the row FAILs via markers.twoRunChecked -- a drive-stop
+  // row without a stability proof must not pass silently.
+  const TWO_RUN_REL_LIMIT = 0.2;
   let stability = null;
+  let priorProblem = null;
   try {
     const prior = JSON.parse(fs.readFileSync(priorRunPath, 'utf8'));
-    const a = Number(prior.stopKmh);
-    const b = Number(probe.stopKmh);
+    const a = typeof prior.stopKmh === 'number' ? prior.stopKmh : NaN;
+    const b = typeof probe.stopKmh === 'number' ? probe.stopKmh : NaN;
     if (Number.isFinite(a) && Number.isFinite(b)) {
+      const mode = a === 0 ? 'absolute' : 'relative';
       const delta = Math.abs(a - b) / Math.max(a, b, 0.1);
-      stability = { checked: true, priorStopKmh: a, stopKmh: b, delta: round2(delta), limit: 0.2, pass: delta <= 0.2 };
+      const absTolKmh = probe.thresholds.stopKmh;
+      const pass = mode === 'absolute'
+        ? Number.isFinite(absTolKmh) && Math.abs(a - b) <= absTolKmh
+        : delta <= TWO_RUN_REL_LIMIT;
+      stability = {
+        checked: true,
+        mode,
+        priorStopKmh: a,
+        stopKmh: b,
+        delta: round2(delta),
+        deltaKmh: round2(Math.abs(a - b)),
+        limit: TWO_RUN_REL_LIMIT,
+        absTolKmh: mode === 'absolute' ? absTolKmh : null,
+        pass,
+      };
+    } else {
+      priorProblem = `prior run has no numeric stopKmh (prior ${JSON.stringify(prior.stopKmh)}, this run ${JSON.stringify(probe.stopKmh)})`;
     }
-  } catch { /* no prior run artifact */ }
-  probe.twoRunStability = stability || { checked: false, reason: 'no probe-run1.json stop reading' };
+  } catch (e) {
+    priorProblem = `prior run artifact missing or unreadable: ${priorRunPath} (${e.code || e.message})`;
+  }
+  probe.twoRunStability = stability || { checked: false, priorRunPath, reason: priorProblem || 'no probe-run1.json stop reading' };
 
   const finalS = await sample();
   probe.finalSpeedKmh = finalS && finalS.speedKmh !== null ? finalS.speedKmh : null;
@@ -1523,6 +1551,9 @@ async function runDriveStopScenario(page, servePort, dir, opts, collector, start
   markers.sustainedStop = settleTail.length === 2 && settleTail.every((v) => v <= probe.thresholds.stopKmh);
   markers.noPageErrors = collector.pageErrors.length === 0;
   if (probe.twoRunStability.checked) markers.twoRunStable = probe.twoRunStability.pass;
+  // WR-03: the stability check is itself a required marker: a missing prior
+  // artifact is a named FAIL with its reason in the probe, never a silent pass.
+  markers.twoRunChecked = probe.twoRunStability.checked === true;
   markers.approached = peak !== null && peak >= APPROACH_KMH;
   markers.closedDistance = probe.minDistM !== null && probe.minDistM <= 60;
   markers.speedCollapsed = stopDetected;
