@@ -89,36 +89,101 @@ function main() {
   fs.writeFileSync(path.join(viewerOut, 'static-extract', 'active.json'), JSON.stringify({ pin }) + '\n');
   fs.copyFileSync(path.join(pinDir, 'features.geojson'), path.join(viewerOut, 'static-extract', pin, 'features.geojson'));
 
-  // 4b. Landing page at the site root (no game content, no scripts).
+  // 4b. Title-page landing at the site root: the shell's look (brand, tagline,
+  // three world cards) recreated with CSS-only placeholder art - never the
+  // game stills or bundle - plus the MAP VIEWER link. METRO/AMPUNK cannot boot
+  // anything here (the game build is never published), so they point at the
+  // local-play note; PUTRAJAYA_TEST opens the viewer, which shows exactly that
+  // map's OSM extract.
   fs.writeFileSync(path.join(out, 'index.html'), `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Cyber Ampunk - Putrajaya extract viewer</title>
+<title>CYBER_AMPUNK</title>
 <style>
-  :root { color-scheme: dark; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #070510; color: #e2e8f0;
-         font: 16px/1.6 system-ui, -apple-system, 'Segoe UI', sans-serif; }
-  main { max-width: 640px; padding: 32px; }
-  h1 { margin: 0 0 8px; font-size: 28px; letter-spacing: 0.04em; }
-  h1 span { color: #34f5e9; }
-  p { margin: 0 0 16px; color: #94a3b8; }
-  a.cta { display: inline-block; padding: 10px 18px; border: 1px solid #34f5e9; border-radius: 6px;
-          color: #34f5e9; text-decoration: none; font-weight: 600; letter-spacing: 0.06em; }
-  a.cta:hover, a.cta:focus-visible { background: #34f5e9; color: #05070a; }
+  :root { color-scheme: dark; --accent: #34f5e9; --bg: #05070a; --panel: #0d131a; --text: #e2e8f0; --muted: #94a3b8; }
+  body { margin: 0; min-height: 100vh; background: radial-gradient(ellipse at 50% 0%, #0b1420 0%, var(--bg) 60%);
+         color: var(--text); font: 16px/1.6 system-ui, -apple-system, 'Segoe UI', sans-serif;
+         display: flex; align-items: center; justify-content: center; }
+  main { width: min(1080px, 92vw); padding: 48px 0; }
+  h1 { margin: 0; font-size: clamp(28px, 5vw, 44px); letter-spacing: 0.12em; font-weight: 700; }
+  h1 span { color: var(--accent); }
+  .tagline { margin: 8px 0 24px; color: var(--muted); }
+  .cards { display: flex; gap: 24px; flex-wrap: wrap; }
+  .card { flex: 1 1 calc(33.333% - 16px); min-width: 260px; background: var(--panel);
+          border: 1px solid rgba(52,245,233,0.18); border-radius: 8px; padding: 16px;
+          display: flex; flex-direction: column; gap: 16px; }
+  .still { aspect-ratio: 16/9; border-radius: 4px; border: 1px solid rgba(52,245,233,0.12);
+           background:
+             radial-gradient(120% 90% at 20% 80%, rgba(52,245,233,0.18), transparent 55%),
+             radial-gradient(100% 80% at 80% 30%, rgba(217,70,239,0.16), transparent 60%),
+             repeating-linear-gradient(90deg, rgba(52,245,233,0.05) 0 2px, transparent 2px 26px),
+             #0a0f16;
+           display: grid; place-items: center; color: #3d4c5c; font-size: 11px; letter-spacing: 0.18em; }
+  .name { margin: 0; font-size: 15px; letter-spacing: 0.08em; text-transform: uppercase; overflow-wrap: anywhere; }
+  .meta { margin: 0; font-size: 12px; color: var(--muted); letter-spacing: 0.06em; }
+  .btn { margin-top: auto; display: block; text-align: center; padding: 10px 12px; border-radius: 4px;
+         border: 1px solid var(--accent); background: transparent; color: var(--accent);
+         text-decoration: none; font: inherit; font-size: 13px; font-weight: 600; letter-spacing: 0.08em; }
+  .btn:hover, .btn:focus-visible { background: var(--accent); color: var(--bg); }
+  .btn[data-local] { border-color: #31404f; color: #7d94a8; }
+  .btn[data-local]:hover { background: #31404f; color: var(--bg); }
+  .viewer-cta { margin-top: 28px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .viewer-cta a { padding: 12px 20px; border: 1px solid var(--accent); border-radius: 6px; color: var(--accent);
+                  text-decoration: none; font-weight: 700; letter-spacing: 0.08em; }
+  .viewer-cta a:hover, .viewer-cta a:focus-visible { background: var(--accent); color: var(--bg); }
+  .note { margin-top: 28px; padding: 12px 16px; border-left: 2px solid #31404f; color: var(--muted); font-size: 13px; }
+  .note code { color: #cbd5e1; }
   footer { margin-top: 24px; font-size: 12px; color: #64748b; }
-  footer a { color: #94a3b8; }
+  footer a { color: var(--muted); }
 </style>
 </head>
 <body>
 <main>
   <h1>CYBER_<span>AMPUNK</span></h1>
-  <p>Offline MapLibre preview of the pinned Putrajaya OpenStreetMap extract - 3D building boxes,
-     class-coloured roads and the lake, rendered from a single pinned data set.
-     This site contains no game assets; the playable game runs locally.</p>
-  <a class="cta" href="./viewer/">OPEN THE MAP VIEWER</a>
-  <footer>Map data &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL) &middot; MapLibre GL JS (BSD-3)</footer>
+  <p class="tagline">Three cities under the same rain. Pick your world.</p>
+
+  <div class="cards">
+    <article class="card" aria-labelledby="card-metro">
+      <div class="still" aria-hidden="true">METRO - PLACEHOLDER</div>
+      <div>
+        <h2 class="name" id="card-metro">METRO</h2>
+        <p class="meta">CAPTURED CITY &middot; NEON GRID</p>
+      </div>
+      <a class="btn" data-local href="#play-locally">ENTER METRO</a>
+    </article>
+    <article class="card" aria-labelledby="card-ampunk">
+      <div class="still" aria-hidden="true">AMPUNK - PLACEHOLDER</div>
+      <div>
+        <h2 class="name" id="card-ampunk">AMPUNK</h2>
+        <p class="meta">KUALA LUMPUR &middot; RAIN &middot; NEON</p>
+      </div>
+      <a class="btn" data-local href="#play-locally">ENTER AMPUNK</a>
+    </article>
+    <article class="card" aria-labelledby="card-putrajaya">
+      <div class="still" aria-hidden="true">PUTRAJAYA - EXTRACT VIEWER</div>
+      <div>
+        <h2 class="name" id="card-putrajaya">PUTRAJAYA_TEST</h2>
+        <p class="meta">PUTRA MOSQUE &middot; LAKE &middot; NEON</p>
+      </div>
+      <a class="btn" href="./viewer/">ENTER PUTRAJAYA_TEST</a>
+    </article>
+  </div>
+
+  <div class="viewer-cta">
+    <a href="./viewer/">MAP VIEWER</a>
+    <span style="color:var(--muted);font-size:13px;">Inspect the pinned Putrajaya extract offline in 3D</span>
+  </div>
+
+  <p class="note" id="play-locally">
+    The playable game runs locally, not on this site: this page only hosts clean
+    OpenStreetMap-derived data. Serve a build on your machine with
+    <code>node toolkit/index.js serve builds/putrajaya_test</code> and open the printed
+    localhost URL. METRO and AMPUNK boot there; here only the map viewer works.
+  </p>
+
+  <footer>Map data &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL) &middot; MapLibre GL JS (BSD-3) &middot; Title-page look recreated with CSS-only placeholder art; no game assets are published.</footer>
 </main>
 </body>
 </html>
