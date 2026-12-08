@@ -110,12 +110,81 @@ function fillPolygon(px, w, h, ring, toPx, color) {
   }
 }
 
+// ---------- supersample class priority ----------
+// Every RGB tuple the render body stamps, ordered most-specific first (index 0
+// wins). Downsampling never averages: landuse channels are SEMANTIC class codes
+// (the bundle decodes solidity as R>=131 or G>=127.5), so an averaged edge would
+// decode a value no class owns. Each table must list every colour its canvas can
+// contain; an unlisted colour ranks below all of them (fail-closed) and is
+// counted in the render report's unknownSamples field.
+const MINIMAP_PRIORITY = [
+  [50, 255, 150], // spawn marker
+  [255, 205, 50], // landmark dot: twin
+  [120, 220, 255], // landmark dot: tower / plaza (KIND_STYLE)
+  [255, 90, 200], // landmark dot: sign (LRT stations)
+  [255, 120, 200], // landmark dot: bridge
+  [255, 170, 90], // landmark dot: mountain
+  [255, 140, 40], // elevated highway
+  [205, 215, 235], // road: boulevard
+  [150, 160, 185], // road: avenue / runway
+  [95, 105, 125], // road: street (and the unknown-type fallback)
+  [22, 40, 30], // KLCC park green
+  [20, 32, 50], // canal water
+  [14, 15, 20], // background
+];
+const LANDUSE_PRIORITY = [
+  [132, 255, 128], // painted road edge line
+  [158, 255, 128], // road / bridge / junction asphalt
+  [70, 255, 220], // sidewalk / curb
+  [1, 255, 20], // landmark apron / plaza pavement
+  [1, 0, 0], // canal water trench (the only non-solid class)
+  [1, 255, 60], // park greenery
+  [1, 255, 0], // base ground / building lots
+];
+function priorityLookup(colors) {
+  const lut = new Map();
+  for (let i = 0; i < colors.length; i++) {
+    const key = (colors[i][0] << 16) | (colors[i][1] << 8) | colors[i][2];
+    if (!lut.has(key)) lut.set(key, i);
+  }
+  return lut;
+}
+// Integer SxS -> 1x priority downsample: keep the highest-priority class present
+// in each block and copy its EXACT RGB. Ties keep the first sample in
+// (dy, dx) order, so the result is deterministic with no RNG or timestamps.
+function downsamplePriority(src, w, h, S, priority) {
+  const lut = priorityLookup(priority);
+  const unknownRank = priority.length;
+  const sw = w * S;
+  const out = new Uint8ClampedArray(w * h * 4);
+  let unknown = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let bestRank = Infinity;
+      let best = -1;
+      for (let dy = 0; dy < S; dy++) {
+        let si = ((y * S + dy) * sw + x * S) * 4;
+        for (let dx = 0; dx < S; dx++, si += 4) {
+          let rank = lut.get((src[si] << 16) | (src[si + 1] << 8) | src[si + 2]);
+          if (rank === undefined) { rank = unknownRank; unknown++; }
+          if (rank < bestRank) { bestRank = rank; best = si; }
+        }
+      }
+      const di = (y * w + x) * 4;
+      out[di] = src[best]; out[di + 1] = src[best + 1]; out[di + 2] = src[best + 2]; out[di + 3] = 255;
+    }
+  }
+  return { px: out, unknown };
+}
+
 // ---------- map render ----------
 async function render(map, outDir, opts = {}) {
   // Opts are read by NAMED FIELD ONLY (no spread/merge of caller objects).
   // Defaults reproduce the legacy Ampang path exactly: waterPolys null (hardcoded
-  // canal), park 'downtown', landmarkAprons true, bridgeRoads [], junctionDiscs false.
-  // Malformed opts fail closed with TypeError BEFORE any canvas work.
+  // canal), park 'downtown', landmarkAprons true, bridgeRoads [], junctionDiscs false,
+  // supersample 1. Malformed opts fail closed with TypeError BEFORE any canvas work.
+  // Returns { supersample, unknownSamples }: unknownSamples counts supersampled
+  // samples whose colour is in no priority table (fail-closed lowest priority).
   if (opts === null || typeof opts !== 'object' || Array.isArray(opts)) {
     throw new TypeError('render opts must be an object');
   }
@@ -155,34 +224,46 @@ async function render(map, outDir, opts = {}) {
       }
     }
   }
+  // Opt-in supersampling factor: rasterise into a (w*S, h*S) canvas, then
+  // downsample to the real size by class priority (exact channel VALUES, never
+  // averaged). Validated strictly BEFORE any canvas work.
+  const supersample = opts.supersample === undefined ? 1 : opts.supersample;
+  if (!Number.isInteger(supersample) || supersample < 1 || supersample > 4) {
+    throw new TypeError('opts.supersample must be an integer 1..4');
+  }
+  const S = supersample;
+  let unknownSamples = 0;
   const b = map.bounds;
   const toPx = (x, z, w, h) => [
     Math.round((x - b.minX) / (b.maxX - b.minX) * (w - 1)),
     Math.round((z - b.minZ) / (b.maxZ - b.minZ) * (h - 1))
   ];
 
-  // 1. MINIMAP (600x500): Cyberpunk UI map
+  // 1. MINIMAP (600x500): Cyberpunk UI map. Rasterised at Sx when supersampling
+  // is on, then downsampled back to EXACTLY map.image by class priority.
   const [mw, mh] = map.image;
-  const mini = makeCanvas(mw, mh, [14, 15, 20]);
+  const msw = mw * S;
+  const msh = mh * S;
+  const mini = makeCanvas(msw, msh, [14, 15, 20]);
 
   // Canal water on minimap (legacy stroke unless opts.waterPolys is set)
   if (waterPolys !== null) {
     for (const ring of waterPolys) {
-      fillPolygon(mini, mw, mh, ring, (x, z) => toPx(x, z, mw, mh), [20, 32, 50]);
+      fillPolygon(mini, msw, msh, ring, (x, z) => toPx(x, z, msw, msh), [20, 32, 50]);
     }
   } else {
-    const [c0x, c0y] = toPx(-450, -230, mw, mh);
-    const [c1x, c1y] = toPx(950, -230, mw, mh);
-    strokeLine(mini, mw, mh, c0x, c0y, c1x, c1y, [20, 32, 50], 3);
+    const [c0x, c0y] = toPx(-450, -230, msw, msh);
+    const [c1x, c1y] = toPx(950, -230, msw, msh);
+    strokeLine(mini, msw, msh, c0x, c0y, c1x, c1y, [20, 32, 50], 3 * S);
   }
 
   // KLCC Park green zone on minimap (skipped when opts.park is null)
   if (park !== null && map.downtown) {
     const [dtX, dtZ] = map.downtown;
-    const [pcx, pcy] = toPx(dtX, dtZ + 60, mw, mh);
-    const prw = Math.round(180 / (b.maxX - b.minX) * mw);
-    const prh = Math.round(140 / (b.maxZ - b.minZ) * mh);
-    fillRect(mini, mw, mh, pcx - (prw >> 1), pcy - (prh >> 1), prw, prh, [22, 40, 30]);
+    const [pcx, pcy] = toPx(dtX, dtZ + 60, msw, msh);
+    const prw = Math.round(180 / (b.maxX - b.minX) * msw);
+    const prh = Math.round(140 / (b.maxZ - b.minZ) * msh);
+    fillRect(mini, msw, msh, pcx - (prw >> 1), pcy - (prh >> 1), prw, prh, [22, 40, 30]);
   }
 
   // Surface roads on minimap
@@ -196,9 +277,9 @@ async function render(map, outDir, opts = {}) {
     const c = roadColor[road.type] || [95, 105, 125];
     const th = road.width >= 16 ? 2 : road.width >= 12 ? 1 : 0;
     for (let i = 0; i < road.points.length - 1; i++) {
-      const [x0, y0] = toPx(road.points[i][0], road.points[i][1], mw, mh);
-      const [x1, y1] = toPx(road.points[i + 1][0], road.points[i + 1][1], mw, mh);
-      strokeLine(mini, mw, mh, x0, y0, x1, y1, c, th);
+      const [x0, y0] = toPx(road.points[i][0], road.points[i][1], msw, msh);
+      const [x1, y1] = toPx(road.points[i + 1][0], road.points[i + 1][1], msw, msh);
+      strokeLine(mini, msw, msh, x0, y0, x1, y1, c, th * S);
     }
   }
 
@@ -206,9 +287,9 @@ async function render(map, outDir, opts = {}) {
   if (map.highways) {
     for (const hwy of map.highways) {
       for (let i = 0; i < hwy.points.length - 1; i++) {
-        const [x0, y0] = toPx(hwy.points[i][0], hwy.points[i][2], mw, mh);
-        const [x1, y1] = toPx(hwy.points[i + 1][0], hwy.points[i + 1][2], mw, mh);
-        strokeLine(mini, mw, mh, x0, y0, x1, y1, [255, 140, 40], 2);
+        const [x0, y0] = toPx(hwy.points[i][0], hwy.points[i][2], msw, msh);
+        const [x1, y1] = toPx(hwy.points[i + 1][0], hwy.points[i + 1][2], msw, msh);
+        strokeLine(mini, msw, msh, x0, y0, x1, y1, [255, 140, 40], 2 * S);
       }
     }
   }
@@ -216,50 +297,60 @@ async function render(map, outDir, opts = {}) {
   // Landmarks (twins + forma-built KL landmarks) - colour + size from the table kind.
   const assets = map.landmarks.assets || [];
   for (let i = 0; i < (map.landmarks.placements || []).length; i += 6) {
-    const [x, y] = toPx(map.landmarks.placements[i + 1], map.landmarks.placements[i + 3], mw, mh);
+    const [x, y] = toPx(map.landmarks.placements[i + 1], map.landmarks.placements[i + 3], msw, msh);
     const style = landmarkDotStyle(map, assets[map.landmarks.placements[i]]);
-    dot(mini, mw, mh, x, y, style.radius, style.color);
+    dot(mini, msw, msh, x, y, style.radius * S, style.color);
   }
 
   // Spawn marker
   {
-    const [x, y] = toPx(map.spawn.position[0], map.spawn.position[1], mw, mh);
-    dot(mini, mw, mh, x, y, 3, [50, 255, 150]);
+    const [x, y] = toPx(map.spawn.position[0], map.spawn.position[1], msw, msh);
+    dot(mini, msw, msh, x, y, 3 * S, [50, 255, 150]);
   }
-  fs.writeFileSync(path.join(outDir, 'minimap.png'), encodePNG(mw, mh, mini));
+  let miniOut = mini;
+  if (S > 1) {
+    const ds = downsamplePriority(mini, mw, mh, S, MINIMAP_PRIORITY);
+    miniOut = ds.px;
+    unknownSamples += ds.unknown;
+  }
+  fs.writeFileSync(path.join(outDir, 'minimap.png'), encodePNG(mw, mh, miniOut));
 
-  // 2. LANDUSE TEXTURE (2048x2048): WebGPU terrain shader + Rapier physics heightfield
+  // 2. LANDUSE TEXTURE (2048x2048): WebGPU terrain shader + Rapier physics heightfield.
+  // Rasterised at Sx when supersampling is on, downsampled back to EXACTLY
+  // map.texture.size square by class priority (never averaged).
   const lw = map.texture.size;
   const lh = map.texture.size;
+  const lsw = lw * S;
+  const lsh = lh * S;
   const tb = map.texture.bounds;
   const toTex = (x, z) => [
-    Math.round((x - tb.minX) / (tb.maxX - tb.minX) * (lw - 1)),
-    Math.round((z - tb.minZ) / (tb.maxZ - tb.minZ) * (lh - 1)),
+    Math.round((x - tb.minX) / (tb.maxX - tb.minX) * (lsw - 1)),
+    Math.round((z - tb.minZ) / (tb.maxZ - tb.minZ) * (lsh - 1)),
   ];
 
   // Base canvas: Solid ground everywhere (R=1 => ws=0 off-road, G=255 => solid physics, B=0 => dark pavement)
-  const land = makeCanvas(lw, lh, [1, 255, 0]);
+  const land = makeCanvas(lsw, lsh, [1, 255, 0]);
 
   // Canal water trench along z = -230: R=1, G=0 (water alpha), B=0
   // (legacy stroke unless opts.waterPolys is set, then polygon carve instead)
   if (waterPolys !== null) {
     for (const ring of waterPolys) {
-      fillPolygon(land, lw, lh, ring, (x, z) => toTex(x, z), [1, 0, 0]);
+      fillPolygon(land, lsw, lsh, ring, (x, z) => toTex(x, z), [1, 0, 0]);
     }
   } else {
     const [c0x, c0y] = toTex(-450, -230);
     const [c1x, c1y] = toTex(950, -230);
     const thCanal = Math.round(18 / (tb.maxX - tb.minX) * lw);
-    strokeLine(land, lw, lh, c0x, c0y, c1x, c1y, [1, 0, 0], thCanal);
+    strokeLine(land, lsw, lsh, c0x, c0y, c1x, c1y, [1, 0, 0], thCanal * S);
   }
 
   // KLCC Park / Greenery zone (R=1, G=255, B=60 => lush green park ground; skipped when opts.park is null)
   if (park !== null && map.downtown) {
     const [dtX, dtZ] = map.downtown;
     const [pcx, pcy] = toTex(dtX, dtZ + 60);
-    const prw = Math.round(220 / (tb.maxX - tb.minX) * lw);
-    const prh = Math.round(180 / (tb.maxZ - tb.minZ) * lh);
-    fillRect(land, lw, lh, pcx - (prw >> 1), pcy - (prh >> 1), prw, prh, [1, 255, 60]);
+    const prw = Math.round(220 / (tb.maxX - tb.minX) * lsw);
+    const prh = Math.round(180 / (tb.maxZ - tb.minZ) * lsh);
+    fillRect(land, lsw, lsh, pcx - (prw >> 1), pcy - (prh >> 1), prw, prh, [1, 255, 60]);
   }
 
   // Landmark plazas: a generous paved apron from the table's clearance radius
@@ -267,8 +358,8 @@ async function render(map, outDir, opts = {}) {
   if (landmarkAprons) {
     for (const l of require('./landmarks/data.js').LANDMARKS) {
       const [px, py] = toTex(l.placement.x, l.placement.z);
-      const rad = Math.round((l.clearance || 90) / (tb.maxX - tb.minX) * lw);
-      fillRect(land, lw, lh, px - rad, py - rad, rad * 2, rad * 2, [1, 255, 20]);
+      const rad = Math.round((l.clearance || 90) / (tb.maxX - tb.minX) * lsw);
+      fillRect(land, lsw, lsh, px - rad, py - rad, rad * 2, rad * 2, [1, 255, 20]);
     }
   }
 
@@ -277,9 +368,9 @@ async function render(map, outDir, opts = {}) {
     const x = map.fillers[i], z = map.fillers[i + 1];
     const w = map.fillers[i + 3], d = map.fillers[i + 4];
     const [px, py] = toTex(x, z);
-    const sw = Math.max(1, Math.round(w / (tb.maxX - tb.minX) * lw));
-    const sh = Math.max(1, Math.round(d / (tb.maxZ - tb.minZ) * lh));
-    fillRect(land, lw, lh, px - (sw >> 1), py - (sh >> 1), sw, sh, [1, 255, 0]);
+    const sw = Math.max(S, Math.round(w / (tb.maxX - tb.minX) * lsw));
+    const sh = Math.max(S, Math.round(d / (tb.maxZ - tb.minZ) * lsh));
+    fillRect(land, lsw, lsh, px - (sw >> 1), py - (sh >> 1), sw, sh, [1, 255, 0]);
   }
 
   // LAYER 1: Sidewalks / Curbs (flanking all roads)
@@ -290,7 +381,7 @@ async function render(map, outDir, opts = {}) {
     for (let i = 0; i < road.points.length - 1; i++) {
       const [x0, y0] = toTex(road.points[i][0], road.points[i][1]);
       const [x1, y1] = toTex(road.points[i + 1][0], road.points[i + 1][1]);
-      strokeLine(land, lw, lh, x0, y0, x1, y1, [70, 255, 220], thCurb);
+      strokeLine(land, lsw, lsh, x0, y0, x1, y1, [70, 255, 220], thCurb * S);
     }
   }
 
@@ -301,7 +392,7 @@ async function render(map, outDir, opts = {}) {
     for (let i = 0; i < road.points.length - 1; i++) {
       const [x0, y0] = toTex(road.points[i][0], road.points[i][1]);
       const [x1, y1] = toTex(road.points[i + 1][0], road.points[i + 1][1]);
-      strokeLine(land, lw, lh, x0, y0, x1, y1, [132, 255, 128], thRoad);
+      strokeLine(land, lsw, lsh, x0, y0, x1, y1, [132, 255, 128], thRoad * S);
     }
   }
 
@@ -313,7 +404,7 @@ async function render(map, outDir, opts = {}) {
     for (let i = 0; i < road.points.length - 1; i++) {
       const [x0, y0] = toTex(road.points[i][0], road.points[i][1]);
       const [x1, y1] = toTex(road.points[i + 1][0], road.points[i + 1][1]);
-      strokeLine(land, lw, lh, x0, y0, x1, y1, [158, 255, 128], thAsphalt);
+      strokeLine(land, lsw, lsh, x0, y0, x1, y1, [158, 255, 128], thAsphalt * S);
     }
   }
 
@@ -327,9 +418,9 @@ async function render(map, outDir, opts = {}) {
     for (let i = 0; i < road.points.length - 1; i++) {
       const [x0, y0] = toTex(road.points[i][0], road.points[i][1]);
       const [x1, y1] = toTex(road.points[i + 1][0], road.points[i + 1][1]);
-      strokeLine(land, lw, lh, x0, y0, x1, y1, [70, 255, 220], thCurb);
-      strokeLine(land, lw, lh, x0, y0, x1, y1, [132, 255, 128], thRoad);
-      strokeLine(land, lw, lh, x0, y0, x1, y1, [158, 255, 128], thAsphalt);
+      strokeLine(land, lsw, lsh, x0, y0, x1, y1, [70, 255, 220], thCurb * S);
+      strokeLine(land, lsw, lsh, x0, y0, x1, y1, [132, 255, 128], thRoad * S);
+      strokeLine(land, lsw, lsh, x0, y0, x1, y1, [158, 255, 128], thAsphalt * S);
     }
   }
 
@@ -347,10 +438,10 @@ async function render(map, outDir, opts = {}) {
     for (let n = 0; n < map.nodes.length; n++) {
       if (degree[n] < 3) continue;
       const [cx, cy] = toTex(map.nodes[n][0], map.nodes[n][1]);
-      const curbR = Math.max(1, Math.round((maxIncident[n] / 2 + 5) / (tb.maxX - tb.minX) * lw));
-      const asphaltR = Math.max(1, Math.round((maxIncident[n] / 2) / (tb.maxX - tb.minX) * lw));
-      dot(land, lw, lh, cx, cy, curbR, [70, 255, 220]);
-      dot(land, lw, lh, cx, cy, asphaltR, [158, 255, 128]);
+      const curbR = Math.max(S, Math.round((maxIncident[n] / 2 + 5) / (tb.maxX - tb.minX) * lsw));
+      const asphaltR = Math.max(S, Math.round((maxIncident[n] / 2) / (tb.maxX - tb.minX) * lsw));
+      dot(land, lsw, lsh, cx, cy, curbR, [70, 255, 220]);
+      dot(land, lsw, lsh, cx, cy, asphaltR, [158, 255, 128]);
     }
   }
 
@@ -361,12 +452,18 @@ async function render(map, outDir, opts = {}) {
       for (let i = 0; i < br.points.length - 1; i++) {
         const [x0, y0] = toTex(br.points[i][0], br.points[i][1]);
         const [x1, y1] = toTex(br.points[i + 1][0], br.points[i + 1][1]);
-        strokeLine(land, lw, lh, x0, y0, x1, y1, [158, 255, 128], thBr);
+        strokeLine(land, lsw, lsh, x0, y0, x1, y1, [158, 255, 128], thBr * S);
       }
     }
   }
 
-  const rawPng = encodePNG(lw, lh, land);
+  let landOut = land;
+  if (S > 1) {
+    const ds = downsamplePriority(land, lw, lh, S, LANDUSE_PRIORITY);
+    landOut = ds.px;
+    unknownSamples += ds.unknown;
+  }
+  const rawPng = encodePNG(lw, lh, landOut);
   const outPath = path.join(outDir, 'landuse.png');
 
   // Mild 0.8px Gaussian blur pass via sharp for continuous bilinear sampling
@@ -375,6 +472,7 @@ async function render(map, outDir, opts = {}) {
     .toFile(outPath);
 
   console.log(`tiles written: minimap.png (${mw}x${mh}), landuse.png (${lw}x${lh}) -> ${outDir}`);
+  return { supersample: S, unknownSamples };
 }
 
 async function main() {

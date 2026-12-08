@@ -1157,6 +1157,9 @@ async function generateWorld(flags, pos) {
         landmarkAprons: false,
         bridgeRoads,
         junctionDiscs: true,
+        // Road-edge quality: rasterise 2x, downsample by class priority. The
+        // default (1) is byte-stable for Ampang; only this creation world opts in.
+        supersample: 2,
       });
     } finally {
       console.log = origLog;
