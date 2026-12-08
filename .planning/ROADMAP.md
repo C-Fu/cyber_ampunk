@@ -121,7 +121,7 @@ Plans:
   3. The gate asserts name == path == URL world binding and exactly one `map.json` fetch for the new world, plus the viewer offline/no-secrets assertions
   4. Re-bake and re-generate reproduce identical SHA-256 for the extract and world outputs, the final capture check is pristine, and parity holds: feature counts, extents, and spot features match across the single extract, the viewer, and the game map
   5. Perf for `putrajaya_test` is measured against both schema-2 per-adapter ceilings (`intel|gen-9|` and `nvidia|ampere|`) with tamper-refusing recompute and no ceiling weakened to pass, and all 11 pre-existing metro and Ampang gate rows remain green throughout
-**Plans**: TBD
+**Plans**: 6 plans (18-01 … 18-06)
 
 ## Progress
 
