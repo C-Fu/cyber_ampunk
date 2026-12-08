@@ -332,7 +332,11 @@ function runCheckRow(row) {
   const outPath = argValue('--out');
   const skipPerf = process.argv.includes('--skip-perf');
   const rows = (only ? ROWS.filter((r) => rowId(r).includes(only)) : ROWS)
-    .filter((r) => !(skipPerf && r.opts && r.opts.scenario === 'perf'));
+    .filter((r) => !(skipPerf && r.opts && r.opts.scenario === 'perf'))
+    // WR-09: --skip-perf must also skip check rows that CONSUME a perf artifact
+    // (check/perf-mechanism reads builds/18-gate/perf-putrajaya.json, a
+    // gitignored artifact) -- otherwise the flag cannot do what its name says.
+    .filter((r) => !(skipPerf && r.kind === 'check' && (r.cmd || []).includes('--perf-artifact')));
   if (!rows.length) {
     console.error(`HARNESS ERROR: --only ${JSON.stringify(only)} matched no row (rows: ${ROWS.map(rowId).join(', ')})`);
     process.exit(2);

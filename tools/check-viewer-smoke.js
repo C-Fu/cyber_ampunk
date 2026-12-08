@@ -89,7 +89,9 @@ async function runOnce(ctx, servePort, manifest, opts) {
       && counts.roads === manifest.counts.roads
       && counts.water === manifest.counts.water;
     const layers = ready && Array.isArray(ready.layers) ? ready.layers : [];
-    const layersPresent = ['water', 'bld-3d'].every((id) => layers.includes(id)) && layers.length > 0;
+    // All four layers the evidence doc claims (WR-08): a regression that drops
+    // road rendering or labels must fail the row, not pass on water + buildings.
+    const layersPresent = ['water', 'road-surface', 'bld-3d', 'road-labels'].every((id) => layers.includes(id)) && layers.length > 0;
     const viewerLoaded = !!ready && ready.loaded === true && ready.pin === manifest.pin;
     // The load-phase view of the network: everything the VIEWER itself caused,
     // before any post-readiness control request is injected.
