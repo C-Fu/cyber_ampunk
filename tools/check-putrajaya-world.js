@@ -104,12 +104,13 @@ const EXPECTED = {
 
 // Putrajaya emitted hashes (re-verified on disk). map.json is the
 // filler-bearing emit (Phase 17, 1231 stride-7 fillers); landuse.png and
-// minimap.png are the invariance assertion -- they must stay byte-identical
-// under filler addition, so these two constants are never re-locked.
+// minimap.png are re-locked for the 2x supersampled rasteriser (priority
+// downsample: exact class values, finer edges) -- the map geometry they encode
+// is unchanged, so only the rasterisation resolution moved.
 const EXPECTED_OUTPUTS = {
   'map.json': '59a9eceedd0b0a2bca8ed110e9e0ca37648deb29bd042d92d3ed33552ea21d81',
-  'landuse.png': 'd2cf2f9f1352d938477fbf0d8542e2cddee993b0506e9ffd737b278ac8f4a693',
-  'minimap.png': '62e54a2731d89765bd1fa3104e44b699e5753113bc664073eac0cee3371750ca',
+  'landuse.png': '11352d973e06df017ff184004db76dd5b3137a933208118faca0189ff975f1c1',
+  'minimap.png': '039d371e23f9e42d3c54035314ca97cc9617f6daddaa32c012ee35a94fb09086',
 };
 
 // Spawn lock (GEN-04): osm_id is exact; position/yaw carry research tolerances.

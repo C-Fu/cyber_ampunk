@@ -112,8 +112,8 @@
   },
   "outputsSha256": {
     "map.json": "59a9eceedd0b0a2bca8ed110e9e0ca37648deb29bd042d92d3ed33552ea21d81",
-    "landuse.png": "d2cf2f9f1352d938477fbf0d8542e2cddee993b0506e9ffd737b278ac8f4a693",
-    "minimap.png": "62e54a2731d89765bd1fa3104e44b699e5753113bc664073eac0cee3371750ca"
+    "landuse.png": "11352d973e06df017ff184004db76dd5b3137a933208118faca0189ff975f1c1",
+    "minimap.png": "039d371e23f9e42d3c54035314ca97cc9617f6daddaa32c012ee35a94fb09086"
   },
   "splice": {
     "entry": "mods/ampang/overlay/assets/index-BF0aHqAk.js",
