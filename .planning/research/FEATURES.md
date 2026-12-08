@@ -1,182 +1,359 @@
 # Feature Research
 
-**Domain:** Baked vector-tile/OSM extract → MapLibre preview + drivable game world (v2.1 Putrajaya test world, a subsequent milestone on the existing Ampang/modding project)
-**Researched:** 2026-12-06
-**Confidence:** MEDIUM — patterns are HIGH confidence (official MapLibre/OpenMapTiles docs); Putrajaya-specific numbers are MEDIUM/LOW (2018 peer-reviewed audit of Perbadanan Putrajaya vs OSM data, now ~8 years stale; live Overpass counts for the exact bbox were blocked from this host — 406/429 — so the bake step itself must self-report coverage, see Gaps)
+**Domain:** Location-import creation tool for an offline OSM-to-game world pipeline (Threejs-Punk Ampang v2.2 "Creation Tool UI")
+**Researched:** 2026-12-09
+**Confidence:** MEDIUM-HIGH (Nominatim policy and API: HIGH; MapLibre interaction primitives: HIGH; draw libraries: MEDIUM; progress UX: MEDIUM; world-size bounds: MEDIUM — design recommendation, only 800x800 and 2400x2000 are measured)
 
-> Scope discipline: this document covers **only the new v2.1 features**. Already-built systems (Ampang generator world, metro world, title/`?map=` routing, forma pipeline, bounds-snapping, verify gate) are treated as dependencies, not re-researched.
+## Evidence That Shapes the Feature Set
+
+These findings are the reason the tables below look the way they do. They are ordered by how much they constrain the design.
+
+### 1. The create page cannot have a tile basemap (HIGH, from PROJECT.md scope + existing viewer)
+
+The milestone permits exactly one external host from the create page: `nominatim.openstreetmap.org`. A live OSM/MapTiler/OpenFreeMap basemap would be a second host and breaks both the check and the capture's offline discipline. MapLibre can render a style with only a `background` layer and a locally generated GeoJSON graticule, so the "map" is a blank-but-scaled canvas: search, lat/lon and the bbox rectangle provide the location context, not streets. Do not render the current Putrajaya extract under a location it does not describe.
+
+### 2. Nominatim's usage policy is an Acceptable Use Policy, not a suggestion (HIGH, official OSMF)
+
+From <https://operations.osmfoundation.org/policies/nominatim/>:
+
+- Absolute maximum of **1 request per second**.
+- A valid **HTTP Referer or User-Agent** identifying the application; attribution must be displayed; data is ODbL.
+- **Autocomplete is explicitly forbidden** ("must not implement such a service on the client side").
+- Bulk geocoding discouraged; results **must be cached**; repeating the same query may be classified as faulty and blocked.
+- Apps should **proxy and cache** where possible, and must be able to **switch the service** at OSMF's request.
+- The public API must not be built into a generic "vibe-coding" platform as a generic geocoding service.
+
+Practical consequence for this milestone: search is **button/Enter-triggered**, one request per distinct query, serialized through a 1 rps queue, cached (memory + sessionStorage), with attribution and an email/identifying parameter where possible.
+
+### 3. A browser cannot reliably set the User-Agent header (HIGH, MDN)
+
+MDN's forbidden-request-header reference records that `User-Agent` is no longer forbidden by spec but **Chrome still silently drops it from Fetch requests** (Chromium bug 571722). The policy's "UA + rate-limited" requirement therefore has to be met honestly as: browser-provided UA + `Referer` of the local page + an `email` query parameter (documented by Nominatim's Search API as the identifier for larger request volumes) + strict 1 rps. Record this interpretation in the phase docs rather than claiming a custom UA is sent.
+
+### 4. Nominatim returns both a point and a degree bbox, with two different orders (HIGH, official Search docs)
+
+- `lat` / `lon` are strings: the canonical **center** for generation.
+- `boundingbox` in JSON/JSONv2 is `["minlat","maxlat","minlon","maxlon"]` i.e. **[south, north, west, east]** (official example: `["52.5427201","52.5427654","13.3668619","13.3669442"]`).
+- In the GeoJSON output format, `bbox` is `[west, south, east, north]` (official example).
+- The `viewbox` parameter is `<x1>,<y1>,<x2>,<y2>` where **x is longitude, y is latitude**.
+- `limit` defaults to 10, maximum 40; `addressdetails`, `polygon_geojson`, `bounded`, `viewbox`, `countrycodes`, `layer`, `featureType`, `email`, `dedupe` are available.
+
+Semantics to lock: the result **point is the generation center**; the result **bbox is only for camera fit and disambiguation**. A city result's bbox is often kilometres wide and must never become the world extent.
+
+### 5. MapLibre already ships the interaction primitives this page needs (HIGH, official examples)
+
+- Official example "Geocode with Nominatim" fetches `https://nominatim.openstreetmap.org/search?q=...&format=geojson&polygon_geojson=1&addressdetails=1` directly from the browser (so browser CORS to the host works).
+- Official example "Select features with boxZoomEnd callback" shows `boxZoom: { boxZoomEnd: (map, p0, p1) => ... }` receiving the two pixel corners of a Shift-drag box, replacing the default fit-to-box zoom.
+- Official example "Draw geometries with terra-draw" (and Terra Draw's own modes guide) show a `rectangle` mode with `drawInteraction: "click-drag"` or `"click-move"`, editable/select modes and coordinate points.
+- `fitBounds` is the documented zoom-to-result call; `unproject` converts drag pixels back to lng/lat.
+
+Recommendation: for one axis-aligned rectangle, implement a native pick mode (disable `dragPan` while picking, draw the rect as a GeoJSON source) rather than vendoring Terra Draw + adapter. Terra Draw only pays off if resize handles/select editing are in scope.
+
+### 6. Progress is impossible while the bake blocks the event loop (HIGH, local code + Node runtime)
+
+`bake-extract` and `generate-world` are synchronous CPU-bound Node functions that return one JSON object at the end (`emitResult`). If a job endpoint ran them in-process, the HTTP server could not answer a status poll until the whole bake finished. Stage progress therefore requires the job to run **out of process** (child process or worker thread) and the UI to read state written by the runner. The verb code already exposes the stage vocabulary that progress should mirror:
+
+- `bake-extract`: `fetch`, `decode`, `dissolve`, `scan`, `clip`, `validity`, `heights`, `write` (header comment, stage order).
+- `generate-world`: `args`, `pin`, `graph`, `spawn`, `buildings`, `schema`, `write` (`fail(stage, ...)` calls).
+- `deploy`: one stage.
+
+Today stderr logging is nearly absent (`bake-extract` has one `log()` line), so stage events need to be added or the runner must group progress at verb boundaries. This is a dependency, not a UI detail.
+
+### 7. Degrees and metres round-trip through one shared transform (HIGH, local code)
+
+`generate-world --bbox` accepts integers only: `^(\d+)x(\d+)$`. The pin bbox is derived from `center + bboxM` using `metresPerDegree(center.lat)` in `toolkit/lib/geo/project.js`. A dragged rectangle is in degrees, so the page must convert degrees to metres with the same formula (mirrored, because the page cannot `require` CommonJS — the viewer already has a `WIDTH_TABLE_VIEWER` mirror precedent), then send `center + integer W x H`. The effective pin rectangle differs from the drawn one by sub-metre rounding; preview the **effective** rectangle so the user is never surprised.
+
+### 8. Two integration points do not exist yet (HIGH, local code)
+
+- **Viewer pin selection:** `toolkit/viewer/app.js` resolves the pin only through `/__extract/active.json`. Auto-opening the viewer on a new world requires a pin parameter (e.g. `?pin=`) or a serve mount that does not disturb the active pointer. Flipping `active.json` would break existing Putrajaya gate rows.
+- **Deploy target:** `deploy --map` validates against the frozen `WORLDS = ['metro','ampang','putrajaya_test']` allowlist, and the bundle's `Rm` routing is a hardcoded per-world splice. A brand-new world name needs a routing splice + title shell entry + `worlds.js` entry, while `builds/putrajaya_test` is the gate-verified build that must not be clobbered. v2.2 must either deploy the fresh world into a separate build directory under an existing world name (`putrajaya_test` routing, launched standalone) or prove a fourth-world registration path. This is the single largest scope risk in the milestone.
 
 ## Feature Landscape
 
+Complexity legend: LOW = hours, MEDIUM = a day or two, HIGH = multi-day or cross-cutting.
+
 ### Table Stakes (Users Expect These)
 
-Features users assume exist. Missing these = product feels incomplete — or, here, the world doesn't load/drive at all.
+#### Area A: Location input
 
 | Feature | Why Expected | Complexity | Notes |
 |---------|--------------|------------|-------|
-| **Pinned, offline extract with provenance manifest** | A "test world" claim is meaningless if the data moves underfoot; the captured game must also run with zero network | MEDIUM | Bake ONE bbox (2400×2000 m at Putra Mosque core, same extent as Ampang BOUNDS) to GeoJSON (roads/buildings/water-minimal) stored in-repo, plus a manifest: center lat/lon, bbox, source (Overpass/PBF), bake timestamp, feature counts, file hash, ODbL attribution. Re-bake = new dated file, never silent overwrite. Comparable projects (osm2unity, Osmundi, Planetiler flows) all bake offline first, generate at build time — never stream live tiles into a game. |
-| **Road filtering + width-per-highway-class table** | OSM roads are centerlines with a `highway` tag; everything downstream (viewer line width, game ribbon width, spawn choice) keys off class | MEDIUM | Drivable subset only: motorway/trunk/primary/secondary/tertiary/residential/unclassified/unclassified+links+roundabout ways. Exclude footway/path/steps/cycleway/track/pedestrian/construction from the *drivable* surface (they may still render in viewer, greyed). Widths must be **per-carriageway-way** widths, not road-reserve widths — Putrajaya boulevards are dual carriageways mapped as two one-way ways; full-width-per-class would double them. Suggested starting table (game meters, per way): motorway/trunk 9–11, primary 8–10, secondary 7–9, tertiary 6–8, residential/unclassified 5–7, service 3.5–5, links judged by parent. PPJ design reserves (spine 32 m, local 22 m, access 16 m) are *reserves incl. verges*, not carriageway — do not use them as ribbon widths or ribbons will swallow buildings. |
-| **Road ribbons/polygons with gap-free junctions** | A centerline is not drivable; the player must cross junctions without falling through gaps | HIGH | Standard recipe (A/B Street, osm2unity forks, Osmundi): split centerlines at intersection nodes → thicken each segment to a ribbon (offset ±half-width perpendicular) → trim/overlap at junctions or emit a junction polygon. Cheapest correct-enough v2.1 approach: overlapping ribbons + a flat disc/polygon blob at each junction node (radius ≈ avg half-width) on the same plane — no visible seam on a flat world, no boolean geometry lib needed. Roundabouts need closed-loop ribbon handling (first=last point, no end cap) and clustered entry/exit nodes — see Putrajaya realities. Miter joins spike at sharp angles: cap miter length, fall back to bevel (this is the well-documented A/B Street edge case). |
-| **Building polygon extrusion to boxes, with height resolution chain** | Footprint-only buildings look like decals; unextruded, they can't collide and the viewer/game disagree | MEDIUM | Chain used identically in viewer, generator, and OpenMapTiles itself: `height` (m) → `building:levels × ~3–3.66 m` → **default fallback**. OMT's own SQL is `ceil(coalesce(height, levels*3.66, 5))` for `render_height` and `floor(coalesce(min_height, min_level*3.66, 0))` for base — adopt the same constants so viewer and game match (HIGH confidence, official OMT schema). Parse defensively: tags are strings, may carry units/garbage/outliers (OMT guards `levels<1000, height<3000`); clamp sane range (e.g. 2–200 m) and count clamps in the report. Handle MultiPolygon + holes (courtyards) via simple polygon triangulation; normalize winding (shoelace sign) or walls vanish to backface culling — a repeatedly documented OSM-import bug. Filter/flag `hide_3d` equivalents and `building:part` children (don't double-extrude outline + part). |
-| **Geo → game coordinate conversion (local tangent plane)** | Lat/lon degrees are not meters; longitude degrees shrink with latitude | LOW | Equirectangular local conversion around the bbox center (origin): `x = (lon−lon0) × m_per_deg_lon(lat0)`, `z = ±(lat−lat0) × m_per_deg_lat(lat0)`, with m/deg ≈ 111132.9−559.8·cos2φ… (lat) and 111412.8·cosφ… (lon) — standard formulas, error ≪1 m over 2.4 km. At Putrajaya (≈2.94°N) cosφ≈0.9987, so the correction is small but the *sign/axis convention must match the existing Ampang generator's* (which axis is north, handedness) — verify against Ampang BOUNDS convention rather than inventing a new one. Record lon0/lat0 + factors in the manifest; add a round-trip check (lonlat→game→lonlat <1 m). Do NOT use Web-Mercator "meters" or raw degrees as game units. |
-| **Spawn on a real road** | "Drivable" proof needs the car to start on a surface, aligned with the road, not in a lake/building | LOW–MEDIUM | Deterministic pick from the filtered drivable network: prefer a named primary/secondary segment wholly inside the bbox, min length (e.g. >60 m), not on a bridge segmentation artifact, land-side (outside water polygons). Heading = segment direction; record chosen way id + evidence in the manifest so the drive gate is reproducible. Ampang precedent: bounds-snapping code already knows how to pick road centerline points — reuse that logic, don't write a second picker. |
-| **MapLibre viewer: fill-extrusion buildings + roads, cyberpunk colours on plain polygons** | The viewer is the human-verifiable proof that the extract is right before it becomes a game world | LOW | Official MapLibre pattern verbatim: `fill-extrusion` layer on the building source, `fill-extrusion-height: ['get','render_height']`, `fill-extrusion-base: ['get','render_min_height']`, filter out `hide_3d`, `pitch≈45–60`, insert below symbol layers. For v2.1: vector source = the baked extract (GeoJSON via geojson-vt is fine at this size — a few thousand features — or PMTiles if generated); style = **empty/dark background (no bright basemap, no hosted style URL)**, roads as line layers width-coloured by class, buildings colour-ramped by height (the official example's `interpolate` on `render_height` maps directly to a cyan→magenta cyberpunk ramp), OSM attribution control on. Flood-fill water polygon flat dark blue. No contour layer (explicit exclusion). |
-| **Generator verb: extract → `?map=putrajaya_test` world (map data + kit geometry)** | The milestone's core deliverable; must plug into existing title/`?map=` routing and the captured build's loaders unchanged | HIGH | Output contract = whatever Ampang generator already proves works in the unmodified bundle (map.json + kit geometry under the overlay). New work is only the *translation*: ribbons→road surface geometry, boxes→collidable building geometry, ground plane, water as visual/no-spawn. Display name PUTRAJAYA_TEST, internal id `putrajaya_test` (mirrors AMPUNK/ampang split). `captures/live/` byte-pristine; no bundle patch. **Open dependency:** confirm how the existing Ampang world represents road surface vs collision (kit mesh vs map.json graph) before finalizing ribbon output — this is an ARCHITECTURE-phase check, flagged here because ribbon design depends on the answer. |
-| **Parameterized by center/bbox** | v2.1 is explicitly the first instance of the future import-a-location tool; hardcoding Putrajaya constants defeats the purpose | LOW | Generator + bake take `--center`/`--bbox` + `--out` args; Putrajaya values are just the first invocation, recorded in the manifest. No geocoder/UI (out of scope) — CLI args are the parameter surface this milestone. |
-| **Data-gap reporting at bake/generate time** | OSM gaps are certain (below); silent gaps read as generator bugs during the drive gate | LOW–MEDIUM | Bake/generator emits a coverage report: counts by highway class, building count, % buildings with measured height vs levels-derived vs default fallback, % clamps/rejects, roads/buildings clipped at bbox edge, water area. This is table stakes *for this milestone's purpose* — proving a pipeline on real messy data — even though generic OSM-to-game tools often skip it. |
-| **Verify-gate proof for the new world** | Project rule since v2.0: measured-not-declared gates, fail-closed | MEDIUM | Extend the existing gate shape, don't invent a new one: title shows PUTRAJAYA_TEST, select boots putrajaya_test, direct `?map=putrajaya_test` boots, walk + drive probes pass, game-camera screenshots, spawn-on-road assertion, one building-collision spot check, determinism (re-generate → identical hash). Negative fixtures per existing convention. |
+| Place-name search box with explicit submit (Enter or button) | The primary way a user names a location; manual submit is also the only policy-compliant interaction | LOW | Trim, reject empty queries client-side with no request |
+| Result list with `display_name`, class/type and country | Nominatim matches are ambiguous ("Ampang" exists in several places); one result would silently pick the wrong one | LOW | `format=jsonv2`, `limit=5`, `addressdetails=1`; render via `textContent` only |
+| Click result = center + zoom-to-result | The pick-confirm step: select a result, see it, then generate | LOW | Fit result bbox with `fitBounds`, clamp max zoom (e.g. 16) so a POI bbox does not slam to building level; update center inputs and keep current W x H |
+| Result bbox vs point semantics surfaced | Users assume a city result means "the whole city"; the tool is a fixed-size window | LOW | Show "result extent ~W x H m" as info; center is the point; extent never auto-sizes the world |
+| Raw lat/lon inputs (both directions) | Works when geocoding fails or is rate-limited; also the keyboard-accessible path | LOW | Validate lat [-90,90], lon [-180,180], finite; update marker/rect live |
+| 1 rps serialized request queue + cache | Nominatim policy; also protects against user double-clicks | MEDIUM | Min-interval queue, in-flight dedupe, memory + sessionStorage cache keyed by exact query; visible "searching..." and cooldown state |
+| Attribution "© OpenStreetMap contributors (ODbL)" | Policy requirement | LOW | Near search results and on the map attribution control |
+| Viewbox bias to current map view | Results for common names should prefer what the user is looking at | LOW | `viewbox=west,south,east,north` (lon,lat order), `bounded=0` (boost only, never filter) |
+| Search states: idle / searching / empty / rate-limited / offline | Without these the page looks dead or retries silently | LOW | Each state has a message; no automatic retry |
+
+#### Area B: Bbox pick and live preview
+
+| Feature | Why Expected | Complexity | Notes |
+|---------|--------------|------------|-------|
+| Explicit "pick region" mode toggle | Otherwise a drag can only either pan or draw, and the user is trapped in one behavior | LOW | While active: `dragPan.disable()`, crosshair cursor, hint text, Escape/again to exit |
+| Drag to draw an axis-aligned rectangle | The fastest way to size a world over a familiar area | MEDIUM | Handle `mousedown/move/up` on the canvas, `unproject` both corners, normalize; flat map only |
+| Flat 2D map while picking (pitch 0, bearing 0) | A pitched/rotated view makes a screen rectangle not match the north-aligned generator bbox | LOW | The create page is a 2D picker; the viewer remains the 3D preview |
+| Click (no drag) = move center, keep size | Cheap reposition without redrawing | LOW | Distinguish click from drag by a pixel threshold |
+| Live rectangle preview of the effective bbox | What you see must be what bakes | MEDIUM | GeoJSON source/layer for the effective rect; fill + outline + center marker; update on every input |
+| W x H readout in metres + center readout | Metres are the generator's unit; degrees are the map's | LOW | Convert with `metresPerDegree(lat)`; round for display, integers for the job |
+| Min/max size guard | A 5 m world has no road, no spawn, and wastes a bake | LOW | Recommended clamp 400-4000 m (see size notes); below/above shows a blocking message, Generate disabled |
+| Two-way binding: rect <-> numeric inputs <-> presets | Any edit source must update all others | MEDIUM | Single state object; dragging updates W/H and center; preset click keeps center and sets size; typing resizes the rect |
+| Clear/reset rectangle | Recovery from a mistaken drag | LOW | Button + Escape |
+| Map scale bar (ScaleControl) and graticule | With no basemap, nothing else gives spatial context | LOW | Locally generated graticule GeoJSON; no symbol/text layers unless local glyphs are wired |
+
+#### Area C: Size presets and custom size
+
+| Feature | Why Expected | Complexity | Notes |
+|---------|--------------|------------|-------|
+| Preset 800x800 | The proven small-world size (Merdeka boot PASS, v2.1 Phase 17) | LOW | Integer metres |
+| Preset 2400x2000 | The proven full-world size (Putrajaya, v2.1) | LOW | Integer metres |
+| Custom W x H integer inputs | Real locations do not fit two presets | LOW | `\d+` only (generator regex), positive, within guard; no fractions |
+| Live preview on preset/custom change | Same rect state as drag | LOW | Reuses Area B binding |
+| Size is metres, not degrees, and labeled as such | The most common confusion; OSM bboxes are degrees | LOW | Labels, tooltip, and the metres readout next to degrees |
+
+Size guidance (MEDIUM confidence, design recommendation, not a measured game limit): floor 400 m (spawn needs an edge >= 60 m and a straightness >= 0.98 within 600 m of center, so tiny windows can legitimately produce `spawn` failure); ceiling 4000 m. Both proven presets sit inside. Above ~2400 m the fixed 2048 px landuse texture degrades (0.85 m/px at 2400, ~1.95 m/px at 4000), and bake time grows with tile count. The generator's own `spawn`/`graph` stage failures remain the fail-closed backstop for any size.
+
+#### Area D: Job endpoints and progress
+
+| Feature | Why Expected | Complexity | Notes |
+|---------|--------------|------------|-------|
+| Start-job endpoint with a closed request schema | The UI must not be able to ask for arbitrary commands | MEDIUM | `POST /__jobs` with `{kind, world, center, bboxW, bboxH}`; unknown fields rejected; kind enum only |
+| Fixed argv arrays, no shell | Security and determinism | MEDIUM | `spawn(process.execPath, [toolkit/index.js, verb, ...validatedArgs])`, never a shell string |
+| Repo-contained output validation | The job writes files; it must not escape the repo | MEDIUM | Resolve + realpath containment on `--out` and the sidecar; world name regex `^[a-z][a-z0-9_]{2,31}$`; reject `..`, separators, leading `-`, absolute paths |
+| Job status endpoint with stage, elapsed, log tail | The milestone's progress contract | MEDIUM | `GET /__jobs/<id>`: `{state, stage, stages[], startedAt, elapsedMs, logTail[], result|error}`; log tail last ~50 stderr lines |
+| Out-of-process job runner | Required for polling to work at all while a bake runs (see evidence 6) | HIGH | Child process; capture stderr; write state; one job at a time |
+| One-job-at-a-time lock | Two bakes race on the same pin/extract and saturate CPU/disk | LOW | 409 with the running job id |
+| Stage list with completed/current/pending | Long jobs need structure, not a spinner | MEDIUM | Compose `validate -> bake (8 stages) -> generate (7 stages) -> deploy`; stage names come from the verbs |
+| Elapsed timer that ticks | Users need to know it is alive | LOW | Server-provided startedAt; client ticks; per-stage durations after completion |
+| Poll every 1-2 s, stop on terminal state | Simple and sufficient for a local tool | LOW | `setTimeout` chain, not `setInterval` (no overlapping requests) |
+| Final result rendered from the job's JSON | The same object the CLI returns | LOW | Counts, graph, spawn, hashes, sidecar path |
+| Error surface with stage + message + log tail | "bake failed" alone is useless | LOW | Preserve the verb's `{stage, error}` |
+| Job survives page reload (server-side state) | A multi-minute bake must not be lost by F5 | MEDIUM | Runner owns state; page reattaches by job id (query param or list) |
+
+#### Area E: Results, viewer hand-off, deploy
+
+| Feature | Why Expected | Complexity | Notes |
+|---------|--------------|------------|-------|
+| Census summary: buildings, roads total/drivable, height-source buckets | The milestone's result contract; mirrors what the viewer already reports | LOW | From pin `manifest.counts` (`buildings`, `roads`, `drivableRoads`, `heights.{measured,levels,default}`, bridges/tunnels, validity dropped) plus generator `graph`/`spawn`/`buildings` report |
+| Fallback share stated prominently and honestly | 95.7% of Putrajaya buildings use the 5 m default; hiding that makes the summary a lie | LOW | "95.7% of buildings use the 5 m default height (assumed, not measured)" with the same `honestyPct` denominator guard as the viewer |
+| Spawn summary | Whether the world is actually drivable | LOW | Position, road id, straightness, distance to center; a failed spawn is a failed job |
+| Pin name, center, bbox, source (mvt/pbf) and output paths | Provenance for a pinned artifact | LOW | Dated pin names are never overwritten; ODbL attribution |
+| Output hashes (collapsible) | Reproducibility convention of this project | LOW | `outputsSha256` from the sidecar |
+| Auto-open viewer on the new world | The milestone asks for it; the fastest visual check | MEDIUM | Needs viewer pin-parameter support (dependency); do NOT flip `active.json` |
+| One-click deploy button (explicit, not automatic) | Milestone result; deploy is a separate decision from generate | MEDIUM | Reuses the `deploy` verb; target must not be the gate build (see dependency) |
+| Launch hint with exact command and URL | The user must know how to drive it | LOW | e.g. `node toolkit/index.js serve builds/<fresh> --port 8767` then `http://localhost:8767/?map=putrajaya_test`; note desktop Chrome/Edge with WebGPU |
+
+#### Area F: Verification and checks
+
+| Feature | Why Expected | Complexity | Notes |
+|---------|--------------|------------|-------|
+| Create-page network scan: exactly one external host | The milestone's check; keeps the offline claim honest | MEDIUM | Reuse the `check-viewer.js` scan style: resolve every `fetch` argument, allow only `nominatim.openstreetmap.org`, assert at least one Nominatim reference exists, no CDN/key/tile/websocket tokens; negative fixtures per class |
+| Runtime network smoke for the create page | Static scans miss requests made by the MapLibre worker/glyph loader | MEDIUM | Browser capture: every off-origin request host must be the allowlist; blank style + local worker + no symbol layers keeps it clean |
+| Job-endpoint validation negatives | The endpoint executes local processes; validation is the only wall | MEDIUM | Assert 4xx for: traversal out, absolute drive path, junction/symlink escape, bad world names (`../x`, `UPPER`, `a;b`, `--x`, overlong), unknown kind, extra argv fields, wrong method, non-JSON content type, cross-origin Origin, oversized body, concurrent job, job-id traversal |
+| Progress evidence | Proves the progress contract is real, not a static mock | MEDIUM | Capture the status sequence (queued -> stages -> done) from a real job; assert monotonic stage order and non-empty log tail |
+| One fresh-location E2E proof (boot + drive) | The milestone's acceptance: the tool produces a playable world | HIGH | Fresh location -> generate -> deploy to a non-gate build -> `verify` boot + drive scenarios with screenshots |
+| Existing 35-row Putrajaya gate stays green | No regression; the new world must not replace the gate build or pin | MEDIUM | Run `npm run verify:gate` after the E2E; the active pin and `builds/putrajaya_test` must be untouched |
 
 ### Differentiators (Competitive Advantage)
 
-Features that set the product apart. Not required, but valuable. Everything here is *in addition to* the flat/polygon scope — none of it adds modelled detail.
-
 | Feature | Value Proposition | Complexity | Notes |
 |---------|-------------------|------------|-------|
-| **Single-extract dual consumption with parity check** | Viewer and game provably show the same city — the strongest possible evidence the pipeline (not hand-tuning) works; directly serves the future creation-tool goal | MEDIUM | Same baked GeoJSON feeds MapLibre viewer, generator, and a cheap parity assertion (feature counts + bbox extents + spot features match in all three). Comparable projects split render/game data and drift; one source of truth is our edge. |
-| **Road name labels in viewer** | Lets a human QA spawn choice and junction fixes against reality ("that's Persiaran Perdana") without opening another map | LOW | OMT `transportation_name` layer pattern: symbol layer from `name` on the drivable ways. Needs glyphs served locally/offline (no hosted style) — bundle a minimal glyph range or accept unlabeled if glyph hosting is awkward; labels are QA sugar, never blockers. |
-| **Junction clustering for roundabout complexes** | Putrajaya's multi-node roundabout entries otherwise produce overlapping ribbon blobs and spike artifacts | MEDIUM–HIGH | Cluster intersection nodes within ~20–30 m (osm_street-roadrunner uses 25 m default) into one solved junction area before ribbon trimming. Listed as differentiator, not table stakes, because the dumb overlap-blob approach still *drives* correctly on flat ground — clustering is polish/correctness of shape, decide after first drive-gate pass. |
-| **Building-part / podium handling (`render_min_height`, `building:part`)** | Government complexes are podiums+towers; single-box extrusion misrepresents massing the viewer could show for free | MEDIUM | OMT already carries `render_min_height`; MapLibre `fill-extrusion-base` consumes it. In-game, parts can still collapse to one box (base ignored) — parity note, not a blocker. Include only if bake counts show meaningful `building:part` share in the bbox. |
-| **PMTiles packaging of the extract** | Tiny, single-file, HTTP-range-servable vector tiles; makes the viewer instant and proves the "vector-tile pipeline" wording literally | MEDIUM | Planetiler (Java) or tippecanoe from the baked GeoJSON. Adds a non-Node toolchain step to a Node project — justify only if GeoJSON viewer loads slowly or a tile-format deliverable is wanted for its own sake. GeoJSON-source MapLibre + geojson-vt is the LOW-cost default. |
-| **Second-bbox smoke generation** | Proves parameterization isn't Putrajaya-in-name-only before the future import tool milestone commits to it | LOW | Re-run bake+generate on a small arbitrary bbox (e.g. 800×800 m elsewhere) and boot-check only (no gate heroics). Cheap insurance; the natural "next step" demo. |
-| **Height-source colour coding in viewer (toggle)** | Measured vs levels-derived vs fallback buildings coloured differently — instantly shows where OSM is lying by omission | LOW | One extra `case` expression on a `height_source` property the generator already computes for the coverage report. High diagnostic value during bake QA; zero game impact. |
+| Resizable rectangle with handles / select-edit | Adjusting a drawn region is much faster than redrawing | HIGH | Terra Draw rectangle + select mode (or custom handles); only worth it after the basic drag is solid |
+| Cancel a running job | Respects the user during a multi-minute bake | MEDIUM | Only meaningful with the out-of-process runner; kill the child tree (`killTree` already exists in `toolkit/lib/verify.js`); atomic tmp+rename makes a mid-write kill safe; surface "cancelled at stage X" |
+| Per-stage durations after completion | Tells the user where time went and what to tune next time | LOW | Derived from stage timestamps |
+| Recent searches (cached, no new requests) | Repeated location tweaking is common; cache is already required | LOW | sessionStorage list, click to re-select |
+| Hover a result to highlight its bbox on the map | Fast disambiguation without committing | LOW | Second GeoJSON layer, no extra requests |
+| Show drawn vs effective rectangle | Honest about integer-metre rounding | LOW | Solid effective rect, dashed drawn rect |
+| Warnings block in the result (low coverage, overfill violations, coverageSkipped, clearance drops) | The generator already computes them; hiding them would oversell the world | LOW | Read `buildings` report fields; show non-zero only, with plain-language text |
+| Copy summary / generation record as JSON | Feeds agents and issue reports | LOW | Sidecar is already JSON |
+| Job record persisted to disk | Survives serve restarts; audit trail | MEDIUM | `.planning/` or a jobs dir inside the repo; state file per job |
+| Deploy confirmation showing target world/build and the diff of what will be overwritten | Prevents clobbering the gate build | LOW | List target path + world + mtime |
+| Title-flash / notification on job completion | The user will tab away during a multi-minute bake (NN/g: past ~1 minute assume they left) | LOW | `document.title` change; optional Notification API is overkill |
+| Keyboard-first bbox editing (arrow keys nudge center/size) | Accessibility and precision | MEDIUM | Numeric inputs already provide the accessible baseline |
 
 ### Anti-Features (Commonly Requested, Often Problematic)
 
-Features that seem good but create problems — for this milestone specifically. Most are explicit PROJECT.md exclusions, restated here so requirements don't re-litigate them.
-
 | Feature | Why Requested | Why Problematic | Alternative |
 |---------|---------------|-----------------|-------------|
-| **Contour lines / terrain elevation / DEM-following roads** | The linked MapLibre example ("Add Contour Lines") and most OSM-to-Unity tools default to terrain | Explicitly excluded by user; flat world is the design. Terrain-following ribbons on a flat game world create floating roads, spawn-height bugs, and weeks of scope. Putrajaya core is a planned, largely level precinct anyway | Flat `y=0` everywhere; generator constants make terrain a one-line future change, not a v2.1 feature |
-| **Detailed 3D models: landmarks (Putra Mosque dome/minarets), signage, props, trees, lamps, window textures, roof shapes** | Osmundi/osm2unity showcase exactly this; Ampang v2.0 set a high detail bar | Explicitly excluded ("plain polygons only"). Each modelled item is forma-labor that proves nothing about the tile pipeline — the milestone's thesis. Putra Mosque as a box is *honest* about scope | Cyberpunk **colours on plain polygons** (height-ramped extrusion colours, neon-tinted road lines). Authored detail, if ever, is its own later milestone reusing the extract's footprints |
-| **Live tile streaming / hosted basemap style URL / API-key TileJSON** | Fastest way to a pretty MapLibre demo | Breaks offline capture rule, breaks determinism ("the world changed"), bright default styles are explicitly unwanted. Also couples viewer/game to a third party's uptime | Baked pinned extract (table stakes above); empty local style object in MapLibre |
-| **Import-a-location UI / geocoder (type a place → world)** | The obvious end-product; tempting to build the demo around it | Explicitly out of v2.1; UI+geocoding is a milestone of its own and would crowd out proving the generator. A half-built UI also pressure-tests the wrong thing (search UX vs geo pipeline) | Parameterized CLI verb (center/bbox args); UI consumes it later |
-| **Procedural infill: invent buildings where OSM has none (Ampang-generator-style density)** | Gaps (below) will be visible; filling them makes screenshots prettier | Destroys the milestone's evidentiary value: a test world that hallucinates its missing buildings can't distinguish pipeline bugs from data gaps, and poisons the future tool's contract ("import = truthful to source") | Report gaps (coverage report); ship the honest sparse world; optionally fix OSM upstream separately, never silently in the generator |
-| **Lane graph / oneway enforcement / turn restrictions / traffic AI / navmesh** | "Real" OSM-to-game tools (GeoCity Forge et al.) advertise traffic graphs | Player drives freely in this game; a lane graph proves nothing for v2.1 and dual-carriageway oneway tags in OSM are inconsistently applied. Large cost, zero gate value | Drivable *surface* only; spawn heading follows road direction as a courtesy, no rules enforced |
-| **Missions/races/sigils rebinding for Putrajaya** | Existing systems snap content to Ampang roads; symmetry temptation | Content is Ampang/KL-flavoured by design (deferred per PROJECT.md); bounds-snapping to Putrajaya is a content milestone, not a pipeline proof | putrajaya_test boots with no quest content; walk/drive gates only |
-| **Importing all OSM layers (POI, landuse detail, indoor levels, addresses)** | Extract queries naturally widen ("while we're at it…") | Bloats bake, viewer style, and generator for zero v2.1 gate value; every extra layer is a new failure surface in the captured build | Roads + buildings + water-minimal only. POI/landuse named as future-layer candidates in the manifest schema, not built |
-| **ML/semantic building extraction (segmentation fill-in)** | Research pipelines use imagery ML to beat OSM completeness | Massive scope, non-deterministic, unexplainable gaps; antithetical to pinned/deterministic project conventions | OSM polygons as-is + coverage report |
-
-## Putrajaya / OSM Data Realities (evidence-based)
-
-*Checked 2026-12-06. Roads/buildings before heights; heights are the weak layer everywhere, Putrajaya included.*
-
-| Aspect | Reality | Evidence | Generator consequence |
-|--------|---------|----------|-----------------------|
-| **Road geometry** | Good in the core. OSM road network measured **~89% complete** vs authoritative Perbadanan Putrajaya (PPJ) network (716.56 km); 94% of sampled roads 100% overlapped PPJ geometry. Most complete = primary roads | Peer-reviewed audit "The Quality of OpenStreetMap in Malaysia" (ISPRS Archives XLII-4-W9, 2018) comparing OSM to PPJ data — MEDIUM confidence (real study, 2018 vintage) | Trust centerline *geometry* for the core bbox (Precincts 2–5, Putra Mosque/PMO area = best-mapped per same study). Still sanity-cap widths per class rather than trusting tags (next row) |
-| **Road class/name tags** | Weak. Correctness of thematic classification and names found **below 50%** in the same audit | Same 2018 audit — MEDIUM | Width table keyed on class is fine (errors shift width by one class, capped ±few m), but **do not** use names for anything load-bearing; name labels in viewer are display-only. Spawn picker should require length/geometry criteria, not just a prestigious class/name |
-| **Building footprints** | The weak layer, historically. 2018: building-feature count in OSM **<2%** of PPJ buildings citywide; of 4,239 PPJ residential buildings only **25 digitised in OSM** (mostly Precinct 18). Commercial/institutional buildings in **Precincts 2, 3, 4, 5** (federal government + Putra Mosque tourist core) mapped best; suburban Precincts 8/11 and boundary areas incomplete | Same 2018 audit — MEDIUM for direction, LOW for exact 2026 numbers (data has had 8 years to improve; mass-imports since could have changed housing counts materially either way) | The chosen bbox (Putra Mosque core) sits in the *best*-mapped precincts — lucky, verify at bake. Expect visible gaps (missing housing/ancillary blocks) even so. **Coverage report is mandatory**; treat "sparse suburb inside bbox" as data truth, not a bug. Consider the bake step counting buildings vs a rough expectation and surfacing the delta in the manifest |
-| **Building heights (`height` / `building:levels`)** | Globally sparse: in the large-sample study only **4.6%** of buildings carry `building:levels`, **2.9%** carry `height`, ~**7%** either (most countries <10% levels coverage). No Putrajaya-specific height-coverage number was findable; government towers in the core are the likeliest tagged exceptions | Global OSM attribute assessment (Bae et al. 2023, ual.sg PDF) + OSM Wiki (`building:levels` ≈3 m/floor default) — MEDIUM/HIGH for global pattern, LOW for Putrajaya exact % | Plan on **>90% of footprints hitting the fallback default**. The fallback choice (single 5 m per OMT vs class-aware defaults, e.g. govt/office ~12–15 m, house ~5–6 m) will dominate the skyline visually. Adopt OMT constants for viewer parity; if class-aware defaults are used in-game, use them in viewer too (same resolved `render_height` property in the extract — resolve once at bake, consume everywhere). Record `height_source ∈ {height, levels, default}` per building |
-| **Roundabout-heavy network** | ~1 roundabout per 0.7 km² (vs 1 per 2.5 km² in Petaling Jaya); Persiaran Sultan Salahuddin Abdul Aziz Shah loop ≈3.5 km circumference (~1.1 km diameter) rings Perdana Putra at the core's west side; Persiaran Perdana boulevard runs mosque→south across Putra Bridge | SAYS explainer citing mapping data; Guinness World Records (3.4 km circumference, 15 entries/exits); Wikipedia (road inventory) — MEDIUM | Junction handling is *the* geometry risk, not cruising streets. Roundabout ways are closed loops with many entry nodes: ribbon joins must not spike; junction blobs help here. The big loop may be partially inside the 2400 m bbox — clipped loops at bbox edge need cap handling (don't close a clipped ring) |
-| **Lake & bridges** | Putrajaya Lake borders the mosque precinct (west/south); Persiaran Perdana crosses it on Putra Bridge; multiple named bridges (Seri Wawasan etc. at bbox south edge) | Wikipedia/road inventory; Great Runs waterfront description — MEDIUM | Water polygon must be in the extract (flat fill, spawn-exclusion). Bridge ways (`bridge=yes`/`layer=1`) crossing water must remain drivable surface at y=0 (flat world: bridge decks are just road). Filter rule: exclude roads *inside* water polygons **except** bridge-tagged ways. Spawn picker must reject water/bride-segment starts |
-| **Government building stock** | Precincts 2–4 core = large single-purpose complexes (Perdana Putra/PMO, ministries, mosque): huge footprints, courtyards (holes), multipolygon relations, `building:part` podiums/towers, landmark-tagged mosque whose real massing (dome, 4 minarets) no box extrusion represents | 2018 audit precinct findings; Wikipedia Putrajaya landmarks list — MEDIUM | Extruder must handle holes + MultiPolygon + relations-as-outline without dropping the largest buildings (easy to accidentally filter them as "not building=yes"). Accept mosque-as-box explicitly (anti-feature above). Large-footprint buildings hitting fallback height get capped by the same clamp as towers — fine for v2.1 honesty |
-| **Live count check for exact bbox** | **Not obtained.** Overpass API returned HTTP 406 and OSM API 429 from this host during research; no local Malaysia PBF was available to count offline | Attempted 2026-12-06 (recorded honestly per research protocol) — LOW (absent) | Bake step MUST self-report counts (it will, per table stakes). First bake's coverage report replaces this row with measured numbers; roadmap should not promise building counts before that report exists |
+| Autocomplete / search-as-you-type | Feels modern | Explicitly forbidden by Nominatim policy; a per-keystroke request storm; will get the app blocked | Explicit submit + result list |
+| Auto-retry on geocode failure | "It will work eventually" | Hammering a donated server; policy violation; hides the real error | Show the error; a manual Retry button with a cooldown |
+| Reverse-geocoding every map click | Nice address label | Systematic queries are forbidden; 1 rps makes it laggy | Lat/lon readout; forward search only |
+| Using the Nominatim result bbox as the world bbox | "It found the place, use its bounds" | A city result is kilometres wide; the game world is a fixed window; huge bakes and unreadable texture | Point = center; size from preset/custom/drag; result bbox only for camera fit |
+| Live tile basemap (OSM/MapTiler/OpenFreeMap raster or vector) | Maps should look like maps | Second external host; breaks the one-host check and offline discipline; tracking; a blank canvas is still fully usable with search + graticule + coords | Blank MapLibre style + graticule + scale bar + search list |
+| Rendering an unrelated extract as a fake basemap | Something instead of blank | Misleads the user about where they are | Show nothing that is not true; location context comes from the result name |
+| Free-form polygon / circle / multiple regions | "I only want this neighbourhood" | The generator, pin contract, and game world are bbox-only; implies clipping semantics that do not exist | Axis-aligned rectangle; adjust W x H |
+| Rotated rectangle | Fits a street grid | The generator's world bounds are north-aligned; rotation has no destination | Rotate the map view (temporarily) while drawing if needed |
+| Fractional/metre-free sizes, or degrees as the size unit | "Precise" | `--bbox` is `\d+x\d+`; degrees change length with latitude | Integer metres with a live metres readout |
+| Unbounded custom sizes | "Any size I want" | Multi-minute-to-hour bakes, texture mush, possible game limits nobody measured | Clamp 400-4000 m with a clear message; presets first |
+| Fake percent-done bar / ETA | Reassuring | Stages are not equal cost; a bar that stalls at 99% destroys trust; there is no honest denominator for bake stages | Stage list + elapsed + log tail (UX Tigers/NN-g: never let a bar lie) |
+| Cancel button that only hides the UI | Easy to implement | The bake keeps burning CPU and writes files the user thinks were abandoned | Real child-process kill, or no cancel button |
+| Auto-retry the whole generation job on failure | "Just make it work" | Creates duplicate dated pins and world dirs; masks a deterministic bug; saturates CPU | Fail with stage + error; manual Retry regenerates deliberately (pins are dated, never overwritten) |
+| Parallel generation jobs | Throughput | CPU saturation, active-pin races, two writers in one extract root | One job at a time (409) |
+| Client-side bake/generation | "It's just JS" | Needs repo filesystem access, WABT/decode deps, minutes of CPU; the browser tab is the wrong runtime | Job endpoints on `toolkit serve` |
+| Accounts / upload / cloud jobs | "Modding platform" | Single local user, copyrighted personal-use assets, no redistribution; adds auth, storage, privacy surface for zero value | Local-only, repo-contained jobs |
+| Auto-deploy after generation | One less click | Deploy is a destructive act (overwrites a build); the user must see the census first | Explicit Deploy button after the result |
+| Deploying over the gate build by default | "It's the putrajaya build" | Kills the 35-row gate's inputs and the pinned extract contract | Side-by-side build dir; explicit target with confirmation; never touch `builds/putrajaya_test` or the active pin |
+| Flipping `active.json` to the new pin for viewer auto-open | Reuses the existing viewer unchanged | Breaks the Putrajaya gate rows (they assert the active pin) and the pinned-extract contract | Viewer `?pin=` parameter or a separate serve mount |
+| Live-reloading the viewer during a bake | Feels live | The world dir is written atomically at the end; partial state is not loadable and would race the writer | Open the viewer once the job reports success |
+| Persisting job logs only in memory | Simple | A serve restart loses the evidence; the page reload case already needs server state | Persist the job record (differentiator) or explicitly show "job lost" |
+| A second basemap/geocoder silently added later | "More resilient" | The network check is the contract; adding Photon/MapTiler as a fallback breaks it | One geocoder, documented; if it must change, change the allowlist deliberately |
 
 ## Feature Dependencies
 
 ```
-[Baked pinned extract + manifest]                      (NEW — bake step)
-        │
-        ├──requires──> [Geo→game conversion (origin/factors)] ──requires──> [manifest records origin]
-        │
-        ├──requires──> [Resolved heights (render_height/base/source per building)]
-        │
-        ├──> [MapLibre viewer]  ──enhances──> [QA of every downstream step]
-        │        └──requires──> [empty local style + GeoJSON/PMTiles source]
-        │
-        └──requires──> [Generator verb: extract → game world]
-                            ├──requires──> [Road ribbons + junction fill]
-                            ├──requires──> [Building boxes (collidable)]
-                            ├──requires──> [Spawn-on-real-road pick] ──requires──> [drivable-road filter]
-                            └──requires──> [EXISTING: map.json/kit contract + ?map= routing + title shell]
-                                                    └──requires──> [EXISTING: verify gate (extended for putrajaya_test)]
+Location search (Nominatim)
+    └──requires──> 1 rps queue + cache
+                        └──requires──> error/cooldown states
+
+Bbox drag + live preview
+    └──requires──> degrees<->metres conversion (mirror of toolkit/lib/geo/project.js)
+    └──requires──> blank-canvas MapLibre style + graticule + local worker
+    └──requires──> pick-mode toggle (dragPan disabled)
+
+Size presets / custom W x H
+    └──enhances──> Bbox drag (same rect state)
+
+Generate
+    └──requires──> Job endpoint (validated)
+                        └──requires──> out-of-process runner
+                        └──requires──> stage logging in bake-extract / generate-world
+                        └──requires──> repo containment + world-name regex
+
+Progress panel
+    └──requires──> Job status endpoint (stage, elapsed, log tail)
+    └──enhances──> Cancel (only with out-of-process runner)
+
+Census summary
+    └──requires──> pin manifest counts + generation-record sidecar
+
+Auto-open viewer
+    └──requires──> viewer pin parameter (does not exist: app.js reads /__extract/active.json only)
+    └──conflicts──> flipping active.json (breaks Putrajaya gate rows)
+
+Deploy
+    └──requires──> worlds allowlist registration OR reuse of the putrajaya_test world name
+    └──conflicts──> builds/putrajaya_test (gate build: must not be overwritten)
+    └──conflicts──> the active pin (must not be flipped)
+
+Launch hint
+    └──requires──> the deployed build's serve command + ?map= world
+
+Create-page network check
+    └──requires──> create.js static scan with a one-host allowlist + negative fixtures
+    └──enhances──> runtime browser network smoke
+
+E2E proof (fresh location, boot + drive)
+    └──requires──> Deploy target that can boot
+    └──requires──> existing verify scenarios (boot/drive)
+    └──conflicts──> any change to the 35-row gate inputs
 ```
 
 ### Dependency Notes
 
-- **Generator requires existing Ampang output contract:** the ribbon/box output format is whatever the captured bundle already loads for Ampang (no new loaders). This is the #1 architecture question to close before generator work starts; ribbon crudeness is affordable, wrong-format is not.
-- **Spawn requires drivable filter + water exclusion:** picking "a primary road" blindly can land on a bridge segment over the lake or a roundabout curve — criteria must be geometric (length, straightness sample, land-side), using the bounds-snap logic already built for Ampang missions.
-- **Viewer requires resolved heights, not raw tags:** resolve `render_height`/`render_min_height`/`height_source` once at bake (OMT constants) so viewer, game, and coverage report cannot disagree — three independent fallbacks would drift.
-- **Verify gate requires spawn + ribbons + ground:** the drive probe presupposes the car starts on a surface; sequence gate extension after generator, per existing phase conventions.
-- **Roundabout loop at bbox edge conflicts with naive clipping:** clip roads to bbox+small buffer, cap open ends, never auto-close clipped rings; junction blobs at edge entries still render fine.
-- **Everything requires the manifest:** origin, factors, counts, hash — the future import tool's UI will read this shape; designing it now is nearly free, retrofitting is not.
+- **Search requires the queue/cache:** without it the page violates the policy on the second click; the cache is also the "recent searches" feature.
+- **Preview requires the degrees/metres mirror:** the conversion must match `toolkit/lib/geo/project.js` or the drawn rect and the baked pin disagree; add a check that deep-equals the mirrored constants (the viewer's `WIDTH_TABLE_VIEWER` precedent).
+- **Generate requires stage instrumentation:** the UI cannot show `stage`, `elapsed`, `log tail` from a verb that emits one JSON line at the end; either add stage callbacks/log lines or group progress at verb boundaries. Decide in the phase, not in the UI.
+- **Auto-open conflicts with `active.json`:** the viewer is single-pin by contract; a `?pin=` parameter is additive and keeps the gate untouched.
+- **Deploy conflicts with the gate build:** this is the key roadmap decision. Options: (a) deploy the fresh world into a new build dir using the existing `putrajaya_test` world name (no title/routing changes; launch `toolkit serve builds/<fresh>` and `?map=putrajaya_test`), (b) register a fourth world (routing splice + title card + allowlist + checks), or (c) overwrite `builds/putrajaya_test` and restore it afterwards (rejected: fragile and dishonest). Research recommends (a) for v2.2 and records (b) as the future proper path.
+- **Cancel depends on the runner:** in-process cancellation is impossible mid-bake; only a child-process kill is honest.
 
 ## MVP Definition
 
-### Launch With (v2.1)
+### Launch With (v2.2)
 
-Minimum that proves the thesis end-to-end (tile-built world, honestly flat):
+- [ ] Manual place search with 1 rps queue, cache, attribution, cooldown and empty/error states
+- [ ] Disambiguated result list (display name + type) and click-to-center with fit-bounds
+- [ ] Raw lat/lon entry as the always-available fallback
+- [ ] Pick-mode drag rectangle, click-to-recenter, clear, live effective-rect preview, W x H metres readout
+- [ ] Presets 800x800 and 2400x2000 + validated custom integer W x H
+- [ ] Validated job endpoints (`/__jobs`) with fixed argv, containment, world-name regex, one job at a time
+- [ ] Stage progress with elapsed time and log tail, surviving page reload
+- [ ] Census summary with a prominent, honest fallback-height share
+- [ ] Auto-open viewer on the new pin (requires the viewer pin parameter)
+- [ ] Explicit one-click deploy to a non-gate build + launch hint
+- [ ] Create-page network scan (one host), job-endpoint negatives, progress evidence
+- [ ] One fresh-location E2E boot + drive proof; 35-row gate still green
 
-- [ ] Baked pinned extract (2400×2000 m, Putra Mosque core) + provenance/coverage manifest with measured counts and height-source histogram
-- [ ] Geo→game conversion locked to Ampang axis convention, round-trip <1 m check
-- [ ] MapLibre viewer: dark empty style, class-coloured roads, height-ramped fill-extrusion buildings, water fill, attribution, pitched camera; **no contours, no basemap**
-- [ ] Generator verb (parameterized center/bbox): ribbons with junction fill, collidable boxes, ground, deterministic output, `?map=putrajaya_test` alongside metro/ampang
-- [ ] Spawn on a verified real road; full verify-gate proof incl. screenshots; `captures/live/` pristine
+### Add After Validation (v2.2.x)
 
-### Add After Validation (v2.1.x / next milestone seed)
+- [ ] Resizable rectangle handles (Terra Draw select mode) once the basic drag ships
+- [ ] Cancel running job with real child-process kill
+- [ ] Per-stage durations + persisted job records
+- [ ] Result hover-highlight on the map
+- [ ] Recent searches surface
+- [ ] Runtime browser network smoke in addition to the static scan
 
-- [ ] Junction clustering polish if first-pass blobs look broken at roundabouts
-- [ ] PMTiles packaging if GeoJSON viewer performance demands it
-- [ ] Second-bbox smoke generation (parameterization proof)
-- [ ] `building:part`/podium base exploitation if bake counts justify it
+### Future Consideration (v3+)
 
-### Future Consideration (v2+)
-
-- [ ] Import-a-location UI / geocoder consuming the parameterized verb
-- [ ] Terrain/contours (requires engine/world redesign decision, not an add-on)
-- [ ] Authored detail pass (landmarks via forma on extract footprints, signage/props)
-- [ ] Lane/oneway/traffic systems; POI/landuse layers; missions for the new world
+- [ ] Fourth-world registration (routing splice, title card, allowlist) so arbitrary world names are first-class
+- [ ] Polygon / multi-region picking (only if the generator and game contract ever support it)
+- [ ] A vendored offline world outline for picker context
+- [ ] Job queue with history and re-run
+- [ ] Shareable world links / metadata editing (name, author, description) if redistribution is ever in scope
 
 ## Feature Prioritization Matrix
 
 | Feature | User Value | Implementation Cost | Priority |
 |---------|------------|---------------------|----------|
-| Pinned extract + manifest + coverage report | HIGH (provenance is the point) | MEDIUM | P1 |
-| Road filter + width table (per-carriageway) | HIGH | LOW–MEDIUM | P1 |
-| Ribbons + junction fill (overlap-blob) | HIGH (driveability) | MEDIUM | P1 |
-| Building boxes + OMT-constant height chain | HIGH | MEDIUM | P1 |
-| Geo→game conversion + round-trip check | HIGH (correctness) | LOW | P1 |
-| Viewer (fill-extrusion, dark local style) | HIGH (QA proof) | LOW | P1 |
-| Generator verb → `?map=putrajaya_test` | HIGH (core deliverable) | HIGH | P1 |
-| Spawn on real road (geometric criteria) | HIGH (gate prerequisite) | LOW | P1 |
-| Verify-gate extension + screenshots | HIGH (project rule) | MEDIUM | P1 |
-| Height-source toggle colouring in viewer | MEDIUM (diagnostic) | LOW | P2 |
-| Road name labels in viewer | MEDIUM (QA) | LOW | P2 |
-| Single-extract parity assertion | MEDIUM–HIGH | MEDIUM | P2 |
-| Junction clustering | MEDIUM | MEDIUM–HIGH | P2/P3 (after first drive pass) |
-| PMTiles packaging | LOW–MEDIUM | MEDIUM | P3 |
-| Second-bbox smoke | MEDIUM (future-tool proof) | LOW | P2 |
-
-**Priority key:** P1 = must have for v2.1; P2 = should have, add when possible; P3 = nice to have / later.
+| Search + result disambiguation | HIGH | LOW-MEDIUM | P1 |
+| Rate-limited cached geocoder client | HIGH | MEDIUM | P1 |
+| Lat/lon inputs | HIGH | LOW | P1 |
+| Drag rectangle + live preview | HIGH | MEDIUM | P1 |
+| Presets + custom size | HIGH | LOW | P1 |
+| Validated job endpoint + runner | HIGH | HIGH | P1 |
+| Stage progress + log tail | HIGH | MEDIUM | P1 |
+| Census summary with fallback share | HIGH | LOW | P1 |
+| Auto-open viewer (pin param) | MEDIUM | MEDIUM | P1 |
+| Deploy to non-gate build + hint | HIGH | MEDIUM | P1 |
+| Create-page network scan | HIGH (contract) | MEDIUM | P1 |
+| Job validation negatives | HIGH (security) | MEDIUM | P1 |
+| E2E boot + drive proof | HIGH (acceptance) | HIGH | P1 |
+| Resizable handles | MEDIUM | HIGH | P2 |
+| Cancel job | MEDIUM | MEDIUM | P2 |
+| Per-stage durations / persisted jobs | MEDIUM | LOW-MEDIUM | P2 |
+| Runtime network smoke | MEDIUM | MEDIUM | P2 |
+| Hover highlight | LOW | LOW | P3 |
+| Recent searches | LOW | LOW | P3 |
+| Drawn-vs-effective rect | LOW | LOW | P3 |
 
 ## Competitor Feature Analysis
 
-Comparable OSM→game/viewer projects, mapped to *our* flat-polygon scope. "Their approach" = what the ecosystem generally does; "Our approach" = the v2.1 cut.
+| Feature | Blosm (Blender OSM addon) | Overpass Turbo / bboxfinder | MapLibre + Terra Draw ecosystem | Our Approach |
+|---------|---------------------------|----------------------------|--------------------------------|--------------|
+| Location input | Place-name selection opens a browser extent page; coordinates pasted back into Blender | Bbox from map view or drawn box; no place search | Nominatim geocoder example (browser fetch, no rate limiting) | Inline search + result list + lat/lon, policy-compliant and rate-limited |
+| Region selection | Map extent picker (rectangle) | Drag rectangle, copy coordinates | Terra Draw rectangle (click-drag or click-move, editable) | Native drag pick mode with live effective rect; handles deferred |
+| Size control | Implicit from the drawn extent | Implicit from the drawn extent | Free-form geometry | Explicit W x H presets/custom, because the game world is a fixed-size window |
+| Progress | Blender console output during import | Query running indicator with abort | Not applicable (library) | Stage list + elapsed + log tail + (later) real cancel |
+| Result summary | Imported object stats in Blender | Raw OSM element counts | Not applicable | Census with height-source honesty, spawn, hashes, warnings |
+| Output destination | Blender scene | Raw OSM export | GeoJSON | Drivable game world + viewer preview + deploy |
 
-| Feature | Comparable projects | Our Approach (v2.1) |
-|---------|--------------------|---------------------|
-| Data acquisition | Overpass bbox JSON (osm2unity blog pipelines); Geofabrik PBF → Planetiler/tippecanoe PMTiles/MBTiles (offline packs) | Baked GeoJSON pin + manifest (simplest; no Java toolchain in a Node project). PMTiles = P3 differentiator |
-| Building heights | OMT `render_height = ceil(coalesce(height, levels×3.66, 5))`; Osmundi chain `height → levels×3 → 10 m`; others per-type fallbacks | OMT constants, resolved once at bake into `render_height`/`render_min_height`/`height_source`; clamp + count outliers |
-| Viewer 3D buildings | MapLibre official "Display buildings in 3D": fill-extrusion, height/base from tile props, filter `hide_3d`, pitch 45, insert below labels | Same pattern, dark empty local style (not the example's bright hosted style), cyberpunk height ramp, baked source |
-| Road generation | Osmundi: class-width quad strips + junction polygons, sidewalks/curbs/lamps; A/B Street: split-at-nodes → thicken → trim → junction polygon, miter-cap bevel fallback; osm_street-roadrunner: 25 m junction clustering, spline smoothing | Flat ribbons + overlap junction blobs (no trim math, no sidewalks/lamps/smoothing). Clustering deferred to P2/P3 — flat ground forgives overlap |
-| Coordinate conversion | Universal local-origin equirectangular (`x=(lon−lon0)·m/deg·cosφ0`); Osmundi exposes GeoToWorld; OSMnx normalizes WGS84→local metres | Same, with Ampang's existing axis convention as the standard and a round-trip gate check |
-| Terrain/water | osm2unity/Osmundi: DEM terrain + snapped buildings/roads, water shader; research pipelines: 5 m densification + terrain sampling | **None of it.** Flat y=0, water = flat polygon + spawn exclusion + bridge-way exception. Explicit scope cut |
-| Detail/procedural dressing | Osmundi: roof shapes, windows, trees, lamps; Unity pipelines: generated facade textures per floor | **None.** Plain boxes, cyberpunk colours only. Dressing would prove the wrong thesis |
+Notes: Blosm's browser-picker-plus-paste flow is the closest analog to our search/pick step and validates the split between "pick on a map" and "import in the tool". Overpass Turbo and bboxfinder validate drag-rect plus coordinate readout as the familiar interaction. The MapLibre examples are the authoritative implementation patterns for geocoding, box selection and rectangle drawing.
+
+## Open Questions for the Roadmap
+
+1. **Deploy target:** reuse the `putrajaya_test` world name in a fresh build dir (recommended) vs register a fourth world vs overwrite-and-restore (rejected). This decides the E2E proof shape and the launch hint.
+2. **Viewer hand-off:** add `?pin=` to the viewer vs a second serve mount; both must leave `active.json` and the gate untouched.
+3. **Progress granularity:** instrument the verbs with stage events vs group at verb boundaries. The milestone's "stage-level" wording suggests verb-internal stages for the bake.
+4. **Cancel:** in or out of v2.2. Only honest if the runner is a child process.
+5. **Custom size bounds:** adopt 400-4000 m with warnings, or a narrower measured envelope around the two proven presets.
 
 ## Sources
 
-- OpenMapTiles schema docs — `transportation` (`class` from `highway`, `brunnel`, `oneway`, `ramp`), `building` (`render_height`, `render_min_height`, `colour`, `hide_3d`), `transportation_name`: https://openmaptiles.org/docs/schema/ — HIGH (official schema; building SQL with the `levels*3.66, 5` fallback verified in `layers/building/building.sql` on GitHub)
-- MapLibre GL JS official example "Display buildings in 3D" — fill-extrusion height/base/filter/pitch pattern, insert-below-symbol-layers: https://maplibre.org/maplibre-gl-js/docs/examples/display-buildings-in-3d/ — HIGH (official docs, fetched 2026-12-06)
-- A/B Street intersection geometry docs — split/thicken/trim/junction-polygon recipe, miter-bevel edge case: https://a-b-street.github.io/docs/tech/map/geometry/index.html — MEDIUM (real production OSM consumer)
-- osm2unity / Osmundi docs & OSM→Unity devlog — bake-offline pipeline, height chain (`height → levels×3 → default`), class-width ribbons (motorway 12 m → footway 2 m), winding-order bug, local-origin conversion: https://github.com/rwth-irt/osm2unity, https://osmundi.com/docs.html, https://mechureal.github.io/en/devlog/osm-to-unity/ — MEDIUM (project docs/blogs, mutually consistent)
-- Planetiler README — PBF/GeoJSON → PMTiles/MBTiles, offline-crawl flags, `--area` Geofabrik extracts; tippecanoe contrast: https://github.com/onthegomap/planetiler — MEDIUM (official repo)
-- MDPI 2025 open-data Unity pipeline — height heuristic caps/outlier policy, skeletonized road ribbons, densify-and-snap (terrain parts explicitly NOT adopted): https://www.mdpi.com/2076-3417/15/21/11801 — MEDIUM (peer-reviewed)
-- **Putrajaya completeness:** "The Quality of OpenStreetMap in Malaysia: A Preliminary Assessment", ISPRS Archives XLII-4-W9 (2018) — OSM vs Perbadanan Putrajaya: ~89% road completeness, <50% class/name correctness, buildings <2% digitised (25/4,239 residential), Precincts 2–5 best mapped: https://isprs-archives.copernicus.org/articles/XLII-4-W9/291/2018/ — MEDIUM (peer-reviewed, 2018 vintage; direction trusted, exact 2026 counts NOT trusted)
-- Global building-tag completeness (4.6% `building:levels`, 2.9% `height`): Bae et al. 2023 global OSM attributes assessment: https://ual.sg/publication/2023-bae-osm-qa/2023-bae-osm-qa.pdf — MEDIUM/HIGH for the global pattern
-- Putrajaya road inventory & roundabout facts: Persiaran Sultan Salahuddin Abdul Aziz Shah (3.5 km circumference loop), Persiaran Perdana/Putra Bridge, road list — https://en.wikipedia.org/wiki/Persiaran_Sultan_Salahuddin_Abdul_Aziz_Shah,_Putrajaya ; Guinness World Records largest-roundabout entry; SAYS roundabout-density explainer (~1 per 0.7 km²) — MEDIUM (reference sources, cross-checked)
-- PPJ road-reserve standards (spine 32 m / local 22 m / access 16 m reserves): Perbadanan Putrajaya precinct local plans (ppj.gov.my PDFs) — MEDIUM (official, used only to reject reserve-as-width)
-- Geo conversion formulas (m-per-degree lat/lon): GIS StackExchange accepted references (111132.9…, 111412.8·cosφ…): https://gis.stackexchange.com/questions/2951 — LOW–MEDIUM (standard geodesy approximations, adequate at 2.4 km scale)
-- Live bbox counts for the exact 2400×2000 m window: **attempted, blocked** (Overpass HTTP 406, OSM API HTTP 429 from research host, 2026-12-06) — counts must come from the bake step's own coverage report (see Gaps)
+- Nominatim Usage Policy (OSMF, official): <https://operations.osmfoundation.org/policies/nominatim/> — HIGH
+- Nominatim Search API docs (official): <https://nominatim.org/release-docs/latest/api/Search/> — HIGH
+- MDN Forbidden request header (User-Agent note, Chromium bug 571722): <https://developer.mozilla.org/en-US/docs/Glossary/Forbidden_request_header> — HIGH
+- MapLibre GL JS example "Geocode with Nominatim": <https://maplibre.org/maplibre-gl-js/docs/examples/geocode-with-nominatim/> — HIGH
+- MapLibre GL JS example "Select features with boxZoomEnd callback": <https://maplibre.org/maplibre-gl-js/docs/examples/select-features-with-boxzoomend-callback/> — HIGH
+- MapLibre GL JS example "Draw geometries with terra-draw": <https://maplibre.org/maplibre-gl-js/docs/examples/draw-geometries-with-terra-draw/> — HIGH
+- Terra Draw modes guide (rectangle `drawInteraction`): <https://github.com/JamesLMilner/terra-draw/blob/main/guides/4.MODES.md> — HIGH
+- Blosm documentation (place selection + paste coordinates): <https://github.com/vvoovv/blosm/wiki/Documentation> — MEDIUM
+- NN/g "Designing for Long Waits and Interruptions": <https://www.nngroup.com/articles/designing-for-waits-and-interruptions/> — MEDIUM
+- UX Tigers "Progress Indicators Ease the Wait": <https://www.uxtigers.com/post/progress-indicators> — MEDIUM
+- Fiber blog "Localhost Is Not a Boundary: DNS Rebinding and Host Authorization": <https://docs.gofiber.io/blog/fiber-v3-dns-rebinding-host-authorization/> and HackTricks CORS bypass notes: <https://hacktricks.wiki/en/pentesting-web/cors-bypass.html> — MEDIUM (grounds Host/Origin/JSON-content-type checks on local exec endpoints)
+- Local code evidence: `toolkit/lib/bake-extract.js` (stages, network confinement), `toolkit/lib/generate-world.js` (stages, `--bbox` integer regex, report), `toolkit/lib/geo/project.js` (`metresPerDegree`), `toolkit/lib/serve.js` (mounts, document whitelist), `toolkit/viewer/app.js` (active.json-only pin, honestyPct), `toolkit/lib/worlds.js`, `tools/run-verify-gate.js`, `tools/patch-worlds.js`, `tools/check-viewer.js` (network scan pattern) — HIGH
 
 ---
-*Feature research for: v2.1 Putrajaya Test World (baked vector extract → MapLibre viewer + drivable `?map=putrajaya_test`)*
-*Researched: 2026-12-06*
+
+*Feature research for: v2.2 Creation Tool UI*
+*Researched: 2026-12-09*
