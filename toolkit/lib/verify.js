@@ -1997,7 +1997,9 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
         proven = close.span >= 0.8 && closeFast >= 2;
       } else {
         const prog = ringProgress(positions, T.centre, T.radiusM);
-        proven = Math.abs(prog.degrees) >= 300;
+        // WR-07: the proof is the largest angle within one contiguous in-band
+        // run, never the total across separate pass-bys.
+        proven = Math.abs(prog.maxRunDegrees) >= 300;
       }
       if (proven) {
         const p = path.join(outDir, `${targetKind}.png`);
@@ -2074,7 +2076,8 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
     markers.bridgeCrossed = probe.bridgeSpanClose.span >= 0.8 && probe.closeFastSamples >= 2;
   } else {
     probe.ringProgress = ringProgress(positions, T.centre, T.radiusM);
-    markers.roundaboutCircled = Math.abs(probe.ringProgress.degrees) >= 300;
+    // WR-07: per contiguous run, not the cross-run total.
+    markers.roundaboutCircled = Math.abs(probe.ringProgress.maxRunDegrees) >= 300;
   }
   probe.routeCompleted = routeCompleted;
   probe.peakKmh = peak;
@@ -2083,6 +2086,9 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
   markers.travelled100m = travelled >= 100;
   markers.reachedTarget = probe.nearestTargetM !== null && probe.nearestTargetM <= 40;
   markers.noPageErrors = collector.pageErrors.length === 0;
+  // IN-09: the steer calibration is a gating fact here too (drive-stop already
+  // records it): an uncalibrated sign silently defaults posKey to 'a'.
+  markers.steerSignCalibrated = steerSign !== null;
 
   if (!proofCaptured) {
     const p = path.join(outDir, `${targetKind}.png`);
@@ -2096,7 +2102,7 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
     probe.honestGap = { nearestM: probe.nearestTargetM, reason: `timebox ${timeboxMs} ms expired with close bridge span ${probe.bridgeSpanClose ? round2(probe.bridgeSpanClose.span) : null} < 0.8 (close-fast samples ${probe.closeFastSamples})` };
   }
   if (targetKind === 'roundabout' && !markers.roundaboutCircled) {
-    probe.honestGap = { nearestM: probe.nearestTargetM, reason: `timebox ${timeboxMs} ms expired with ring degrees ${probe.ringProgress ? round2(probe.ringProgress.degrees) : null} (< 300)` };
+    probe.honestGap = { nearestM: probe.nearestTargetM, reason: `timebox ${timeboxMs} ms expired with ring degrees ${probe.ringProgress ? round2(probe.ringProgress.degrees) : null} / max single run ${probe.ringProgress ? round2(probe.ringProgress.maxRunDegrees) : null} (< 300)` };
   }
 
   for (const [name, ok] of Object.entries(markers)) {

@@ -1,7 +1,8 @@
 // Pure self-check for the drive-route helpers (Phase 18, GATE-01): every
 // control (a real crossing/circling/route must be recognized) AND every mutant
-// (half span, oscillation, half circle, straight pass-by, non-circular ring,
-// oversized ring, empty graph, oneway=-1 traversed backwards claimed as
+// (half span, oscillation, end touches with no traversal, half circle, straight
+// pass-by, three separate pass-bys that only add up to a circle, non-circular
+// ring, oversized ring, empty graph, oneway=-1 traversed backwards claimed as
 // directed, undirected fallback claimed as directed) must behave.
 // Usage: node tools/check-drive-route.js --self-check
 // Exit codes: 0 all controls hold and all mutants are rejected, 1 otherwise, 2 harness error.
@@ -117,12 +118,15 @@ const record = (name, kind, pass, detail = {}) => {
     { waypoints: route.waypoints.length, lengthM: round(route.lengthM, 2), destinationNode: route.destinationNode });
 }
 {
-  const span = bridgeSpan([[0, 5], [0, 50], [0, 95]], edges[0].points);
-  record('bridgeFullTraversal', 'control', span.span >= 0.8, { span: round(span.span, 4), onBridgeSamples: span.onBridgeSamples, minT: round(span.minT, 4), maxT: round(span.maxT, 4) });
+  // Dense samples along the deck (every 5 m of a 100 m bridge): a real drive.
+  const dense = [];
+  for (let z = 5; z <= 95; z += 5) dense.push([0, z]);
+  const span = bridgeSpan(dense, edges[0].points);
+  record('bridgeFullTraversal', 'control', span.span >= 0.8, { span: round(span.span, 4), onBridgeSamples: span.onBridgeSamples, runs: span.runs, bestRun: span.bestRun && { ...span.bestRun, span: round(span.bestRun.span, 4), minT: round(span.bestRun.minT, 4), maxT: round(span.bestRun.maxT, 4) } });
 }
 {
   const prog = ringProgress(circlePoints(0, 0, 10, 36), [0, 0], 10);
-  record('ringFullCircle', 'control', Math.abs(prog.degrees) >= 300, { degrees: round(prog.degrees, 2), laps: round(prog.laps, 3), samplesInBand: prog.samplesInBand });
+  record('ringFullCircle', 'control', Math.abs(prog.maxRunDegrees) >= 300, { degrees: round(prog.degrees, 2), maxRunDegrees: round(prog.maxRunDegrees, 2), laps: round(prog.laps, 3), samplesInBand: prog.samplesInBand });
 }
 
 // ------------------------------------------------------------------- mutants --
@@ -135,19 +139,39 @@ const record = (name, kind, pass, detail = {}) => {
   record('oscillationNearOneEndRejected', 'mutant', span.span < 0.8, { span: round(span.span, 4) });
 }
 {
+  // WR-06 mutant: two isolated samples AT the bridge ends. The old max-min span
+  // accepted this (0.9) with the deck never driven between the ends.
+  const span = bridgeSpan([[0, 5], [0, 95]], edges[0].points);
+  record('bridgeEndTouchesRejected', 'mutant', span.span < 0.8, { span: round(span.span, 4), onBridgeSamples: span.onBridgeSamples, runs: span.runs });
+}
+{
   const half = [];
   for (let i = 0; i <= 18; i++) {
     const a = (i / 18) * Math.PI; // 0 .. 180 degrees
     half.push([10 * Math.cos(a), 10 * Math.sin(a)]);
   }
   const prog = ringProgress(half, [0, 0], 10);
-  record('halfCircleRejected', 'mutant', Math.abs(prog.degrees) < 300, { degrees: round(prog.degrees, 2) });
+  record('halfCircleRejected', 'mutant', Math.abs(prog.maxRunDegrees) < 300, { degrees: round(prog.degrees, 2), maxRunDegrees: round(prog.maxRunDegrees, 2) });
 }
 {
   const line = [];
   for (let x = -100; x <= 100; x += 5) line.push([x, 10]);
   const prog = ringProgress(line, [0, 0], 10);
-  record('straightPassByRejected', 'mutant', Math.abs(prog.degrees) < 300, { degrees: round(prog.degrees, 2), samplesInBand: prog.samplesInBand });
+  record('straightPassByRejected', 'mutant', Math.abs(prog.maxRunDegrees) < 300, { degrees: round(prog.degrees, 2), maxRunDegrees: round(prog.maxRunDegrees, 2), samplesInBand: prog.samplesInBand });
+}
+{
+  // WR-07 mutant: THREE separate straight pass-bys along z=5. Their total angle
+  // exceeds 300 but no single contiguous run does -- the old cross-run total
+  // "proved" circling without ever circling the ring.
+  const three = [];
+  for (let pass = 0; pass < 3; pass++) {
+    for (let x = -30; x <= 30; x += 2) three.push([x, 5]);
+    three.push([-30, 5]); // the jump back is out of band: the run must break
+  }
+  const prog = ringProgress(three, [0, 0], 10);
+  record('threePassesByRingNotCircled', 'mutant',
+    Math.abs(prog.degrees) >= 300 && Math.abs(prog.maxRunDegrees) < 300,
+    { degrees: round(prog.degrees, 2), maxRunDegrees: round(prog.maxRunDegrees, 2), samplesInBand: prog.samplesInBand });
 }
 {
   const ellipseGraph = { nodes: [[0, 0]], edges: [{ points: ellipsePoints(0, 0, 12.5, 2.5), a: 0, b: 0, oneway: 0, brunnel: null, closed: true, osm_id: 950 }] };

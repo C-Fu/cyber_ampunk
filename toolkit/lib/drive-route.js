@@ -379,34 +379,84 @@ function ringLoopPoints(graph, edgeIndexes, startNode) {
 // Arc-fraction span covered by samples near a polyline. `samples` are [x,z]
 // positions (the caller passes probe sample positions); a sample counts when it
 // is within nearM of the polyline, and its projection t is the arc fraction.
+//
+// WR-06: a span is a TRAVERSAL proof, not two end touches. Only a contiguous
+// in-band run with monotone t contributes: a run breaks when a sample leaves
+// the band, when a step exceeds BRIDGE_MAX_T_GAP (a teleport between the ends),
+// or when t reverses direction beyond BRIDGE_T_REVERSAL_EPS (going back and
+// forth is not crossing). `span` is the widest such run; the global min/max are
+// kept as descriptive evidence.
+const BRIDGE_MAX_T_GAP = 0.2;
+const BRIDGE_T_REVERSAL_EPS = 0.02;
 function bridgeSpan(samples, points, nearM = 30) {
   const ts = [];
+  const runs = [];
+  let current = [];
+  let direction = 0;
+  const closeRun = () => {
+    if (current.length) runs.push(current);
+    current = [];
+    direction = 0;
+  };
+  const pushT = (t) => {
+    if (!current.length) { current.push(t); return; }
+    const d = t - current[current.length - 1];
+    const sign = d > BRIDGE_T_REVERSAL_EPS ? 1 : d < -BRIDGE_T_REVERSAL_EPS ? -1 : 0;
+    if (Math.abs(d) > BRIDGE_MAX_T_GAP || (sign !== 0 && direction !== 0 && sign !== direction)) {
+      closeRun();
+      current.push(t);
+      return;
+    }
+    current.push(t);
+    if (sign !== 0) direction = sign;
+  };
   for (const s of samples) {
     const p = Array.isArray(s) ? s : (s && Array.isArray(s.pos) ? s.pos : null);
-    if (!p) continue;
+    if (!p) { closeRun(); continue; }
     const pr = projectOnPolyline(p, points);
-    if (pr.distance <= nearM) ts.push(pr.t);
+    if (pr.distance > nearM) { closeRun(); continue; }
+    ts.push(pr.t);
+    pushT(pr.t);
   }
-  if (!ts.length) return { minT: null, maxT: null, span: 0, onBridgeSamples: 0 };
-  const minT = Math.min(...ts);
-  const maxT = Math.max(...ts);
-  return { minT, maxT, span: maxT - minT, onBridgeSamples: ts.length };
+  closeRun();
+  if (!ts.length) return { minT: null, maxT: null, span: 0, bestRun: null, runs: 0, onBridgeSamples: 0 };
+  let best = null;
+  for (const run of runs) {
+    const minT = Math.min(...run);
+    const maxT = Math.max(...run);
+    if (!best || maxT - minT > best.span) best = { minT, maxT, span: maxT - minT, samples: run.length };
+  }
+  return {
+    minT: Math.min(...ts),
+    maxT: Math.max(...ts),
+    span: best ? best.span : 0,
+    bestRun: best,
+    runs: runs.length,
+    onBridgeSamples: ts.length,
+  };
 }
 
 // Accumulated signed angle around a centre while samples stay in the band
 // [0.3r, 2.5r]; consecutive in-band samples are unwrapped to (-180, 180].
+//
+// WR-07: circling is proven per CONTIGUOUS in-band run, never by a total that
+// three separate pass-bys can add up to. `maxRunDegrees` is the largest
+// |running sum| reached inside one run (a run ends when a sample leaves the
+// band); the marker gates on it. `degrees` stays as the total, descriptive.
 function ringProgress(samples, centre, radiusM) {
   const lo = 0.3 * radiusM;
   const hi = 2.5 * radiusM;
   let degrees = 0;
   let samplesInBand = 0;
   let prev = null;
+  let runDegrees = 0;
+  let maxRunDegrees = 0;
   for (const s of samples) {
     const p = Array.isArray(s) ? s : (s && Array.isArray(s.pos) ? s.pos : null);
-    if (!p) { prev = null; continue; }
+    if (!p) { prev = null; runDegrees = 0; continue; }
     const dx = p[0] - centre[0], dz = p[1] - centre[1];
     const r = Math.hypot(dx, dz);
-    if (r < lo || r > hi) { prev = null; continue; }
+    if (r < lo || r > hi) { prev = null; runDegrees = 0; continue; }
     samplesInBand += 1;
     const ang = (Math.atan2(dz, dx) * 180) / Math.PI;
     if (prev !== null) {
@@ -414,12 +464,16 @@ function ringProgress(samples, centre, radiusM) {
       while (d > 180) d -= 360;
       while (d <= -180) d += 360;
       degrees += d;
+      runDegrees += d;
+      if (Math.abs(runDegrees) > maxRunDegrees) maxRunDegrees = Math.abs(runDegrees);
     }
     prev = ang;
   }
   return {
     degrees,
     laps: Math.abs(degrees) / 360,
+    maxRunDegrees,
+    maxRunLaps: Math.abs(maxRunDegrees) / 360,
     direction: degrees > 0 ? 'positive' : degrees < 0 ? 'negative' : null,
     samplesInBand,
   };
