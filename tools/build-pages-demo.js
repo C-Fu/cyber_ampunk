@@ -46,6 +46,9 @@ function main() {
   const pinDir = path.join(EXTRACT, pin);
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(out, { recursive: true });
+  // The viewer lives under /viewer/; the site root is a small landing page.
+  const viewerOut = path.join(out, 'viewer');
+  fs.mkdirSync(viewerOut, { recursive: true });
 
   // 1. Viewer shell + controller (derived copies; source untouched).
   const appSrc = fs.readFileSync(path.join(VIEWER, 'app.js'), 'utf8');
@@ -62,12 +65,12 @@ function main() {
     }
     app = app.replace(from, to);
   }
-  fs.writeFileSync(path.join(out, 'app.js'), app);
-  fs.copyFileSync(path.join(VIEWER, 'index.html'), path.join(out, 'index.html'));
+  fs.writeFileSync(path.join(viewerOut, 'app.js'), app);
+  fs.copyFileSync(path.join(VIEWER, 'index.html'), path.join(viewerOut, 'index.html'));
 
   // 2. Vendored MapLibre (BSD-3) with licence.
   const vendorDir = path.join(VIEWER, 'vendor');
-  for (const f of fs.readdirSync(vendorDir)) copyFile(path.join(vendorDir, f), path.join(out, 'vendor', f));
+  for (const f of fs.readdirSync(vendorDir)) copyFile(path.join(vendorDir, f), path.join(viewerOut, 'vendor', f));
 
   // 3. Glyphs (generated SDF subset).
   const glyphDir = path.join(VIEWER, 'glyphs');
@@ -79,12 +82,47 @@ function main() {
       else copyFile(src, dst);
     }
   };
-  if (fs.existsSync(glyphDir)) walk(glyphDir, path.join(out, 'glyphs'));
+  if (fs.existsSync(glyphDir)) walk(glyphDir, path.join(viewerOut, 'glyphs'));
 
   // 4. Pinned extract: pin pointer + normalized features only (OSM/ODbL).
-  fs.mkdirSync(path.join(out, 'static-extract', pin), { recursive: true });
-  fs.writeFileSync(path.join(out, 'static-extract', 'active.json'), JSON.stringify({ pin }) + '\n');
-  fs.copyFileSync(path.join(pinDir, 'features.geojson'), path.join(out, 'static-extract', pin, 'features.geojson'));
+  fs.mkdirSync(path.join(viewerOut, 'static-extract', pin), { recursive: true });
+  fs.writeFileSync(path.join(viewerOut, 'static-extract', 'active.json'), JSON.stringify({ pin }) + '\n');
+  fs.copyFileSync(path.join(pinDir, 'features.geojson'), path.join(viewerOut, 'static-extract', pin, 'features.geojson'));
+
+  // 4b. Landing page at the site root (no game content, no scripts).
+  fs.writeFileSync(path.join(out, 'index.html'), `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Cyber Ampunk - Putrajaya extract viewer</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #070510; color: #e2e8f0;
+         font: 16px/1.6 system-ui, -apple-system, 'Segoe UI', sans-serif; }
+  main { max-width: 640px; padding: 32px; }
+  h1 { margin: 0 0 8px; font-size: 28px; letter-spacing: 0.04em; }
+  h1 span { color: #34f5e9; }
+  p { margin: 0 0 16px; color: #94a3b8; }
+  a.cta { display: inline-block; padding: 10px 18px; border: 1px solid #34f5e9; border-radius: 6px;
+          color: #34f5e9; text-decoration: none; font-weight: 600; letter-spacing: 0.06em; }
+  a.cta:hover, a.cta:focus-visible { background: #34f5e9; color: #05070a; }
+  footer { margin-top: 24px; font-size: 12px; color: #64748b; }
+  footer a { color: #94a3b8; }
+</style>
+</head>
+<body>
+<main>
+  <h1>CYBER_<span>AMPUNK</span></h1>
+  <p>Offline MapLibre preview of the pinned Putrajaya OpenStreetMap extract - 3D building boxes,
+     class-coloured roads and the lake, rendered from a single pinned data set.
+     This site contains no game assets; the playable game runs locally.</p>
+  <a class="cta" href="./viewer/">OPEN THE MAP VIEWER</a>
+  <footer>Map data &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL) &middot; MapLibre GL JS (BSD-3)</footer>
+</main>
+</body>
+</html>
+`);
 
   // 5. Attribution + Pages plumbing.
   fs.writeFileSync(path.join(out, 'ATTRIBUTION.md'),
