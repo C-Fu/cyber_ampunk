@@ -17,8 +17,7 @@
 //   creationMount      - /__creation/ serves the seeded pointer and features,
 //                        404s the non-contracted manifest, and redirects the
 //                        bare mount to the slash form.
-//   putrajayaUntouched - the locked Putrajaya pointer, the three world
-//                        outputs and the active pin tree are byte-identical
+//   putrajayaUntouched - the whole mods/putrajaya_test tree is byte-identical
 //                        before/after the whole run (printed last).
 //   guards             - unit rows for checkRequestGuards: loopback
 //                        remoteAddress, loopback Host on the serving port
@@ -94,8 +93,6 @@ const REPO = path.join(__dirname, '..');
 const BUILD_DIR = path.join(REPO, 'builds', 'ampang');
 const CREATION = path.join(REPO, 'mods', 'creation');
 const PUTRAJAYA_EXTRACT = path.join(REPO, 'mods', 'putrajaya_test', 'extract');
-const PUTRAJAYA_WORLD = path.join(REPO, 'mods', 'putrajaya_test', 'overlay', 'maps', 'putrajaya_test');
-const LOCKED_WORLD_FILES = ['map.json', 'landuse.png', 'minimap.png'];
 const FIXTURE_PIN = 'phase19-fixture';
 const TEST_WORLD = 'putrajaya_test';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -426,6 +423,9 @@ async function listenFailureSection() {
 }
 
 // ---- Putrajaya snapshot (read-only) --------------------------------------
+// Hashes the WHOLE mods/putrajaya_test tree - the assertion's name must equal
+// its scope: a stray new pin, an overlay sidecar or any other file change is
+// caught, not just the pointer, the three world outputs and the active pin.
 function snapshotPutrajaya() {
   const entries = new Map();
   const add = (abs) => {
@@ -433,10 +433,6 @@ function snapshotPutrajaya() {
     const st = fs.statSync(abs);
     entries.set(rel, { size: st.size, sha256: sha256File(abs) });
   };
-  add(path.join(PUTRAJAYA_EXTRACT, 'active.json'));
-  for (const f of LOCKED_WORLD_FILES) add(path.join(PUTRAJAYA_WORLD, f));
-  const activePin = JSON.parse(fs.readFileSync(path.join(PUTRAJAYA_EXTRACT, 'active.json'), 'utf8')).pin;
-  const pinDir = path.join(PUTRAJAYA_EXTRACT, activePin);
   const walk = (dir) => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       const abs = path.join(dir, e.name);
@@ -444,7 +440,7 @@ function snapshotPutrajaya() {
       else add(abs);
     }
   };
-  walk(pinDir);
+  walk(path.join(REPO, 'mods', 'putrajaya_test'));
   return entries;
 }
 
@@ -463,6 +459,20 @@ function firstSnapshotChange(before, after) {
 async function jobSections() {
   const activePin = JSON.parse(fs.readFileSync(path.join(PUTRAJAYA_EXTRACT, 'active.json'), 'utf8')).pin;
   const sourcePinDir = path.join(PUTRAJAYA_EXTRACT, activePin);
+  // A hard kill (Ctrl+C, harness crash, reboot) can leave the previous run's
+  // creation root renamed aside: restore the newest stranded backup before
+  // taking a new one, or it lingers under mods/ forever (IN-07). Older backups
+  // are left in place - deleting user data silently would be worse.
+  if (!fs.existsSync(CREATION)) {
+    let stranded = [];
+    try {
+      stranded = fs.readdirSync(path.join(REPO, 'mods'))
+        .filter((n) => n.startsWith('creation.check-backup-'))
+        .map((n) => path.join(REPO, 'mods', n))
+        .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+    } catch { /* no mods dir yet */ }
+    if (stranded.length) fs.renameSync(stranded[0], CREATION);
+  }
   let backup = null;
   try {
     if (fs.existsSync(CREATION)) {
@@ -1519,7 +1529,7 @@ async function selfCheck() {
     const changed = firstSnapshotChange(putrajayaBefore, putrajayaAfter);
     section('putrajayaUntouched', changed === null,
       changed === null
-        ? `${putrajayaBefore.size} files (active.json, ${LOCKED_WORLD_FILES.join('/')}, active pin tree) byte-identical`
+        ? `${putrajayaBefore.size} files under mods/putrajaya_test byte-identical`
         : `CHANGED: ${changed}`);
   } catch (e) {
     console.error('HARNESS ERROR:', e);
