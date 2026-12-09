@@ -26,6 +26,7 @@ const NOMINATIM_SEARCH_URL = 'https://nominatim.openstreetmap.org/search';
 const CONTACT_EMAIL = 'adri.mcmc@gmail.com';
 const MIN_INTERVAL_MS = 1100;
 const RATE_LIMIT_COOLDOWN_MS = 5000;
+const GEOCODE_TIMEOUT_MS = 15000;
 const CACHE_PREFIX = 'create:geocode:';
 const MAX_RESULTS = 8;
 
@@ -841,11 +842,18 @@ function normalizeResults(json) {
 // function never repeats a request.
 async function geocode(query) {
   const url = geocodeUrl(query);
+  // A stalled connection must not leave the search UI in flight forever:
+  // abort after the timeout and map it to the network failure kind (manual
+  // retry is the only path back, as for any other network failure).
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GEOCODE_TIMEOUT_MS);
   let res;
   try {
-    res = await fetch(url);
+    res = await fetch(url, { signal: controller.signal });
   } catch {
     return { ok: false, kind: 'network', status: 0 };
+  } finally {
+    clearTimeout(timer);
   }
   if (res.status === 429) return { ok: false, kind: 'rate-limit', status: 429 };
   if (!res.ok) return { ok: false, kind: 'network', status: res.status };

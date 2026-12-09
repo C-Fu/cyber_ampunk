@@ -891,7 +891,7 @@ async function main() {
         const interval = createJsText.match(/const\s+MIN_INTERVAL_MS\s*=\s*(\d+)/);
         expect(interval !== null && Number(interval[1]) >= 1100, 'geocode-seam',
           'MIN_INTERVAL_MS must be >= 1100');
-        for (const token of ['sessionStorage', 'normalizeQuery', '429']) {
+        for (const token of ['sessionStorage', 'normalizeQuery', '429', 'AbortController']) {
           expect(createJsText.includes(token), 'geocode-seam', `missing queue/cache token ${token}`);
         }
         let serveText = '';
