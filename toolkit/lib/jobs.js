@@ -85,6 +85,21 @@ const RESERVED_WINDOWS_NAMES = new Set([
   'lpt1', 'lpt2', 'lpt3', 'lpt4', 'lpt5', 'lpt6', 'lpt7', 'lpt8', 'lpt9',
 ]);
 
+// A pin is one path segment, joined into the creation root and passed as
+// --pin: it gets the same Windows treatment as a world name (a reserved device
+// name, or a trailing dot NTFS would strip and alias). Returns an error string
+// or null. Used for both the submitted pin and the pin a bake reports.
+function pinProblem(pin) {
+  if (typeof pin !== 'string' || !PIN_RE.test(pin) || pin.includes('..')) {
+    return 'pin must match ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}$ and contain no ".."';
+  }
+  if (pin.endsWith('.')) return 'pin must not end with "."';
+  if (RESERVED_WINDOWS_NAMES.has(pin.split('.')[0].toLowerCase())) {
+    return `pin is a reserved Windows device name: ${pin}`;
+  }
+  return null;
+}
+
 const MIN_SIZE_M = 400;
 const MAX_SIZE_M = 4000;
 const MAX_AREA_M2 = 16000000;
@@ -154,9 +169,8 @@ function validateSubmission(body) {
   const value = { kind: 'world', world };
   if (hasPin) {
     const pin = body.pin;
-    if (typeof pin !== 'string' || !PIN_RE.test(pin) || pin.includes('..')) {
-      return { ok: false, error: 'pin must match ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}$ and contain no ".."' };
-    }
+    const problem = pinProblem(pin);
+    if (problem) return { ok: false, error: problem };
     value.pin = pin;
     return { ok: true, value };
   }
@@ -675,8 +689,9 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
         if (job.cancelRequested) throw cancelError();
         if (!baked.ok) throw failureFromResult(baked, 'bake');
         const outPin = baked.payload && baked.payload.pin;
-        if (typeof outPin !== 'string' || !PIN_RE.test(outPin) || outPin.includes('..')) {
-          throw jobFailure('bake', 'pin', `bake reported an unusable pin name: ${String(outPin)}`);
+        const pinErr = pinProblem(outPin);
+        if (pinErr) {
+          throw jobFailure('bake', 'pin', `bake reported an unusable pin name: ${String(outPin)} (${pinErr})`);
         }
         const pinDir = path.join(job.dirs.extractRoot, outPin);
         if (!containedUnder(creationRoot, pinDir)) {

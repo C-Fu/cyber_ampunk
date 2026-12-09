@@ -161,6 +161,8 @@ function hostileJsonBodies() {
     { label: 'world too short a', raw: JSON.stringify({ ...base, world: 'a' }) },
     { label: 'pin traversal ../x', raw: JSON.stringify({ ...base, pin: '../x' }) },
     { label: 'pin slash a/b', raw: JSON.stringify({ ...base, pin: 'a/b' }) },
+    { label: 'pin reserved con', raw: JSON.stringify({ ...base, pin: 'con' }) },
+    { label: 'pin trailing dot', raw: JSON.stringify({ ...base, pin: 'pin.' }) },
     { label: 'pin nonexistent', raw: JSON.stringify({ ...base, pin: 'no-such-pin-phase19' }) },
     { label: 'pin and center together', raw: JSON.stringify({ ...base, center: [2.9, 101.6] }) },
     { label: 'neither pin nor center/bbox', raw: JSON.stringify({ kind: 'world', world: TEST_WORLD }) },
@@ -1291,6 +1293,12 @@ async function selfCheck() {
     const good = validateSubmission(JSON.parse(validBody()));
     addCase('control-valid-accepted', 'valid pin-only body is accepted and resolvable',
       good.ok ? 'accepted' : good.error, good.ok && resolveSubmission(good.value, sb).ok);
+    // IN-01: a pin is a path segment - reserved device names and a trailing dot
+    // are refused by the validator itself (NTFS would alias them).
+    const badPins = ['con', 'aux.', 'pin.'];
+    const badPinRows = badPins.map((n) => `${n}:${validateSubmission({ kind: 'world', world: TEST_WORLD, pin: n }).ok ? 'accepted' : 'rejected'}`);
+    addCase('control-pin-segment', 'reserved / trailing-dot pin names are rejected by the validator',
+      badPinRows.join(', '), badPins.every((n) => !validateSubmission({ kind: 'world', world: TEST_WORLD, pin: n }).ok));
   } finally {
     fs.rmSync(sb, { recursive: true, force: true });
   }
