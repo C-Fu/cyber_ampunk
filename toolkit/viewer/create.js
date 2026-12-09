@@ -447,6 +447,24 @@ function cloneSelection() {
   };
 }
 
+// A gesture owns the camera until it ends: wheel or pinch zoom would change
+// the pixel-per-degree mapping under the fixed start corner, so every camera
+// gesture is locked, not just panning. touchZoomRotate.enable() keeps the
+// rotation-disabled flag set by the north-up lock.
+function lockCamera() {
+  if (!map) return;
+  map.dragPan.disable();
+  map.scrollZoom.disable();
+  map.touchZoomRotate.disable();
+}
+
+function unlockCamera() {
+  if (!map) return;
+  map.dragPan.enable();
+  map.scrollZoom.enable();
+  map.touchZoomRotate.enable();
+}
+
 function handlePosition(id, box) {
   if (!box) return null;
   const lon = id.includes('w') ? box.west : id.includes('e') ? box.east : (box.west + box.east) / 2;
@@ -498,9 +516,9 @@ function beginGesture(point, lngLat) {
     moved: false,
     pointerId: null,
   };
-  // Move disables pan immediately; draw only once the 4px threshold is
-  // crossed, so a plain map drag still pans.
-  if (inside) map.dragPan.disable();
+  // Move disables the camera immediately; draw only once the 4px threshold
+  // is crossed, so a plain map drag still pans.
+  if (inside) lockCamera();
 }
 
 function resizeFrom(g, lngLat) {
@@ -529,7 +547,7 @@ function updateGesture(point, lngLat) {
     const dist = Math.hypot(point.x - g.startPoint.x, point.y - g.startPoint.y);
     if (dist <= DRAG_THRESHOLD_PX) return;
     g.moved = true;
-    if (g.kind === 'draw') map.dragPan.disable();
+    if (g.kind === 'draw') lockCamera();
   }
   if (g.kind === 'draw') {
     const m = metresPerDegree((g.startLngLat.lat + lngLat.lat) / 2);
@@ -609,7 +627,7 @@ function endGesture() {
     commitResize(g);
     selection.w = clampSize(selection.w);
     selection.h = clampSize(selection.h);
-    map.dragPan.enable();
+    unlockCamera();
     commitSelection();
     return;
   }
@@ -617,7 +635,7 @@ function endGesture() {
     if (!g.moved) return; // a sub-threshold click on empty canvas does nothing
     selection.w = clampSize(selection.w);
     selection.h = clampSize(selection.h);
-    map.dragPan.enable();
+    unlockCamera();
     commitSelection();
     return;
   }
@@ -625,7 +643,7 @@ function endGesture() {
     if (!g.moved && g.startSelection.centre) {
       selection.centre = { lat: g.startLngLat.lat, lon: g.startLngLat.lon };
     }
-    map.dragPan.enable();
+    unlockCamera();
     commitSelection();
   }
 }
@@ -646,7 +664,7 @@ function beginResize(handle, e) {
     moved: false,
     pointerId: e.pointerId,
   };
-  map.dragPan.disable();
+  lockCamera();
   window.addEventListener('pointermove', onResizeMove);
   window.addEventListener('pointerup', onResizeEnd);
 }
@@ -1155,6 +1173,7 @@ async function main() {
   // future draw gesture so box/double-click zoom must not compete with it.
   map.dragRotate.disable();
   map.touchZoomRotate.disableRotation();
+  map.keyboard.disableRotation();
   map.boxZoom.disable();
   map.doubleClickZoom.disable();
 
