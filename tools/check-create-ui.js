@@ -515,6 +515,27 @@ function resultsPanelFailures(html, js, css) {
     const scheduleAt = pollJobSrc.indexOf('schedulePoll(');
     if (terminalAt < 0) add('pollJob must stop at terminal states (TERMINAL_STATES.has)');
     else if (scheduleAt >= 0 && terminalAt > scheduleAt) add('the terminal early return must precede any schedulePoll call');
+    // WR-09: a 404 (the record is gone after a restart/prune) is terminal,
+    // not an infinite reconnect: the branch must settle and return.
+    const notFoundAt = pollJobSrc.indexOf('res.status === 404');
+    if (notFoundAt < 0) add('pollJob must treat a 404 as terminal (the job no longer exists)');
+    else {
+      const notFoundBranch = pollJobSrc.slice(notFoundAt, notFoundAt + 300);
+      if (!notFoundBranch.includes('settleJobGone()')) add('the 404 branch must settle the job');
+      if (!notFoundBranch.includes('return;')) add('the 404 branch must return without rescheduling');
+    }
+  }
+  if (!js.includes('settleJobGone')) add('create.js must settle a vanished job (settleJobGone)');
+
+  // WR-08: the create button derives its disabled state from the selection
+  // (and the busy job), and owns the two locked reasons.
+  const syncCreateSrc = extractFunction(js, 'syncCreateButton');
+  if (!syncCreateSrc) add('syncCreateButton must exist (the create button state is derived)');
+  else {
+    if (!/selection\.centre \|\| sourcePin/.test(syncCreateSrc)) add('syncCreateButton must derive from selection.centre || sourcePin');
+    if (!/createWorldEl\.disabled\s*=\s*[^;\n]*hasSelection/.test(syncCreateSrc)) add('Create world must be disabled when there is no selection');
+    if (!syncCreateSrc.includes('A world job is already queued or running.')) add('syncCreateButton must own the busy reason');
+    if (!syncCreateSrc.includes('Pick a location first.')) add('syncCreateButton must own the no-selection reason');
   }
 
   for (const token of ["kind: 'world'", 'world: WORLD_NAME', 'pin: sourcePin', 'center:', 'bbox:']) {
@@ -822,6 +843,8 @@ async function main() {
           { name: 'second progress live region', file: 'html', from: '<p id="job-stage"></p>', to: '<p id="job-stage" aria-live="polite"></p>' },
           { name: 'hardcoded fallback percentage', file: 'js', from: 'Math.round((Number(heights.default) || 0) / total * 1000) / 10', to: '95.7' },
           { name: 'poll continues after done', file: 'js', from: 'if (status && TERMINAL_STATES.has(status.state)) return;', to: 'if (false) return;' },
+          { name: 'poll reconnects on a vanished job', file: 'js', from: 'res.status === 404', to: 'res.status === 999' },
+          { name: 'create enabled without a selection', file: 'js', from: 'createWorldEl.disabled = Boolean(busy) || !hasSelection;', to: 'createWorldEl.disabled = Boolean(busy);' },
           { name: 'launch URL with port 8766', file: 'js', from: LAUNCH_OPEN_URL, to: LAUNCH_OPEN_URL.replace('8765', '8766') },
           { name: 'jobs-off hint without the loopback host', file: 'js', from: 'node toolkit/index.js serve --jobs --host 127.0.0.1', to: 'node toolkit/index.js serve --jobs' },
           { name: 'open viewer without rel', file: 'html', from: ' target="_blank" rel="noopener"', to: ' target="_blank"' },

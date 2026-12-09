@@ -483,6 +483,7 @@ function syncPanel() {
   renderReadout();
   syncInputs();
   syncPresets();
+  syncCreateButton();
 }
 
 // The only commit path: every interaction ends here, in this order, so the
@@ -1161,6 +1162,9 @@ let cancelRequested = false;
 let deployInFlight = false;
 let deployed = false;
 let lastSubmittedBody = null;
+// Set when the server answers 404 for the polled job (a serve restart or a
+// history prune drops the in-memory registry): terminal for this page.
+let jobGone = false;
 
 function jobUrl(id) {
   if (!JOB_ID_RE.test(String(id))) throw new Error('invalid job id');
@@ -1281,13 +1285,8 @@ function renderJob(status) {
     jobCancelEl.textContent = cancelRequested && !terminal ? 'Cancelling…' : 'Cancel job';
   }
   if (createWorldEl) {
-    const busy = state === 'queued' || state === 'running';
     createWorldEl.textContent = 'Create world';
-    createWorldEl.disabled = busy;
-    if (createReasonEl) {
-      if (busy) createReasonEl.textContent = 'A world job is already queued or running.';
-      else if (createReasonEl.textContent === 'A world job is already queued or running.') createReasonEl.textContent = '';
-    }
+    syncCreateButton();
   }
   if (state === 'done') {
     renderDone(status);
@@ -1357,6 +1356,7 @@ function adoptJob(id) {
   pollFailures = 0;
   cancelRequested = false;
   deployed = false;
+  jobGone = false;
   if (jobBlockEl) jobBlockEl.hidden = false;
   if (censusBlockEl) censusBlockEl.hidden = true;
   if (jobErrorEl) jobErrorEl.hidden = true;
@@ -1407,6 +1407,12 @@ async function pollJob() {
     return;
   }
   pollFailures += 1;
+  if (res && res.status === 404) {
+    // The record is gone (serve restart or history prune): settle instead
+    // of reconnecting forever; the backoff below is for network/5xx only.
+    settleJobGone();
+    return;
+  }
   if (pollFailures >= POLL_FAILURES_BEFORE_BACKOFF) {
     if (pollNoteEl) pollNoteEl.textContent = 'Reconnecting…';
     schedulePoll(POLL_BACKOFF_MS);
@@ -1433,12 +1439,45 @@ async function refreshStatusNow() {
   if (status) renderJob(status);
 }
 
+// A 404 while polling means the server no longer knows this job (a serve
+// restart or a history prune drops the in-memory registry): terminal for
+// this page. Stop the chain, settle the block and let the create button
+// re-derive instead of reconnecting forever (WR-09).
+function settleJobGone() {
+  jobGone = true;
+  if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+  currentJobId = null;
+  cancelRequested = false;
+  if (jobCancelEl) {
+    jobCancelEl.disabled = true;
+    jobCancelEl.textContent = 'Cancel job';
+  }
+  if (pollNoteEl) pollNoteEl.textContent = 'This job no longer exists on the server.';
+  resetCreateButton();
+}
+
+// The create button's one derivation: enabled only when there is something to
+// submit (a committed selection or a source pin) and no live job for this
+// world. The two locked reasons are owned here; any other message (a server
+// refusal) is left alone (WR-08).
+function syncCreateButton() {
+  if (!createWorldEl) return;
+  const state = jobStateEl ? jobStateEl.dataset.state : '';
+  const busy = !jobGone && (state === 'queued' || state === 'running') && jobBlockEl && !jobBlockEl.hidden;
+  const hasSelection = Boolean(selection.centre || sourcePin);
+  createWorldEl.disabled = Boolean(busy) || !hasSelection;
+  if (createReasonEl) {
+    if (busy) createReasonEl.textContent = 'A world job is already queued or running.';
+    else if (!hasSelection) createReasonEl.textContent = 'Pick a location first.';
+    else if (createReasonEl.textContent === 'A world job is already queued or running.'
+      || createReasonEl.textContent === 'Pick a location first.') createReasonEl.textContent = '';
+  }
+}
+
 function resetCreateButton() {
   if (!createWorldEl) return;
   createWorldEl.textContent = 'Create world';
-  const state = jobStateEl ? jobStateEl.dataset.state : '';
-  const busy = (state === 'queued' || state === 'running') && jobBlockEl && !jobBlockEl.hidden;
-  createWorldEl.disabled = Boolean(busy);
+  syncCreateButton();
 }
 
 function submitBody() {
@@ -1655,6 +1694,7 @@ function initSourcePin() {
   sourcePin = raw;
   if (sourcePinNameEl) sourcePinNameEl.textContent = sourcePin;
   if (sourcePinEl) sourcePinEl.hidden = false;
+  syncCreateButton();
 }
 
 // Reload adoption (backstop): the list is in submission order, so the LAST
@@ -1718,6 +1758,7 @@ function wirePanel() {
       q.delete('pin');
       const qs = q.toString();
       history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
+      syncCreateButton();
     });
   }
   wireCopyButtons();
