@@ -11,7 +11,7 @@
 // and the geocode seam resolves every network-call argument to /__ or the
 // single Nominatim host with the exact request parameters and queue constants.
 // Final sections: viewer-scope, network-allowlist, glyph-coverage, serve-fetch,
-// bbox-math, readout, selection-tokens, geocode-seam.
+// bbox-math, readout, selection-tokens, geocode-seam, results-panel.
 // Forbidden tokens are assembled from fragments so this file itself never
 // carries the plain literals it hunts for (Pitfall 7, matching
 // tools/check-viewer.js).
@@ -19,10 +19,11 @@
 //   --self-check runs fixtures through the SAME scan helpers as the default
 //   run: a clean control must pass, and each injected violation (hosted-CDN
 //   URL, key token, elevation token, protocol-relative src, DOM sink, a
-//   second Nominatim host, a second copyright URL, an external fetch URL, a
-//   leading-const external fetch that must resolve as a violation while the
-//   same-origin proxy fetch passes, plus one mutated bbox mirror per marker)
-//   must be detected.
+//   second Nominatim host, a second copyright URL, a second launch URL, a
+//   launch URL on another port, an external fetch URL, a leading-const
+//   external fetch that must resolve as a violation while the same-origin
+//   proxy fetch and a same-origin helper pass, plus one mutated bbox mirror
+//   per marker and seven mutated results-panel copies) must be detected.
 // Exit codes: 0 pass, 1 a check failed, 2 harness error.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -425,6 +426,129 @@ function graticuleLabelFailures(impl) {
   return problems;
 }
 
+// --- results panel contract (Phase 21, plan 21-02) -------------------------
+// The World section's inventory ids, copy, poll chain, POST shapes, UUID
+// guard, computed census and region roles are pinned from the real files.
+// --self-check runs this SAME predicate over seven mutated copies and requires
+// each mutation to be caught while the control passes.
+const RESULT_PANEL_IDS = [
+  'world-section', 'world-heading', 'source-pin', 'source-pin-name', 'source-pin-clear',
+  'create-world', 'create-reason', 'job-block', 'job-heading', 'job-state', 'job-stage',
+  'poll-note', 'job-log', 'job-cancel', 'census-block', 'census-heading', 'census-list',
+  'census-overlay-note', 'open-viewer', 'open-viewer-caption', 'open-viewer-unavailable',
+  'job-error', 'job-error-heading', 'job-error-meta', 'job-error-message', 'job-error-log',
+  'job-error-path', 'job-retry', 'deploy-block', 'deploy-heading', 'deploy-button',
+  'deploy-status', 'deploy-details', 'launch-hint', 'launch-heading', 'launch-serve',
+  'launch-open', 'launch-caption',
+];
+
+const RESULT_PANEL_COPY = [
+  'Create world', 'Creating…', 'Pick a location first.', 'A world job is already queued or running.',
+  'The job server is not running. Start it with: node toolkit/index.js serve --jobs --host 127.0.0.1',
+  'Source pin: ', 'Use a new location', 'Job', 'Queued', 'Running', 'Done', 'Failed', 'Cancelled',
+  'Stage: ', 'Elapsed: ', 'Updating every 1 s…', 'Reconnecting…', 'Log tail', 'No log output yet.',
+  'Cancel job', 'Cancelling…', 'Census', 'Height fallback', 'Measured ', ' · Levels ', ' · Default ',
+  ' of ', ' buildings', 'Buildings', 'Roads', 'Drivable roads', 'Water', 'Filler rects',
+  'Dropped / clipped', 'Skipped', 'Output hashes',
+  'Neon centerline overlay: included (visual only; no colliders or gameplay changes).',
+  'Open viewer', 'Opens in a new tab', 'Pin not reported yet.', 'The world job failed',
+  'Exit code: ', 'no exit code', 'Output kept at ', 'Retry', 'Deploy', 'Deploy to builds/creation',
+  'Deploying…', 'Deployed', 'World: putrajaya_test · Build: builds/creation', 'Deploy failed: ',
+  'Launch hint', 'Serve', 'Open', 'node toolkit/index.js serve builds/creation --port 8765',
+  LAUNCH_OPEN_URL, 'Nothing is launched for you. Run the command above, then open the URL.',
+  'Copy', 'Copied', 'Press Ctrl+C to copy',
+];
+
+function tagById(html, id) {
+  const m = html.match(new RegExp('<[^>]*id="' + id + '"[^>]*>'));
+  return m ? m[0] : '';
+}
+
+function worldSectionOf(html) {
+  const start = html.indexOf('<section id="world-section"');
+  if (start < 0) return '';
+  const end = html.indexOf('</section>', start);
+  return end < 0 ? html.slice(start) : html.slice(start, end + '</section>'.length);
+}
+
+function resultsPanelFailures(html, js, css) {
+  const problems = [];
+  const add = (message) => problems.push(message);
+
+  for (const id of RESULT_PANEL_IDS) {
+    const count = countOccurrences(html, `id="${id}"`);
+    if (count !== 1) add(`create.html must carry id="${id}" exactly once (got ${count})`);
+  }
+
+  const jobStateTag = tagById(html, 'job-state');
+  if (!jobStateTag.includes('role="status"') || !jobStateTag.includes('aria-live="polite"')) {
+    add('#job-state must be the job-progress live region (role="status" aria-live="polite")');
+  }
+  if (!tagById(html, 'job-error').includes('role="alert"')) add('#job-error must carry role="alert"');
+  if (!tagById(html, 'deploy-status').includes('role="status"')) add('#deploy-status must carry role="status"');
+
+  const section = worldSectionOf(html);
+  if (!section) add('create.html must contain section#world-section');
+  const liveCount = countOccurrences(section, 'aria-live=');
+  if (liveCount !== 1) add(`#world-section must carry exactly one aria-live (on #job-state), found ${liveCount}`);
+  const statusCount = (section.match(/role="status"/g) || []).length;
+  if (statusCount !== 2) add(`#world-section must carry exactly two role="status" elements (#job-state, #deploy-status), found ${statusCount}`);
+  const alertCount = (section.match(/role="alert"/g) || []).length;
+  if (alertCount !== 1) add(`#world-section must carry exactly one role="alert" (#job-error), found ${alertCount}`);
+
+  const copyText = html + '\n' + js;
+  for (const fragment of RESULT_PANEL_COPY) {
+    if (!copyText.includes(fragment)) add(`missing copy string ${JSON.stringify(fragment)}`);
+  }
+
+  const scheduleSrc = extractFunction(js, 'schedulePoll');
+  if (!scheduleSrc) add('schedulePoll must exist');
+  else {
+    if (!scheduleSrc.includes('setTimeout')) add('schedulePoll must use setTimeout');
+    if (scheduleSrc.includes('setInterval')) add('schedulePoll must not use setInterval');
+  }
+  if (!/const\s+POLL_INTERVAL_MS\s*=\s*1000;/.test(js)) add('POLL_INTERVAL_MS must be 1000');
+  const pollJobSrc = extractFunction(js, 'pollJob');
+  if (!pollJobSrc) add('pollJob must exist');
+  else {
+    const terminalAt = pollJobSrc.indexOf('TERMINAL_STATES.has(');
+    const scheduleAt = pollJobSrc.indexOf('schedulePoll(');
+    if (terminalAt < 0) add('pollJob must stop at terminal states (TERMINAL_STATES.has)');
+    else if (scheduleAt >= 0 && terminalAt > scheduleAt) add('the terminal early return must precede any schedulePoll call');
+  }
+
+  for (const token of ["kind: 'world'", 'world: WORLD_NAME', 'pin: sourcePin', 'center:', 'bbox:']) {
+    if (!js.includes(token)) add(`missing submit body token ${token}`);
+  }
+
+  if (!js.includes('JOB_ID_RE')) add('create.js must grammar-check job ids (JOB_ID_RE)');
+  const jobUrlFetches = js.match(/fetch\(\s*jobUrl\(/g) || [];
+  if (jobUrlFetches.length < 3) add(`every poll/cancel/deploy fetch must build its URL through jobUrl (found ${jobUrlFetches.length})`);
+
+  if (!js.includes('fallbackPct')) add('the fallback share must be computed (fallbackPct), never a literal');
+  for (const literal of ['95.7', '464']) {
+    if (js.includes(literal)) add(`census literal ${literal} must not be hardcoded in create.js`);
+  }
+  const fallbackRule = (css.match(/[^\n{}]*census-fallback[^{]*\{[^}]*\}/) || [''])[0];
+  if (!fallbackRule) add('create.css must carry a .census-fallback rule');
+  else {
+    for (const decl of ['font-size: 20px', 'font-weight: 600', 'color: #FBBF24']) {
+      if (!fallbackRule.includes(decl)) add(`.census-fallback rule must declare ${decl}`);
+    }
+  }
+
+  const openViewerTag = tagById(html, 'open-viewer');
+  if (!openViewerTag.includes('target="_blank"') || !openViewerTag.includes('rel="noopener"')) {
+    add('#open-viewer must carry target="_blank" rel="noopener"');
+  }
+
+  if (!/disabled\s*=\s*[^;\n]*TERMINAL_STATES\.has\(/.test(js)) {
+    add('#job-cancel must be disabled for terminal states (a TERMINAL_STATES-guarded assignment)');
+  }
+
+  return problems;
+}
+
 function relativeDiff(a, b) {
   if (!Number.isFinite(a) || !Number.isFinite(b)) return Infinity;
   return Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b), 1e-12);
@@ -680,6 +804,39 @@ async function main() {
         }
       }
       mark('graticule-labels-self-check', before);
+
+      // results-panel-self-check: the SAME predicate over the real file text
+      // must pass as control, and each of the seven mutations must be caught.
+      before = failures.length;
+      {
+        const originals = { html: '', js: '', css: '' };
+        try {
+          originals.html = fs.readFileSync(path.join(REPO, 'toolkit/viewer/create.html'), 'utf8');
+          originals.js = fs.readFileSync(path.join(REPO, 'toolkit/viewer/create.js'), 'utf8');
+          originals.css = fs.readFileSync(path.join(REPO, 'toolkit/viewer/create.css'), 'utf8');
+        } catch { /* empty texts fail the control below */ }
+        const controlProblems = resultsPanelFailures(originals.html, originals.js, originals.css);
+        expect(controlProblems.length === 0, 'results-panel-self-check',
+          `control must pass (got: ${controlProblems.join('; ')})`);
+        const mutations = [
+          { name: 'second progress live region', file: 'html', from: '<p id="job-stage"></p>', to: '<p id="job-stage" aria-live="polite"></p>' },
+          { name: 'hardcoded fallback percentage', file: 'js', from: 'Math.round((Number(heights.default) || 0) / total * 1000) / 10', to: '95.7' },
+          { name: 'poll continues after done', file: 'js', from: 'if (status && TERMINAL_STATES.has(status.state)) return;', to: 'if (false) return;' },
+          { name: 'launch URL with port 8766', file: 'js', from: LAUNCH_OPEN_URL, to: LAUNCH_OPEN_URL.replace('8765', '8766') },
+          { name: 'jobs-off hint without the loopback host', file: 'js', from: 'node toolkit/index.js serve --jobs --host 127.0.0.1', to: 'node toolkit/index.js serve --jobs' },
+          { name: 'open viewer without rel', file: 'html', from: ' target="_blank" rel="noopener"', to: ' target="_blank"' },
+          { name: 'census fallback downgraded to 12px', file: 'css', from: 'font-size: 20px; font-weight: 600; color: #FBBF24;', to: 'font-size: 12px; font-weight: 600; color: #FBBF24;' },
+        ];
+        for (const mutation of mutations) {
+          const textsCopy = { html: originals.html, js: originals.js, css: originals.css };
+          textsCopy[mutation.file] = textsCopy[mutation.file].replace(mutation.from, mutation.to);
+          expect(textsCopy[mutation.file] !== originals[mutation.file], 'results-panel-self-check',
+            `${mutation.name} mutation must change the file text`);
+          expect(resultsPanelFailures(textsCopy.html, textsCopy.js, textsCopy.css).length > 0, 'results-panel-self-check',
+            `${mutation.name} mutation must be caught`);
+        }
+      }
+      mark('results-panel-self-check', before);
     } else {
       // viewer-scope: check-viewer must still read exactly its two files and
       // never the create page (PITFALLS P-note: no sweep into the viewer scan).
@@ -951,6 +1108,18 @@ async function main() {
           `fetch-argument violations: ${callScan.violations.join('; ')}`);
       }
       mark('geocode-seam', before);
+
+      // results-panel: the World section contract (ids, copy, poll chain,
+      // POST shapes, UUID guard, computed census, region roles, anchor
+      // safety) pinned by one predicate the self-check can mutate.
+      before = failures.length;
+      {
+        const panelHtml = texts['toolkit/viewer/create.html'] || '';
+        const panelJs = texts['toolkit/viewer/create.js'] || '';
+        const panelCss = texts['toolkit/viewer/create.css'] || '';
+        for (const problem of resultsPanelFailures(panelHtml, panelJs, panelCss)) expect(false, 'results-panel', problem);
+      }
+      mark('results-panel', before);
     }
   } finally {
     if (scratchRoot) fs.rmSync(scratchRoot, { recursive: true, force: true });
