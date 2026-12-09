@@ -25,6 +25,9 @@ const MIN_SIZE_M = 400;
 const MAX_SIZE_M = 4000;
 const DEFAULT_W_M = 800;
 const DEFAULT_H_M = 800;
+const DRAG_THRESHOLD_PX = 4;
+const MIN_DRAW_M = 50;
+const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 
 const MAP_MODULE_ERROR = 'The MapLibre module failed to load from /__viewer/. Re-serve the toolkit and reload.';
 
@@ -40,6 +43,9 @@ const latInputEl = document.getElementById('lat-input');
 const lonInputEl = document.getElementById('lon-input');
 const widthInputEl = document.getElementById('width-input');
 const heightInputEl = document.getElementById('height-input');
+const widthErrorEl = document.getElementById('width-error');
+const heightErrorEl = document.getElementById('height-error');
+const sizeApplyEl = document.getElementById('size-apply');
 const preset800El = document.getElementById('preset-800');
 const preset2400El = document.getElementById('preset-2400x2000');
 const clearWindowEl = document.getElementById('clear-window');
@@ -172,6 +178,10 @@ function buildGraticule() {
 // active gesture and are converted back to centre + metres on commit.
 let selection = { centre: null, w: DEFAULT_W_M, h: DEFAULT_H_M, sourceBbox: null };
 let centreMarker = null;
+// MapLibre's Map class shadows the global Map in this module scope, so the
+// handle registry is a plain null-prototype object keyed by handle id.
+const handleMarkers = Object.create(null);
+let activeGesture = null;
 
 function metresPerDegree(lat0) {
   const lat = EARTH_R * Math.PI / 180;
@@ -226,6 +236,8 @@ function ringFor(box) {
 // added, the handles) from the state. Sources stay style-declared: every
 // write is an in-place setData on the existing source.
 function renderSelection() {
+  const box = selectionBbox();
+  const display = box ? displayBbox(box) : null;
   if (centreMarker) {
     if (selection.centre) {
       centreMarker.setLngLat([selection.centre.lon, selection.centre.lat]);
@@ -234,16 +246,25 @@ function renderSelection() {
       centreMarker.getElement().style.display = 'none';
     }
   }
+  for (const id of HANDLES) {
+    const marker = handleMarkers[id];
+    if (!marker) continue;
+    const pos = handlePosition(id, display);
+    if (!pos) {
+      marker.getElement().style.display = 'none';
+      continue;
+    }
+    marker.setLngLat(pos);
+    marker.getElement().style.display = '';
+  }
   if (clearWindowEl) clearWindowEl.disabled = !selection.centre;
   if (!map) return;
   const source = map.getSource('selection');
   if (!source) return;
-  const box = selectionBbox();
-  if (!box) {
+  if (!display) {
     source.setData(emptyFeatureCollection());
     return;
   }
-  const display = displayBbox(box);
   source.setData({
     type: 'FeatureCollection',
     features: [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ringFor(display)] } }],
@@ -366,6 +387,300 @@ function commitSelection() {
   syncUrl();
 }
 
+// --- Pointer gestures (draw, move, resize) --------------------------------
+// One active gesture at a time. Raw corners exist only inside a gesture; the
+// live rectangle is always rebuilt from the state and every update is an
+// in-place setData on the style-declared sources, so no source or layer is
+// ever created or removed after load.
+
+function cloneSelection() {
+  return {
+    centre: selection.centre ? { lat: selection.centre.lat, lon: selection.centre.lon } : null,
+    w: selection.w,
+    h: selection.h,
+    sourceBbox: selection.sourceBbox ? {
+      west: selection.sourceBbox.west,
+      south: selection.sourceBbox.south,
+      east: selection.sourceBbox.east,
+      north: selection.sourceBbox.north,
+    } : null,
+  };
+}
+
+function handlePosition(id, box) {
+  if (!box) return null;
+  const lon = id.includes('w') ? box.west : id.includes('e') ? box.east : (box.west + box.east) / 2;
+  const lat = id.includes('n') ? box.north : id.includes('s') ? box.south : (box.south + box.north) / 2;
+  return [lon, lat];
+}
+
+function pointInSelection(point) {
+  if (!map || !selection.centre) return false;
+  const box = displayBbox(selectionBbox());
+  const nw = map.project([box.west, box.north]);
+  const se = map.project([box.east, box.south]);
+  return point.x >= nw.x && point.x <= se.x && point.y >= nw.y && point.y <= se.y;
+}
+
+function eventPoint(e) {
+  const touchList = e && (e.touches && e.touches.length
+    ? e.touches
+    : (e.changedTouches && e.changedTouches.length ? e.changedTouches : null));
+  if (touchList) return { x: touchList[0].clientX, y: touchList[0].clientY };
+  return { x: e.clientX, y: e.clientY };
+}
+
+function containerPoint(e) {
+  if (e && e.point) return { x: e.point.x, y: e.point.y };
+  const p = eventPoint(e);
+  const rect = map.getCanvas().getBoundingClientRect();
+  return { x: p.x - rect.left, y: p.y - rect.top };
+}
+
+function lngLatOf(e) {
+  if (e && e.lngLat && typeof e.lngLat.lat === 'number' && typeof e.lngLat.lng === 'number') {
+    return { lat: e.lngLat.lat, lon: e.lngLat.lng };
+  }
+  const p = containerPoint(e);
+  const ll = map.unproject([p.x, p.y]);
+  return { lat: ll.lat, lon: ll.lng };
+}
+
+function beginGesture(point, lngLat) {
+  if (!mapReady || activeGesture) return;
+  const inside = pointInSelection(point);
+  activeGesture = {
+    kind: inside ? 'move' : 'draw',
+    handle: null,
+    startPoint: point,
+    startLngLat: lngLat,
+    startSelection: cloneSelection(),
+    moved: false,
+    pointerId: null,
+  };
+  // Move disables pan immediately; draw only once the 4px threshold is
+  // crossed, so a plain map drag still pans.
+  if (inside) map.dragPan.disable();
+}
+
+function resizeFrom(g, lngLat) {
+  const start = g.startSelection;
+  if (!start.centre) return null;
+  const m = metresPerDegree(start.centre.lat);
+  const box = bboxFromSelection({ lat: start.centre.lat, lon: start.centre.lon, w: start.w, h: start.h });
+  const dLon = lngLat.lon - g.startLngLat.lon;
+  const dLat = lngLat.lat - g.startLngLat.lat;
+  const hd = g.handle || '';
+  const west = hd.includes('w') ? box.west + dLon : box.west;
+  const east = hd.includes('e') ? box.east + dLon : box.east;
+  const south = hd.includes('s') ? box.south + dLat : box.south;
+  const north = hd.includes('n') ? box.north + dLat : box.north;
+  return {
+    centre: { lat: (south + north) / 2, lon: (west + east) / 2 },
+    w: Math.abs(east - west) * m.lon,
+    h: Math.abs(north - south) * m.lat,
+  };
+}
+
+function updateGesture(point, lngLat) {
+  const g = activeGesture;
+  if (!g) return;
+  if (g.kind !== 'resize' && !g.moved) {
+    const dist = Math.hypot(point.x - g.startPoint.x, point.y - g.startPoint.y);
+    if (dist <= DRAG_THRESHOLD_PX) return;
+    g.moved = true;
+    if (g.kind === 'draw') map.dragPan.disable();
+  }
+  if (g.kind === 'draw') {
+    const m = metresPerDegree((g.startLngLat.lat + lngLat.lat) / 2);
+    let west = Math.min(g.startLngLat.lon, lngLat.lon);
+    let east = Math.max(g.startLngLat.lon, lngLat.lon);
+    let south = Math.min(g.startLngLat.lat, lngLat.lat);
+    let north = Math.max(g.startLngLat.lat, lngLat.lat);
+    const minLonSpan = MIN_DRAW_M / m.lon;
+    const minLatSpan = MIN_DRAW_M / m.lat;
+    if (east - west < minLonSpan) {
+      if (lngLat.lon >= g.startLngLat.lon) east = west + minLonSpan;
+      else west = east - minLonSpan;
+    }
+    if (north - south < minLatSpan) {
+      if (lngLat.lat >= g.startLngLat.lat) north = south + minLatSpan;
+      else south = north - minLatSpan;
+    }
+    selection.centre = { lat: (south + north) / 2, lon: (west + east) / 2 };
+    selection.w = (east - west) * m.lon;
+    selection.h = (north - south) * m.lat;
+    selection.sourceBbox = null;
+    renderSelection();
+    renderSquarePreview();
+    return;
+  }
+  if (g.kind === 'move') {
+    if (!g.startSelection.centre) return;
+    selection.centre = {
+      lat: g.startSelection.centre.lat + (lngLat.lat - g.startLngLat.lat),
+      lon: g.startSelection.centre.lon + (lngLat.lon - g.startLngLat.lon),
+    };
+    renderSelection();
+    renderSquarePreview();
+    return;
+  }
+  if (g.kind === 'resize') {
+    const next = resizeFrom(g, lngLat);
+    if (!next) return;
+    selection.centre = next.centre;
+    selection.w = next.w;
+    selection.h = next.h;
+    renderSelection();
+    renderSquarePreview();
+  }
+}
+
+// Commit keeps the anchored edge fixed: the opposite corner (or edge) stays
+// where the gesture started while the dragged side snaps to the clamped size.
+function commitResize(g) {
+  const start = g.startSelection;
+  if (!start.centre) return;
+  const m = metresPerDegree(start.centre.lat);
+  const box = bboxFromSelection({ lat: start.centre.lat, lon: start.centre.lon, w: start.w, h: start.h });
+  const hd = g.handle || '';
+  const w = clampSize(selection.w);
+  const h = clampSize(selection.h);
+  let west = box.west;
+  let east = box.east;
+  let south = box.south;
+  let north = box.north;
+  if (hd.includes('w')) west = east - w / m.lon;
+  else if (hd.includes('e')) east = west + w / m.lon;
+  if (hd.includes('n')) north = south + h / m.lat;
+  else if (hd.includes('s')) south = north - h / m.lat;
+  selection.centre = { lat: (south + north) / 2, lon: (west + east) / 2 };
+  selection.w = w;
+  selection.h = h;
+}
+
+function endGesture() {
+  const g = activeGesture;
+  if (!g) return;
+  activeGesture = null;
+  if (g.kind === 'resize') {
+    window.removeEventListener('pointermove', onResizeMove);
+    window.removeEventListener('pointerup', onResizeEnd);
+    commitResize(g);
+    selection.w = clampSize(selection.w);
+    selection.h = clampSize(selection.h);
+    map.dragPan.enable();
+    commitSelection();
+    return;
+  }
+  if (g.kind === 'draw') {
+    if (!g.moved) return; // a sub-threshold click on empty canvas does nothing
+    selection.w = clampSize(selection.w);
+    selection.h = clampSize(selection.h);
+    map.dragPan.enable();
+    commitSelection();
+    return;
+  }
+  if (g.kind === 'move') {
+    if (!g.moved && g.startSelection.centre) {
+      selection.centre = { lat: g.startLngLat.lat, lon: g.startLngLat.lon };
+    }
+    map.dragPan.enable();
+    commitSelection();
+  }
+}
+
+function beginResize(handle, e) {
+  if (!mapReady || !selection.centre || activeGesture) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const point = { x: e.clientX, y: e.clientY };
+  const rect = map.getCanvas().getBoundingClientRect();
+  const ll = map.unproject([point.x - rect.left, point.y - rect.top]);
+  activeGesture = {
+    kind: 'resize',
+    handle,
+    startPoint: point,
+    startLngLat: { lat: ll.lat, lon: ll.lng },
+    startSelection: cloneSelection(),
+    moved: false,
+    pointerId: e.pointerId,
+  };
+  map.dragPan.disable();
+  window.addEventListener('pointermove', onResizeMove);
+  window.addEventListener('pointerup', onResizeEnd);
+}
+
+function onResizeMove(e) {
+  const g = activeGesture;
+  if (!g || g.kind !== 'resize' || e.pointerId !== g.pointerId) return;
+  const rect = map.getCanvas().getBoundingClientRect();
+  const ll = map.unproject([e.clientX - rect.left, e.clientY - rect.top]);
+  updateGesture({ x: e.clientX, y: e.clientY }, { lat: ll.lat, lon: ll.lng });
+}
+
+function onResizeEnd(e) {
+  const g = activeGesture;
+  if (!g || g.kind !== 'resize' || e.pointerId !== g.pointerId) return;
+  endGesture();
+}
+
+// The eight handles are created exactly once; edges first so corners are
+// later in the DOM and win overlapping hit areas at small windows (UC-7).
+function createHandles() {
+  const order = [...HANDLES].sort((a, b) => a.length - b.length);
+  for (const id of order) {
+    const el = document.createElement('span');
+    el.className = `handle handle--${id}`;
+    el.setAttribute('aria-hidden', 'true');
+    el.addEventListener('pointerdown', (e) => beginResize(id, e));
+    handleMarkers[id] = new Marker({ element: el }).setLngLat(OPENING_CENTRE).addTo(map);
+    el.style.display = 'none';
+  }
+}
+
+function applyPreset(w, h) {
+  selection.w = w;
+  selection.h = h;
+  commitSelection();
+}
+
+function applyCustomSize() {
+  const w = widthInputEl ? Number(widthInputEl.value) : NaN;
+  const h = heightInputEl ? Number(heightInputEl.value) : NaN;
+  const wOk = Number.isInteger(w) && w >= MIN_SIZE_M && w <= MAX_SIZE_M;
+  const hOk = Number.isInteger(h) && h >= MIN_SIZE_M && h <= MAX_SIZE_M;
+  if (widthErrorEl) {
+    widthErrorEl.hidden = wOk;
+    if (!wOk) widthErrorEl.textContent = 'Width must be 400-4000 m.';
+  }
+  if (heightErrorEl) {
+    heightErrorEl.hidden = hOk;
+    if (!hOk) heightErrorEl.textContent = 'Height must be 400-4000 m.';
+  }
+  if (widthInputEl) {
+    widthInputEl.setAttribute('aria-invalid', String(!wOk));
+    if (!wOk) widthInputEl.setAttribute('aria-describedby', 'width-error');
+  }
+  if (heightInputEl) {
+    heightInputEl.setAttribute('aria-invalid', String(!hOk));
+    if (!hOk) heightInputEl.setAttribute('aria-describedby', 'height-error');
+  }
+  if (!wOk || !hOk) return; // previous size kept
+  selection.w = w;
+  selection.h = h;
+  commitSelection();
+}
+
+function clearWindow() {
+  selection.centre = null;
+  selection.sourceBbox = null;
+  selection.w = DEFAULT_W_M;
+  selection.h = DEFAULT_H_M;
+  clearUrl();
+  commitSelection();
+}
+
 async function main() {
   // WebGL2 gate: never construct a Map when WebGL2 is unavailable.
   let gl = null;
@@ -474,6 +789,42 @@ async function main() {
   markerEl.setAttribute('aria-hidden', 'true');
   markerEl.style.display = 'none';
   centreMarker = new Marker({ element: markerEl }).setLngLat(OPENING_CENTRE).addTo(map);
+
+  createHandles();
+
+  // Pointer gestures: mouse and touch funnel into the same begin/update/end
+  // functions; button 0 only, first touch point only. Pan is disabled for
+  // the duration of a gesture and re-enabled on release.
+  map.getCanvas().style.cursor = 'crosshair';
+  map.on('mousedown', (e) => {
+    if (e.originalEvent && typeof e.originalEvent.button === 'number' && e.originalEvent.button !== 0) return;
+    beginGesture(containerPoint(e), lngLatOf(e));
+  });
+  map.on('mousemove', (e) => {
+    const point = containerPoint(e);
+    if (activeGesture) {
+      updateGesture(point, lngLatOf(e));
+      return;
+    }
+    map.getCanvas().style.cursor = pointInSelection(point) ? 'move' : 'crosshair';
+  });
+  map.on('mouseup', () => endGesture());
+  map.on('touchstart', (e) => beginGesture(containerPoint(e), lngLatOf(e)));
+  map.on('touchmove', (e) => {
+    if (!activeGesture) return;
+    if (typeof e.preventDefault === 'function') e.preventDefault();
+    updateGesture(containerPoint(e), lngLatOf(e));
+  });
+  map.on('touchend', () => endGesture());
+  // A release outside the canvas must still end the gesture.
+  window.addEventListener('mouseup', () => {
+    if (activeGesture && activeGesture.kind !== 'resize') endGesture();
+  });
+
+  if (preset800El) preset800El.addEventListener('click', () => applyPreset(800, 800));
+  if (preset2400El) preset2400El.addEventListener('click', () => applyPreset(2400, 2000));
+  if (sizeApplyEl) sizeApplyEl.addEventListener('click', applyCustomSize);
+  if (clearWindowEl) clearWindowEl.addEventListener('click', clearWindow);
 
   // A style/source failure before load would leave a blank surface forever:
   // show the card once. Post-load errors stay console-only so glyph or label
