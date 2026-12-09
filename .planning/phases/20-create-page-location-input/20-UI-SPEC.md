@@ -1,7 +1,8 @@
 ---
 phase: 20
 slug: create-page-location-input
-status: draft
+status: approved
+reviewed_at: "2026-12-09"
 shadcn_initialized: false
 preset: none
 created: 2026-12-09
