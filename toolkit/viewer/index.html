@@ -17,7 +17,10 @@
   }
   #map { position: absolute; inset: 0; }
   #map-pair { position: absolute; inset: 0; }
-  .map-pane { position: relative; min-width: 0; }
+  /* CR-01: #map is absolutely positioned against this pane, so the pane must
+     carry the height itself in BASE mode (compare off) or the map measures
+     0 px tall. In compare mode the grid on #map-pair stretches it anyway. */
+  .map-pane { position: relative; min-width: 0; height: 100%; }
   #map-compare { position: absolute; inset: 0; }
   .map-caption {
     position: absolute;

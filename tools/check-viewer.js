@@ -536,6 +536,38 @@ function extractMetresImpl(text) {
   }
 }
 
+// CR-01: #map is absolutely positioned, so its containing pane must establish
+// a height in BASE mode (compare off) or the map measures 0 px tall. Static
+// predicate over index.html's inline CSS: the base `.map-pane` rule must
+// declare an explicit height (or a stretching display), and #map-pair must
+// stay the absolute inset-0 height source. Browser measurement stays Phase 22.
+function mapPaneHeightProblems(htmlText) {
+  const problems = [];
+  const styleMatch = String(htmlText || '').match(/<style>([\s\S]*?)<\/style>/);
+  const css = styleMatch ? styleMatch[1] : '';
+  if (!css) return ['index.html must carry an inline <style> block'];
+  const baseRule = (selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const m = css.match(new RegExp('(?:^|\\n)\\s*' + escaped + '\\s*\\{([^}]*)\\}'));
+    return m ? m[1] : '';
+  };
+  const paneRule = baseRule('.map-pane');
+  if (!paneRule) {
+    problems.push('no base .map-pane rule');
+  } else {
+    const hasHeight = /(?:^|;)\s*height\s*:\s*(?!auto\b)[^;]+/.test(paneRule);
+    const stretches = /(?:^|;)\s*display\s*:\s*(?:grid|flex)\b/.test(paneRule);
+    if (!hasHeight && !stretches) {
+      problems.push('.map-pane must establish a non-zero height in base mode (an explicit height or a stretching display)');
+    }
+  }
+  const pairRule = baseRule('#map-pair');
+  if (!/position\s*:\s*absolute/.test(pairRule) || !/inset\s*:\s*0/.test(pairRule)) {
+    problems.push('#map-pair must stay position:absolute; inset:0 (the base-mode height source)');
+  }
+  return problems;
+}
+
 const MIRROR_LAT = 2.93;
 const MIRROR_REL_EPS = 1e-9;
 
@@ -757,6 +789,27 @@ async function main() {
         }
       }
       mark('metres-mirror-self-check', before);
+
+      // map-pane-height (CR-01): the real viewer HTML passes the static
+      // height predicate, and a copy with the pane height removed (the exact
+      // bug shape: an absolutely positioned #map inside a zero-height pane)
+      // must be caught.
+      before = failures.length;
+      let viewerHtmlForPane = '';
+      try { viewerHtmlForPane = fs.readFileSync(path.join(REPO, 'toolkit', 'viewer', 'index.html'), 'utf8'); } catch { viewerHtmlForPane = ''; }
+      expect(viewerHtmlForPane.length > 0, 'map-pane-height-self-check',
+        'toolkit/viewer/index.html must be readable');
+      const paneControl = mapPaneHeightProblems(viewerHtmlForPane);
+      expect(paneControl.length === 0, 'map-pane-height-self-check',
+        `control: the real viewer HTML must pass (got: ${paneControl.join('; ')})`);
+      const paneBug = viewerHtmlForPane.replace(
+        '.map-pane { position: relative; min-width: 0; height: 100%; }',
+        '.map-pane { position: relative; min-width: 0; }');
+      expect(paneBug !== viewerHtmlForPane, 'map-pane-height-self-check',
+        'the pane-height mutation must change the file text');
+      expect(mapPaneHeightProblems(paneBug).length > 0, 'map-pane-height-self-check',
+        'a .map-pane without a height must be caught (the CR-01 bug shape)');
+      mark('map-pane-height-self-check', before);
     } else {
       // fresh-pin-parity: active pin vs historical pin, road name masked.
       let before = failures.length;
@@ -1334,6 +1387,13 @@ async function main() {
         for (const problem of mirrorProblems(mirrorFn)) expect(false, 'metres-mirror', problem);
       }
       mark('metres-mirror', before);
+
+      // map-pane-height (CR-01): the absolutely positioned #map needs a pane
+      // with a real height in base mode (compare off); the static predicate
+      // catches the zero-height class, browser measurement stays Phase 22.
+      before = failures.length;
+      for (const problem of mapPaneHeightProblems(htmlText)) expect(false, 'map-pane-height', problem);
+      mark('map-pane-height', before);
 
       // zero-network-scan: first-party files only (vendor dist is pinned by
       // hash instead). One attribution-URL allowlist entry, inside the
