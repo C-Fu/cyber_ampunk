@@ -1,18 +1,22 @@
-// House check for the create page (Phase 20, plan 20-01): proves the create
-// page shell is served by the existing /__viewer/ mount with no serve change,
-// its first-party files stay inside the one-host rule (Nominatim plus the ODbL
-// attribution URL, nothing else), the pick-sans SDF bucket covers the
+// House check for the create page (Phase 20, plans 20-01/20-02): proves the
+// create page shell is served by the existing /__viewer/ mount with no serve
+// change, its first-party files stay inside the one-host rule (Nominatim plus
+// the ODbL attribution URL, nothing else), the pick-sans SDF bucket covers the
 // graticule label set while the viewer's system-sans bucket keeps its exact
-// subset, and the zero-network viewer scan is still scoped to exactly its two
-// files (never swept into this page's scan). Forbidden tokens are assembled
-// from fragments so this file itself never carries the plain literals it
-// hunts for (Pitfall 7, matching tools/check-viewer.js).
+// subset, the zero-network viewer scan is still scoped to exactly its two
+// files (never swept into this page's scan), the page's mirrored bbox math
+// agrees numerically with toolkit/lib/geo/project.js, the readout copy and
+// its commit-only live region hold, and the selection layer keeps its
+// style-declared sources, gesture constants and duration-0 camera moves.
+// Forbidden tokens are assembled from fragments so this file itself never
+// carries the plain literals it hunts for (Pitfall 7, matching
+// tools/check-viewer.js).
 // Usage: node tools/check-create-ui.js [--self-check]
 //   --self-check runs fixtures through the SAME scan helpers as the default
 //   run: a clean control must pass, and each injected violation (hosted-CDN
 //   URL, key token, elevation token, protocol-relative src, DOM sink, a
-//   second Nominatim host, a second copyright URL, an external fetch URL)
-//   must be detected.
+//   second Nominatim host, a second copyright URL, an external fetch URL,
+//   plus one mutated bbox mirror per marker) must be detected.
 // Exit codes: 0 pass, 1 a check failed, 2 harness error.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -24,6 +28,9 @@ const SELF_CHECK = process.argv.includes('--self-check');
 
 const REPO = path.resolve(__dirname, '..');
 const CREATE_FILES = ['toolkit/viewer/create.html', 'toolkit/viewer/create.js', 'toolkit/viewer/create.css'];
+const projectGeo = require('../toolkit/lib/geo/project.js');
+const MIRROR_LAT = 2.93;
+const MIRROR_LON = 101.68;
 
 // The only two external references the create page may ever carry. This plan
 // expects zero Nominatim occurrences (search lands in 20-03); 20-03 tightens
@@ -186,6 +193,105 @@ function decodeGlyphIds(buf) {
   return ids;
 }
 
+// --- bbox-math mirror (extract-and-eval, never import the page file) --------
+// The create page cannot require the CJS projection module, so create.js
+// carries a mirrored copy of the pure bbox functions. This check extracts the
+// function SOURCE text by regex and evals that source in isolation - the page
+// file itself is never imported or executed in Node (check-viewer's
+// honestyPct pattern).
+const BBOX_FUNCTIONS = ['metresPerDegree', 'bboxFromSelection', 'squareSpan', 'clampSize', 'displayBbox'];
+
+function extractFunction(text, name) {
+  const m = text.match(new RegExp('function\\s+' + name + '\\s*\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n\\}'));
+  return m ? m[0] : null;
+}
+
+function extractConst(text, name) {
+  const m = text.match(new RegExp('const\\s+' + name + '\\s*=\\s*[^;]+;'));
+  return m ? m[0] : null;
+}
+
+function extractBboxImpl(text) {
+  const pieces = [
+    extractConst(text, 'EARTH_R'),
+    extractConst(text, 'MIN_SIZE_M'),
+    extractConst(text, 'MAX_SIZE_M'),
+  ];
+  for (const name of BBOX_FUNCTIONS) pieces.push(extractFunction(text, name));
+  if (pieces.some((piece) => piece === null)) return null;
+  try {
+    return new Function(pieces.join('\n') +
+      '; return { metresPerDegree, bboxFromSelection, squareSpan, clampSize, displayBbox };')();
+  } catch {
+    return null;
+  }
+}
+
+function relativeDiff(a, b) {
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return Infinity;
+  return Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b), 1e-12);
+}
+
+function boxMatches(a, b, tolerance) {
+  if (!a || !b) return false;
+  return ['west', 'south', 'east', 'north'].every((edge) => relativeDiff(a[edge], b[edge]) <= tolerance);
+}
+
+// Every expectation is computed independently from toolkit/lib/geo/project.js
+// - never from create.js - so a mirrored formula cannot agree with itself.
+function bboxMathFailures(impl, sourceText) {
+  const problems = [];
+  const add = (message) => problems.push(message);
+  if (!impl) {
+    add('mirror implementation is not extractable from create.js');
+    return problems;
+  }
+  const reference = projectGeo.metresPerDegree(MIRROR_LAT);
+  const mirror = impl.metresPerDegree(MIRROR_LAT);
+  if (!mirror || relativeDiff(mirror.lat, reference.lat) > 1e-9 || relativeDiff(mirror.lon, reference.lon) > 1e-9) {
+    add('metresPerDegree must equal project.js at lat 2.93 on both axes (relative 1e-9)');
+  }
+  const m = projectGeo.metresPerDegree(MIRROR_LAT);
+  const expected = {
+    west: MIRROR_LON - (2400 / 2) / m.lon,
+    east: MIRROR_LON + (2400 / 2) / m.lon,
+    south: MIRROR_LAT - (2000 / 2) / m.lat,
+    north: MIRROR_LAT + (2000 / 2) / m.lat,
+  };
+  const box = impl.bboxFromSelection({ lat: MIRROR_LAT, lon: MIRROR_LON, w: 2400, h: 2000 });
+  if (!boxMatches(box, expected, 1e-12)) add('bboxFromSelection must match the metres-per-degree formula (1e-12 per edge)');
+  const swapped = impl.bboxFromSelection({ lat: MIRROR_LON, lon: MIRROR_LAT, w: 2400, h: 2000 });
+  if (boxMatches(swapped, expected, 1e-12)) add('swapped lat/lon must NOT produce the expected box (lat/lon-order marker)');
+  const degreesOnly = {
+    west: MIRROR_LON - 2400 / 2,
+    east: MIRROR_LON + 2400 / 2,
+    south: MIRROR_LAT - 2000 / 2,
+    north: MIRROR_LAT + 2000 / 2,
+  };
+  if (boxMatches(box, degreesOnly, 1e-12)) add('bbox must not equal a degrees-only box (degrees-vs-metres marker)');
+  if (impl.squareSpan(2400, 2000) !== 2400 || impl.squareSpan(700, 4000) !== 4000) {
+    add('squareSpan must be max(w, h) (square-bounds marker)');
+  }
+  for (const [input, want] of [[399, 400], [4001, 4000], [400, 400], [4000, 4000], [0, 400], [123456, 4000]]) {
+    if (impl.clampSize(input) !== want) add(`clampSize(${input}) must be ${want} (got ${impl.clampSize(input)})`);
+  }
+  // Antimeridian fixture (UC-12 resolution: clamp edges, no wrap) and the
+  // Mercator latitude display clamp; displayBbox must never mutate its input.
+  const antiBox = impl.bboxFromSelection({ lat: 0, lon: 179.99, w: 2400, h: 2400 });
+  const antiDisplay = impl.displayBbox(antiBox);
+  if (antiDisplay.east !== 180) add('displayBbox must clamp an east edge past 180 to exactly 180 (antimeridian fixture)');
+  if (antiDisplay.west !== antiBox.west) add('displayBbox must not move a west edge that is already inside the limit');
+  const polarInput = { west: 10, south: 84.9, east: 11, north: 85.5 };
+  const polarDisplay = impl.displayBbox(polarInput);
+  if (polarDisplay.north !== 85.05112878) add('displayBbox must clamp a north edge past the Mercator limit to exactly 85.05112878');
+  if (polarInput.north !== 85.5) add('displayBbox must not mutate its input box');
+  if (typeof sourceText === 'string') {
+    const src = extractFunction(sourceText, 'bboxFromSelection');
+    if (!src || /\bsourceBbox\b/.test(src)) add('bboxFromSelection source must not reference sourceBbox');
+  }
+  return problems;
+}
+
 function freePort() {
   return new Promise((resolve, reject) => {
     const srv = http.createServer();
@@ -261,6 +367,50 @@ async function main() {
       expect(scanCreateText(externalFetchFixture).length > 0, 'network-allowlist-self-check',
         'external fetch URL fixture must be detected by scheme accounting');
       mark('network-allowlist-self-check', before);
+
+      // bbox-math-self-check: the SAME bboxMathFailures helper must detect one
+      // mutation per marker while the clean extracted mirror passes.
+      before = failures.length;
+      let createTextForFixtures = '';
+      try { createTextForFixtures = fs.readFileSync(path.join(REPO, 'toolkit/viewer/create.js'), 'utf8'); } catch { createTextForFixtures = ''; }
+      const baseImpl = extractBboxImpl(createTextForFixtures);
+      expect(baseImpl !== null, 'bbox-math-self-check',
+        'the clean mirror must extract from create.js before fixtures can run');
+      if (baseImpl !== null) {
+        const cleanProblems = bboxMathFailures(baseImpl);
+        expect(cleanProblems.length === 0, 'bbox-math-self-check',
+          `clean control must pass (got: ${cleanProblems.join('; ')})`);
+        const mutants = [
+          {
+            name: 'swapped-axes wrapper',
+            impl: { ...baseImpl, bboxFromSelection: (s) => baseImpl.bboxFromSelection({ lat: s.lon, lon: s.lat, w: s.w, h: s.h }) },
+          },
+          {
+            name: 'degrees-only bbox',
+            impl: { ...baseImpl, bboxFromSelection: ({ lat, lon, w, h }) => ({ west: lon - w / 2, east: lon + w / 2, south: lat - h / 2, north: lat + h / 2 }) },
+          },
+          {
+            name: 'squareSpan returning w',
+            impl: { ...baseImpl, squareSpan: (w) => w },
+          },
+          {
+            name: 'no-clamp clampSize',
+            impl: { ...baseImpl, clampSize: (v) => Math.round(v) },
+          },
+          {
+            name: 'metresPerDegree perturbed by 1e-8 relative',
+            impl: {
+              ...baseImpl,
+              metresPerDegree: (lat) => { const m = baseImpl.metresPerDegree(lat); return { lat: m.lat, lon: m.lon * (1 + 1e-8) }; },
+            },
+          },
+        ];
+        for (const mutant of mutants) {
+          expect(bboxMathFailures(mutant.impl).length > 0, 'bbox-math-self-check',
+            `${mutant.name} fixture must be detected`);
+        }
+      }
+      mark('bbox-math-self-check', before);
     } else {
       // viewer-scope: check-viewer must still read exactly its two files and
       // never the create page (PITFALLS P-note: no sweep into the viewer scan).
@@ -381,6 +531,80 @@ async function main() {
         await closeServer(serverToClose);
       }
       mark('serve-fetch', before);
+
+      // bbox-math: the page's mirrored metres math must agree with
+      // toolkit/lib/geo/project.js (extracted source evaled in isolation,
+      // with one negative fixture per marker).
+      before = failures.length;
+      const createJsText = texts['toolkit/viewer/create.js'] || '';
+      const bboxImpl = extractBboxImpl(createJsText);
+      expect(bboxImpl !== null, 'bbox-math',
+        'the five pure mirror functions plus the Earth/size constants must be extractable from create.js');
+      if (bboxImpl !== null) {
+        for (const problem of bboxMathFailures(bboxImpl, createJsText)) expect(false, 'bbox-math', problem);
+      }
+      mark('bbox-math', before);
+
+      // readout: the exact copy contract and the commit-only live region.
+      before = failures.length;
+      const createHtmlText = texts['toolkit/viewer/create.html'] || '';
+      for (const fragment of [
+        'Location: ',
+        'No location selected yet. Search a place, type coordinates, or click the map.',
+        'Window: ',
+        'Texture bounds: ',
+        '(square)',
+        'The texture is square and matches the window.',
+        'The texture is square: both axes use max(W, H) = ',
+      ]) {
+        expect(createJsText.includes(fragment), 'readout',
+          `create.js must carry the readout copy ${JSON.stringify(fragment)}`);
+      }
+      expect(/id="readout-window"[^>]*aria-live="polite"/.test(createHtmlText), 'readout',
+        '#readout-window must be a polite live region in create.html');
+      expect(countOccurrences(createJsText, 'renderReadout(') === 2, 'readout',
+        'renderReadout must be declared once and called once (from commitSelection only)');
+      mark('readout', before);
+
+      // selection-tokens: the 20-02 constants and cursors, style-declared
+      // sources (nothing is created or removed after load), commit-only URL
+      // writes and duration-0 camera moves.
+      before = failures.length;
+      const createCssText = texts['toolkit/viewer/create.css'] || '';
+      const pageText = createJsText + '\n' + createCssText;
+      for (const token of ['DRAG_THRESHOLD_PX = 4', 'MIN_DRAW_M = 50', 'dragPan.disable()', 'dragPan.enable()',
+        'nwse-resize', 'nesw-resize', 'ns-resize', 'ew-resize', 'crosshair', "'move'"]) {
+        expect(pageText.includes(token), 'selection-tokens', `missing selection token ${token}`);
+      }
+      for (const h of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) {
+        expect(pageText.includes(`handle--${h}`), 'selection-tokens', `missing handle class handle--${h}`);
+      }
+      expect(!/addSource\(|removeSource\(|removeLayer\(/.test(createJsText), 'selection-tokens',
+        'sources and layers are style-declared once - no re-creation call may exist');
+      for (const id of ['graticule', 'selection', 'square']) {
+        expect(createJsText.includes(`getSource('${id}')`), 'selection-tokens',
+          `map.getSource('${id}') must drive the in-place updates`);
+      }
+      expect(createJsText.includes('history.replaceState'), 'selection-tokens',
+        'URL sync must use history.replaceState');
+      expect(createJsText.includes('location.hash'), 'selection-tokens',
+        'URL sync must carry location.hash through');
+      expect(!/location\.hash\s*=/.test(createJsText), 'selection-tokens',
+        'the hash must never be written');
+      expect(!/flyTo\(|easeTo\(|panTo\(/.test(createJsText), 'selection-tokens',
+        'no animated camera call may exist');
+      expect(!/map\.on\(\s*'move'\s*,/.test(createJsText), 'selection-tokens',
+        "no per-frame map.on('move') listener may exist");
+      expect(/fitBounds\(/.test(createJsText), 'selection-tokens',
+        'a restored selection must fit the camera with fitBounds');
+      for (const call of createJsText.matchAll(/(?:fitBounds|jumpTo)\(/g)) {
+        const rest = createJsText.slice(call.index);
+        const end = rest.indexOf(');');
+        const stmt = end === -1 ? rest.slice(0, 300) : rest.slice(0, end);
+        expect(/duration:\s*0/.test(stmt), 'selection-tokens',
+          `every fitBounds/jumpTo option block must carry duration: 0 (${stmt.slice(0, 60)})`);
+      }
+      mark('selection-tokens', before);
     }
   } finally {
     if (scratchRoot) fs.rmSync(scratchRoot, { recursive: true, force: true });
