@@ -22,9 +22,13 @@ const SIDECAR = path.join(REPO, 'mods/putrajaya_test/overlay/generation-record.j
 const ANNOUNCE = '#pt-still-probe';
 // Oblique QA pose over the lake-facing side of the Putra Mosque core: high enough
 // to read the road network, angled to show the water edge and the street grid.
-const POSE = { from: [-450, 200, 420], look: [-80, 0, -60] };
+const POSE_DEFAULT = { from: [-450, 200, 420], look: [-80, 0, -60] };
+const tri = (v, d) => { if (!v) return d; const p = v.split(',').map(Number); if (p.length !== 3 || p.some((n) => !Number.isFinite(n))) throw new Error('pose must be x,y,z'); return p; };
+const POSE = { from: tri(argValue('--from', null), POSE_DEFAULT.from), look: tri(argValue('--look', null), POSE_DEFAULT.look) };
 
 function argValue(flag, dflt) {
+  const eq = process.argv.find((a) => a.startsWith(flag + '='));
+  if (eq) return eq.slice(flag.length + 1);
   const i = process.argv.indexOf(flag);
   if (i < 0) return dflt;
   const v = process.argv[i + 1];
