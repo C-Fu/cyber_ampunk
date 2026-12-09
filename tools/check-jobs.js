@@ -56,6 +56,8 @@
 //   failedKeepsDirs    - a failed verb keeps its world dir, stage and exit code.
 //   spawnErrorSurfaced - an async spawn 'error' (no close, no exit code) is
 //                        reported in the job error, not as "no exit code".
+//   cancelGenerationRecord - a cancelled generation restores the pre-job
+//                        overlay/generation-record.json bytes (or removes it).
 //   logRingCap         - 200 long stderr lines stay within 50 lines / 8192 bytes.
 //   crossChunkLines    - lines split across chunks (incl. a multibyte char and
 //                        CRLF) are complete, without \r or U+FFFD.
@@ -1087,6 +1089,47 @@ async function spawnErrorSection() {
   });
 }
 
+// ---- fixture: cancel reconciles generation-record.json ------------------
+// The generate verb writes overlay/generation-record.json; a cancel removes
+// the world, so the sidecar must be restored to its pre-job bytes (or be
+// absent again) - never advertise a world that no longer exists (IN-04).
+async function cancelGenerationRecordSection() {
+  return withSandbox(async (sandbox) => {
+    const recordPath = path.join(sandbox, 'mods', 'creation', 'overlay', 'generation-record.json');
+    fs.mkdirSync(path.dirname(recordPath), { recursive: true });
+    const previous = Buffer.from('{"world":"previous"}\n');
+    fs.writeFileSync(recordPath, previous);
+    const spawnFn = makeSpawn(() => fakeChild((child, finish) => {
+      // The generate stage writes its sidecar, then hangs until killed.
+      fs.writeFileSync(recordPath, '{"world":"metro"}\n');
+      child.kill = () => { setTimeout(() => finish(1), 20); };
+    }));
+    return withManager(sandbox, spawnFn, async (mgr) => {
+      const problems = [];
+      const sub = await call(mgr, submitBody('metro', SANDBOX_PIN));
+      await waitForState(mgr, sub.json.id, ['running'], 10000);
+      const cancelRes = await call(mgr, { method: 'POST', path: `/__jobs/${sub.json.id}/cancel` });
+      const terminal = await waitForState(mgr, sub.json.id, ['cancelled'], 10000);
+      const after = fs.existsSync(recordPath) ? fs.readFileSync(recordPath) : null;
+      if (cancelRes.status !== 202) problems.push(`cancel → ${cancelRes.status}`);
+      if (!terminal) problems.push('job never reached cancelled');
+      if (!after || !after.equals(previous)) problems.push(`generation-record.json ${after ? JSON.stringify(after.toString()) : 'missing'} (expected the pre-job bytes)`);
+
+      // No pre-existing record: a cancelled generation must leave none behind.
+      fs.rmSync(recordPath, { force: true });
+      const sub2 = await call(mgr, submitBody('ampang', SANDBOX_PIN));
+      await waitForState(mgr, sub2.json.id, ['running'], 10000);
+      await call(mgr, { method: 'POST', path: `/__jobs/${sub2.json.id}/cancel` });
+      const terminal2 = await waitForState(mgr, sub2.json.id, ['cancelled'], 10000);
+      if (!terminal2) problems.push('second job never reached cancelled');
+      if (fs.existsSync(recordPath)) problems.push('generation-record.json survived a cancel with no pre-existing record');
+
+      return section('cancelGenerationRecord', problems.length === 0,
+        problems.length ? problems.join('; ') : 'cancelled generation restored / removed the generation-record.json sidecar');
+    });
+  });
+}
+
 // ---- fixture: log ring bounds -------------------------------------------
 async function logRingCapSection() {
   return withSandbox(async (sandbox) => {
@@ -1225,6 +1268,7 @@ async function lifecycleSections() {
     ['cancelTerminal', cancelTerminalSection],
     ['failedKeepsDirs', failedKeepsDirsSection],
     ['spawnErrorSurfaced', spawnErrorSection],
+    ['cancelGenerationRecord', cancelGenerationRecordSection],
     ['logRingCap', logRingCapSection],
     ['crossChunkLines', crossChunkLinesSection],
     ['shutdownKills', shutdownKillsSection],

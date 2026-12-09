@@ -537,6 +537,27 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
     }
   }
 
+  // The generate-world verb also writes overlay/generation-record.json (inside
+  // the creation root, outside the per-job subtrees). A cancel removes the
+  // world, so the sidecar must go back to its pre-job bytes (or disappear) -
+  // otherwise the root advertises a finished generation for a world that no
+  // longer exists (IN-04). Snapshot at job start, reconciled in settleCancelled.
+  const generationRecordPath = () => path.join(creationRoot, 'overlay', 'generation-record.json');
+
+  function snapshotGenerationRecord() {
+    try { return fs.readFileSync(generationRecordPath()); } catch { return null; }
+  }
+
+  function restoreGenerationRecord(before) {
+    const p = generationRecordPath();
+    try {
+      if (before === null) { fs.rmSync(p, { force: true }); return; }
+      const tmp = `${p}.tmp-${process.pid}`;
+      fs.writeFileSync(tmp, before);
+      fs.renameSync(tmp, p);
+    } catch { /* locked: leave evidence */ }
+  }
+
   function removeWorldArtifacts(job) {
     const parent = path.dirname(job.dirs.worldDir);
     const base = job.world;
@@ -556,6 +577,7 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
     job.state = 'cancelled';
     job.endedAt = job.endedAt || Date.now();
     removeWorldArtifacts(job);
+    restoreGenerationRecord(job.recordBefore);
     if (job.bakeRan && job.extractBefore) {
       restorePointerIfDangling(job.dirs.extractRoot, job.extractBefore);
       removeExtractEntriesNotIn(job.dirs.extractRoot, job.extractBefore);
@@ -666,8 +688,10 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
   async function runJob(job) {
     job.state = 'running';
     job.startedAt = Date.now();
-    // Cancel snapshot BEFORE any stage: pointer bytes + extract entry listing.
+    // Cancel snapshot BEFORE any stage: pointer bytes + extract entry listing
+    // (and the generation-record sidecar the generate verb overwrites).
     job.extractBefore = snapshotExtract(job.dirs.extractRoot);
+    job.recordBefore = snapshotGenerationRecord();
     job.bakeRan = false;
     setStage(job, 'validate');
     const cancelError = () => { const e = new Error('job cancelled'); e.cancelled = true; return e; };
@@ -867,7 +891,11 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
     });
     if (tooLarge) {
       sendJson(res, 413, { ok: false, error: `body exceeds ${MAX_BODY_BYTES} bytes` });
-      req.destroy();
+      // req.destroy() tears down the socket shared with the response: destroy
+      // only after the 413 has been flushed, or the client may see a reset
+      // instead of the pinned 413 (IN-03).
+      if (res.writableFinished) req.destroy();
+      else res.once('finish', () => req.destroy());
       return;
     }
     let parsed;
