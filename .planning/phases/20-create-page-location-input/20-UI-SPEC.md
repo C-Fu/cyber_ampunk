@@ -294,7 +294,7 @@ Statements the planner can lift into the plan. Status key: **resolved-explicit**
 | UC-6 | During a draw the rectangle shows a 50 m per-axis minimum, but the committed window is clamped to 400–4000 m around the drawn centre. | backstop — {commit-time clamp semantics, verification: backstop} |
 | UC-7 | At the 400 m minimum window and high zoom the 24px handle hit areas can overlap; corner handles win (rendered later in DOM). Resizing stays possible via the numeric inputs regardless. | backstop |
 | UC-8 | Graticule spacing follows the locked ladder/≥120px rule; labels format with spacing-matched decimals and N/S/E/W suffixes; regeneration only on `moveend`/`zoomend`. | backstop |
-| UC-9 | The Nominatim `email` parameter value is not defined anywhere in the repo. `create.js` must read one `CONTACT_EMAIL` constant; the plan must obtain the value from the user (or omit the param and rely on UA/Referer) rather than inventing an address. | unresolved |
+| UC-9 | RESOLVED 2026-12-09: `CONTACT_EMAIL = 'adri.mcmc@gmail.com'` (user-provided). `create.js` reads the one constant; the param is always sent. | resolved |
 | UC-10 | URL state is written on commit only; partial/invalid params are ignored silently on load; size defaults to 800×800. | backstop |
 | UC-11 | Latitude input accepts −90..90 (locked), but Web Mercator cannot display beyond ±85.0511: the map clamps the camera/rect display while the selection keeps the entered centre and the metres math stays valid. Display clamp, not a data error. | backstop |
 | UC-12 | A window whose longitude span crosses the antimeridian has no defined wrap behaviour yet (bbox values are not wrapped; the rectangle may render incorrectly near ±180). | unresolved |
