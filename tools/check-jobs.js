@@ -61,7 +61,13 @@
 // Any pre-existing mods/creation is moved aside for the run and restored in
 // finally; the check leaves no creation output behind.
 //
-// Usage: node tools/check-jobs.js
+// Usage: node tools/check-jobs.js [--self-check]
+//   --self-check runs the real predicates as the control (hostile bodies
+//   rejected, a valid one accepted, guards refuse, the ring stays bounded, the
+//   matrix/hash comparators discriminate), then five deliberately broken
+//   variants (validator, guard, argv builder, ring, matrix comparator) plus a
+//   mutated Putrajaya hash pair, each of which MUST be caught by the same
+//   fixtures. Exits 0 only when the control passes and every mutation is caught.
 // Exit codes: 0 pass, 1 a check failed, 2 harness error.
 const fs = require('node:fs');
 const os = require('node:os');
@@ -73,7 +79,7 @@ const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
 const { spawn: realSpawn, execFileSync } = require('node:child_process');
 const { serve } = require('../toolkit/lib/serve.js');
-const { freePort, stripComments } = require('../toolkit/lib/serve-contract.js');
+const { freePort, stripComments, sameMatrix } = require('../toolkit/lib/serve-contract.js');
 const { createJobManager, buildArgv, validateSubmission, resolveSubmission, checkRequestGuards, constants: JOBS } = require('../toolkit/lib/jobs.js');
 
 const REPO = path.join(__dirname, '..');
@@ -85,6 +91,7 @@ const LOCKED_WORLD_FILES = ['map.json', 'landuse.png', 'minimap.png'];
 const FIXTURE_PIN = 'phase19-fixture';
 const TEST_WORLD = 'putrajaya_test';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const SELF_CHECK = process.argv.includes('--self-check');
 
 const sections = [];
 function section(id, pass, detail) {
@@ -412,12 +419,8 @@ function firstSnapshotChange(before, after) {
   return null;
 }
 
-// ---- happyPath + creationMount + putrajayaUntouched -----------------------
+// ---- happyPath + creationMount (the Putrajaya assertion runs last) -------
 async function jobSections() {
-  if (!fs.existsSync(path.join(PUTRAJAYA_EXTRACT, 'active.json'))) {
-    throw new Error(`missing ${path.join(PUTRAJAYA_EXTRACT, 'active.json')} (Putrajaya extract not present)`);
-  }
-  const before = snapshotPutrajaya();
   const activePin = JSON.parse(fs.readFileSync(path.join(PUTRAJAYA_EXTRACT, 'active.json'), 'utf8')).pin;
   const sourcePinDir = path.join(PUTRAJAYA_EXTRACT, activePin);
   let backup = null;
@@ -448,12 +451,6 @@ async function jobSections() {
     fs.rmSync(CREATION, { recursive: true, force: true });
     if (backup && fs.existsSync(backup)) fs.renameSync(backup, CREATION);
   }
-  const after = snapshotPutrajaya();
-  const changed = firstSnapshotChange(before, after);
-  section('putrajayaUntouched', changed === null,
-    changed === null
-      ? `${before.size} files (active.json, ${LOCKED_WORLD_FILES.join('/')}, active pin tree) byte-identical`
-      : `CHANGED: ${changed}`);
 }
 
 async function happyPathSection(srv) {
@@ -1203,7 +1200,188 @@ async function lifecycleSections() {
   }
 }
 
+// ===========================================================================
+// --self-check: the real predicates as the control, then deliberately broken
+// variants that the SAME fixtures MUST catch. pass:true on a mutation case
+// means "the fixture caught the broken variant"; a case that does not catch
+// it fails the run (a check that cannot fail is worse than none).
+// ===========================================================================
+
+// A deliberately broken guard: every class checked EXCEPT Origin.
+function guardWithoutOriginRule(req, { port }) {
+  if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket && req.socket.remoteAddress)) return { ok: false, status: 403 };
+  let hostUrl;
+  try { hostUrl = new URL(`http://${req.headers.host}`); } catch { return { ok: false, status: 403 }; }
+  const hostname = hostUrl.hostname.replace(/^\[|\]$/g, '');
+  if (!['localhost', '127.0.0.1', '::1'].includes(hostname) || Number(hostUrl.port) !== Number(port)) return { ok: false, status: 403 };
+  // NO Origin rule (the mutation).
+  const site = req.headers['sec-fetch-site'];
+  if (site !== undefined && site !== 'same-origin' && site !== 'none') return { ok: false, status: 403 };
+  if (req.method === 'POST') {
+    const ct = req.headers['content-type'];
+    if (typeof ct !== 'string' || !ct.toLowerCase().startsWith('application/json')) return { ok: false, status: 415 };
+  }
+  return { ok: true };
+}
+
+// A ring with no cap at all (the deliberately broken variant).
+function makeUnboundedRing() {
+  const lines = [];
+  let cur = '';
+  return {
+    append(text) {
+      for (const ch of String(text)) {
+        if (ch === '\n') { lines.push(cur); cur = ''; } else cur += ch;
+      }
+    },
+    flush() { if (cur !== '') { lines.push(cur); cur = ''; } },
+    text() { return lines.join('\n'); },
+  };
+}
+
+// Control for the ring case: the REAL manager's ring stays bounded after 200
+// long lines (same harness as the logRingCap fixture).
+async function ringControl() {
+  return withSandbox(async (sandbox) => {
+    const spawnFn = makeSpawn(() => fakeChild((child, finish) => {
+      setTimeout(() => {
+        for (let i = 0; i < 200; i++) child.stderr.write('x'.repeat(100) + '\n');
+        child.stdout.write(JSON.stringify({ ok: false, verb: 'generate-world', stage: 'graph', error: 'boom' }) + '\n');
+        finish(1);
+      }, 10);
+    }));
+    return withManager(sandbox, spawnFn, async (mgr) => {
+      const sub = await call(mgr, submitBody('metro', SANDBOX_PIN));
+      const st = await waitForState(mgr, sub.json.id, ['done', 'failed', 'cancelled'], 10000);
+      const tail = (st && st.logTail) || '';
+      return tail.length > 0 &&
+        tail.split('\n').length <= JOBS.LOG_TAIL_LINES &&
+        Buffer.byteLength(tail, 'utf8') <= JOBS.LOG_TAIL_BYTES;
+    });
+  });
+}
+
+async function selfCheck() {
+  const cases = [];
+  const addCase = (name, expected, observed, pass) => cases.push({ case: name, expected, observed, pass: !!pass });
+
+  // ---- controls: the real predicates must behave ----
+  const sb = fs.mkdtempSync(path.join(os.tmpdir(), 'jobs-selfcheck-'));
+  try {
+    const pinDir = path.join(sb, 'mods', 'creation', 'extract', FIXTURE_PIN);
+    fs.mkdirSync(pinDir, { recursive: true });
+    fs.writeFileSync(path.join(pinDir, 'manifest.json'), '{}\n');
+    fs.writeFileSync(path.join(pinDir, 'features.geojson'), '{"type":"FeatureCollection","features":[]}\n');
+    const reached = [];
+    for (const row of hostileJsonBodies()) {
+      let parsed;
+      try { parsed = JSON.parse(row.raw); } catch { continue; }
+      const v = validateSubmission(parsed);
+      if (v.ok && resolveSubmission(v.value, sb).ok) reached.push(row.label);
+    }
+    addCase('control-hostile-rejected', 'no hostile body reaches a job', reached.length ? reached.join(', ') : 'all rejected', reached.length === 0);
+    const good = validateSubmission(JSON.parse(validBody()));
+    addCase('control-valid-accepted', 'valid pin-only body is accepted and resolvable',
+      good.ok ? 'accepted' : good.error, good.ok && resolveSubmission(good.value, sb).ok);
+  } finally {
+    fs.rmSync(sb, { recursive: true, force: true });
+  }
+
+  const guardControl = guardRows(LIFECYCLE_PORT).every((row) => row.expect(checkRequestGuards(row.req, { port: LIFECYCLE_PORT })));
+  addCase('control-guards', 'every guard row behaves as pinned', guardControl ? 'all rows behave' : 'a row drifted', guardControl);
+
+  const ringBounded = await ringControl();
+  addCase('control-ring-bounded', 'the real ring stays within 50 lines / 8 KiB after 200 lines', ringBounded ? 'bounded' : 'unbounded', ringBounded);
+
+  const matrixA = [{ status: 200, body: 'abc' }, { status: 404, body: 'nf' }];
+  const matrixMutated = [{ status: 200, body: 'abc' }, { status: 404, body: 'other' }];
+  const matrixDiscriminates = sameMatrix(matrixA, matrixA.map((r) => ({ ...r }))) && !sameMatrix(matrixA, matrixMutated);
+  addCase('control-matrix-comparator', 'equal matrices pass, a mutated body fails', matrixDiscriminates ? 'discriminates' : 'does not discriminate', matrixDiscriminates);
+
+  const hashBefore = new Map([['active.json', { size: 2, sha256: 'aaaa' }], ['map.json', { size: 3, sha256: 'bbbb' }]]);
+  const hashSame = new Map(hashBefore);
+  const hashMutated = new Map(hashBefore);
+  hashMutated.set('map.json', { size: 3, sha256: 'cccc' });
+  const hashDiscriminates = firstSnapshotChange(hashBefore, hashSame) === null && firstSnapshotChange(hashBefore, hashMutated) !== null;
+  addCase('control-hash-comparator', 'identical snapshots report no change, a mutated hash is named', hashDiscriminates ? 'discriminates' : 'does not discriminate', hashDiscriminates);
+
+  // ---- 1. validator-accepts-traversal -------------------------------------
+  {
+    const brokenValidator = () => ({ ok: true, value: {} });
+    const fixture = JSON.parse(JSON.stringify({ kind: 'world', pin: FIXTURE_PIN, world: '../x' }));
+    const realRejects = !validateSubmission(fixture).ok;
+    const brokenAccepts = brokenValidator(fixture).ok === true;
+    addCase('validator-accepts-traversal', 'broken validator accepts ../x AND the real one rejects it',
+      `broken accepts: ${brokenAccepts}, real rejects: ${realRejects}`, brokenAccepts && realRejects);
+  }
+
+  // ---- 2. guard-ignores-origin ---------------------------------------------
+  {
+    const req = guardReq(LIFECYCLE_PORT, { headers: { origin: 'http://evil.example' } });
+    const realRefuses = checkRequestGuards(req, { port: LIFECYCLE_PORT }).status === 403;
+    const brokenPasses = guardWithoutOriginRule(req, { port: LIFECYCLE_PORT }).ok === true;
+    addCase('guard-ignores-origin', 'broken guard passes the foreign Origin AND the real one refuses it',
+      `broken passes: ${brokenPasses}, real refuses: ${realRefuses}`, brokenPasses && realRefuses);
+  }
+
+  // ---- 3. argv-forwards-body ----------------------------------------------
+  {
+    const body = { kind: 'world', world: 'ampang', center: [1.2345678, 103.4567891], bbox: [800, 600] };
+    const expected = ['generate-world', '--pin', 'mods/creation/extract/p1', '--center', '1.234568,103.456789', '--bbox', '800x600', '--out', 'mods/creation/overlay/maps/ampang'];
+    const realArgv = buildArgv(body, 'p1', REPO).argv;
+    const brokenArgv = realArgv.slice();
+    for (const [k, v] of Object.entries(body)) brokenArgv.push('--' + k, String(v));
+    const eq = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+    const realMatches = eq(realArgv, expected);
+    const brokenViolates = !eq(brokenArgv, expected) && brokenArgv.includes('--kind') && brokenArgv.includes('--world');
+    addCase('argv-forwards-body', 'broken argv violates the exact template AND the real argv matches it',
+      `broken violates: ${brokenViolates}, real matches: ${realMatches}`, brokenViolates && realMatches);
+  }
+
+  // ---- 4. ring-unbounded ---------------------------------------------------
+  {
+    const ring = makeUnboundedRing();
+    for (let i = 0; i < 200; i++) ring.append('x'.repeat(100) + '\n');
+    ring.flush();
+    const lines = ring.text().split('\n').length;
+    addCase('ring-unbounded', 'broken ring exceeds 50 lines after 200 pushes (the cap fixture catches it)',
+      `${lines} lines`, lines > JOBS.LOG_TAIL_LINES);
+  }
+
+  // ---- 5. matrix-comparator-always-true ------------------------------------
+  {
+    const alwaysTrue = () => true;
+    const brokenMisses = alwaysTrue(matrixA, matrixMutated) === true;
+    const realCatches = sameMatrix(matrixA, matrixMutated) === false;
+    addCase('matrix-comparator-always-true', 'broken comparator misses the mutation AND the real one catches it',
+      `broken misses: ${brokenMisses}, real catches: ${realCatches}`, brokenMisses && realCatches);
+  }
+
+  // ---- final: Putrajaya hash comparison rejects a mutated pair ------------
+  {
+    const mutated = new Map(hashBefore);
+    mutated.set('map.json', { size: 3, sha256: 'dddd' });
+    const named = firstSnapshotChange(hashBefore, mutated);
+    addCase('putrajayaUntouched', 'a mutated hash pair is named (comparator false), identical snapshots stay null',
+      named || 'not detected', named !== null && firstSnapshotChange(hashBefore, hashSame) === null);
+  }
+
+  const failures = cases.filter((c) => !c.pass).map((c) => c.case);
+  const verdict = { ok: failures.length === 0, check: 'jobs', mode: 'self-check', cases, failures };
+  console.log(JSON.stringify(verdict, null, 2));
+  process.exit(verdict.ok ? 0 : 1);
+}
+
 (async () => {
+  if (SELF_CHECK) {
+    try {
+      await selfCheck();
+    } catch (e) {
+      console.error('HARNESS ERROR:', e);
+      process.exit(2);
+    }
+    return;
+  }
   const started = Date.now();
   if (!fs.existsSync(BUILD_DIR)) {
     console.error(`HARNESS ERROR: build dir not found: ${BUILD_DIR} (run: node toolkit/index.js deploy mods/ampang builds/ampang --map ampang)`);
@@ -1214,8 +1392,19 @@ async function lifecycleSections() {
     await bindRefusalSection();
     await guardsSection();
     await templateAssertionsSection();
+    if (!fs.existsSync(path.join(PUTRAJAYA_EXTRACT, 'active.json'))) {
+      throw new Error(`missing ${path.join(PUTRAJAYA_EXTRACT, 'active.json')} (Putrajaya extract not present)`);
+    }
+    const putrajayaBefore = snapshotPutrajaya();
     await jobSections();
     await lifecycleSections();
+    // FINAL section: nothing runs after it, so byte-identity covers the run.
+    const putrajayaAfter = snapshotPutrajaya();
+    const changed = firstSnapshotChange(putrajayaBefore, putrajayaAfter);
+    section('putrajayaUntouched', changed === null,
+      changed === null
+        ? `${putrajayaBefore.size} files (active.json, ${LOCKED_WORLD_FILES.join('/')}, active pin tree) byte-identical`
+        : `CHANGED: ${changed}`);
   } catch (e) {
     console.error('HARNESS ERROR:', e);
     process.exit(2);

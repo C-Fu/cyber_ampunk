@@ -37,6 +37,7 @@
     "serve:contract": "node toolkit/index.js serve-contract builds/ampang",
     "serve:contract:selftest": "node tools/check-serve-contract.js --self-check",
     "check:jobs": "node tools/check-jobs.js",
+    "check:jobs:selftest": "node tools/check-jobs.js --self-check",
     "verify:title": "node tools/check-title-gate.js",
     "verify:probe": "node tools/check-gpu-probe-live.js",
     "verify:select": "node toolkit/index.js verify builds/ampang --scenario select --map-name ampang",
