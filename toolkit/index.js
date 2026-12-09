@@ -153,7 +153,7 @@ verbs.deploy = (args) => {
   return deploy(args.pos[0], args.pos[1], args.flags.map !== undefined ? { map: args.flags.map } : {});
 };
 verbs.serve = async (args) => {
-  const result = await serve(args.pos[0], args.flags.port, args.flags.host, args.flags.probe);
+  const result = await serve(args.pos[0], args.flags.port, args.flags.host, args.flags.probe, args.flags.jobs);
   if (result.ok) {
     // Long-running verb: print the startup object, keep serving, log to stderr.
     process.stdout.write(JSON.stringify({ verb: 'serve', ...result }, null, 0) + '\n');

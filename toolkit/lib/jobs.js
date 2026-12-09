@@ -286,6 +286,359 @@ function checkRequestGuards(req, { port }) {
   return { ok: true };
 }
 
+// ---------------------------------------------------------------------------
+// Response helper: EVERY /__jobs response (success and refusal) goes through
+// this one function - JSON content type, no-store, and never a CORS header.
+// ---------------------------------------------------------------------------
+function sendJson(res, status, obj, extraHeaders) {
+  if (res.headersSent) return;
+  try {
+    res.writeHead(status, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+      ...(extraHeaders || {}),
+    });
+    res.end(JSON.stringify(obj));
+  } catch { /* client gone */ }
+}
+
+// ---------------------------------------------------------------------------
+// Log tail: stderr ring (last LOG_TAIL_LINES lines / LOG_TAIL_BYTES bytes,
+// MAX_LINE_CHARS-char lines, ANSI + C0 controls stripped except tab/newline).
+// Display-only: it never decides job state.
+// ---------------------------------------------------------------------------
+function sanitizeLogText(s) {
+  return s
+    .replace(/\x1B\[[0-9;?]*[ -/]*[@-~]/g, '') // CSI
+    .replace(/\x1B\][^\x07]*(\x07|\x1B\\)/g, '') // OSC
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, ''); // C0 except tab/newline/CR
+}
+
+function makeLogRing() {
+  let raw = '';
+  return {
+    append(chunk) {
+      raw += sanitizeLogText(chunk.toString('utf8'));
+      // Bounded memory: the tail only ever needs the last few KiB.
+      if (raw.length > LOG_TAIL_BYTES * 4) raw = raw.slice(-LOG_TAIL_BYTES * 2);
+    },
+    text() {
+      const lines = raw.split(/\r?\n/).map((l) => (l.length > MAX_LINE_CHARS ? l.slice(0, MAX_LINE_CHARS) : l));
+      let t = lines.slice(-LOG_TAIL_LINES).join('\n');
+      if (t.length > LOG_TAIL_BYTES) t = t.slice(-LOG_TAIL_BYTES);
+      return t;
+    },
+  };
+}
+
+// The child's ONE verdict is its last non-empty stdout line: a JSON object with
+// a boolean ok. Parsed only on close; a parser miss is never fatal by itself -
+// the exit code decides.
+function parsePayload(text) {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim() !== '');
+  const last = lines.length ? lines[lines.length - 1].trim() : '';
+  if (!last) return null;
+  try {
+    const v = JSON.parse(last);
+    return v && typeof v === 'object' && !Array.isArray(v) && typeof v.ok === 'boolean' ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+const TERMINAL_STATES = new Set(['done', 'failed', 'cancelled']);
+// Stage vocabulary: fixed pipeline stages plus `<verb>:<verb stage>` composites
+// (the verbs' own stage names, e.g. generate:write).
+const STAGE_RE = /^(queued|validate|bake|generate|census|done|(bake|generate):[a-z]+)$/;
+
+// ---------------------------------------------------------------------------
+// Job runtime: ONE manager per serve process (dev-only). At most one job runs
+// in this plan - the FIFO queue lands in 19-02; a second submission while a job
+// is active is refused 409. The registry is in-memory only (serve restart =
+// nothing to reconcile).
+// ---------------------------------------------------------------------------
+function createJobManager({ spawn = require('node:child_process').spawn, repoRoot } = {}) {
+  if (typeof spawn !== 'function') throw new Error('createJobManager: spawn must be a function');
+  if (!repoRoot) throw new Error('createJobManager: repoRoot is required');
+  const creationRoot = path.join(repoRoot, 'mods', 'creation');
+  const toolkitEntry = path.join(repoRoot, 'toolkit', 'index.js');
+  const jobs = new Map();
+  let activeId = null;
+  let shuttingDown = false;
+
+  const nowIso = () => new Date().toISOString();
+
+  function setStage(job, stage) {
+    job.stage = STAGE_RE.test(stage) ? stage : String(stage).split(':')[0];
+    job.stageStartedAt = nowIso();
+  }
+
+  function elapsedOf(job) {
+    if (!job.startedAt) return 0;
+    return Math.max(0, (job.endedAt || Date.now()) - job.startedAt);
+  }
+
+  function summaryOf(job) {
+    return { id: job.id, state: job.state, stage: job.stage, elapsedMs: elapsedOf(job) };
+  }
+
+  function statusOf(job) {
+    const out = {
+      id: job.id,
+      state: job.state,
+      stage: job.stage,
+      stageStartedAt: job.stageStartedAt,
+      elapsedMs: elapsedOf(job),
+      logTail: job.logRing.text(),
+    };
+    if (TERMINAL_STATES.has(job.state)) out.exitCode = job.exitCode === undefined ? null : job.exitCode;
+    if (job.state === 'failed' && job.error) out.error = job.error;
+    return out;
+  }
+
+  function jobFailure(phase, verbStage, message) {
+    const e = new Error(message);
+    e.jobError = { verb: phase, stage: verbStage || 'unknown', message };
+    e.jobStage = (phase === 'bake' || phase === 'generate') && verbStage && /^[a-z]+$/.test(verbStage)
+      ? `${phase}:${verbStage}`
+      : phase;
+    return e;
+  }
+
+  function failureFromResult(result, phase) {
+    const payload = result.payload;
+    const verbStage = payload && typeof payload.stage === 'string' ? payload.stage : null;
+    const message = payload && typeof payload.error === 'string'
+      ? payload.error
+      : (result.spawnError || `child exited with ${result.exitCode === null ? 'no exit code' : result.exitCode}`);
+    return jobFailure(phase, verbStage, message);
+  }
+
+  // Spawn one fixed-template child: shell:false, pipes only, cwd = repo root.
+  // Resolves on close with {ok, exitCode, signal, payload, verb}; ok requires
+  // exit code 0 AND a parsed payload with ok:true - nothing else is success.
+  function runChild(job, template) {
+    return new Promise((resolve) => {
+      let child;
+      try {
+        child = spawn(process.execPath, [toolkitEntry, ...template.argv], {
+          cwd: repoRoot,
+          shell: false,
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: process.env,
+        });
+      } catch (e) {
+        resolve({ ok: false, exitCode: null, signal: null, payload: null, spawnError: String(e && e.message ? e.message : e), verb: template.verb });
+        return;
+      }
+      job.child = child;
+      let stdoutBuf = Buffer.alloc(0);
+      let settled = false;
+      const onStdout = (chunk) => {
+        stdoutBuf = Buffer.concat([stdoutBuf, chunk]);
+        if (stdoutBuf.length > MAX_STDOUT_BYTES) stdoutBuf = stdoutBuf.subarray(stdoutBuf.length - MAX_STDOUT_BYTES);
+      };
+      const onStderr = (chunk) => job.logRing.append(chunk);
+      child.stdout.on('data', onStdout);
+      child.stderr.on('data', onStderr);
+      const finish = (code, signal) => {
+        if (settled) return;
+        settled = true;
+        try { child.stdout.removeListener('data', onStdout); } catch { /* gone */ }
+        try { child.stderr.removeListener('data', onStderr); } catch { /* gone */ }
+        try { child.stdout.destroy(); } catch { /* gone */ }
+        try { child.stderr.destroy(); } catch { /* gone */ }
+        job.child = null;
+        job.exitCode = code === null || code === undefined ? null : code;
+        const payload = parsePayload(stdoutBuf.toString('utf8'));
+        resolve({ ok: code === 0 && payload !== null && payload.ok === true, exitCode: job.exitCode, signal: signal || null, payload, verb: template.verb });
+      };
+      child.once('error', () => finish(null, null));
+      child.once('close', (code, signal) => finish(code, signal));
+    });
+  }
+
+  // Fixed pipeline: validate -> [bake] -> generate -> census -> done.
+  async function runJob(job) {
+    job.state = 'running';
+    job.startedAt = Date.now();
+    setStage(job, 'validate');
+    try {
+      // Re-check containment before any filesystem write.
+      for (const dir of Object.values(job.dirs)) {
+        if (!containedUnder(creationRoot, dir)) {
+          throw jobFailure('validate', 'containment', `derived dir escapes the creation root: ${dir}`);
+        }
+      }
+      fs.mkdirSync(job.dirs.worldDir, { recursive: true });
+      if (!job.pin) fs.mkdirSync(job.dirs.extractRoot, { recursive: true });
+
+      let pin = job.pin;
+      if (!pin) {
+        setStage(job, 'bake');
+        const baked = await runChild(job, buildArgv(job.value, null, repoRoot));
+        if (!baked.ok) throw failureFromResult(baked, 'bake');
+        const outPin = baked.payload && baked.payload.pin;
+        if (typeof outPin !== 'string' || !PIN_RE.test(outPin) || outPin.includes('..')) {
+          throw jobFailure('bake', 'pin', `bake reported an unusable pin name: ${String(outPin)}`);
+        }
+        const pinDir = path.join(job.dirs.extractRoot, outPin);
+        if (!containedUnder(creationRoot, pinDir)) {
+          throw jobFailure('bake', 'containment', `bake pin escapes the creation root: ${outPin}`);
+        }
+        if (!fs.existsSync(path.join(pinDir, 'manifest.json')) || !fs.existsSync(path.join(pinDir, 'features.geojson'))) {
+          throw jobFailure('bake', 'pin', `bake pin is missing on disk: ${outPin}`);
+        }
+        pin = outPin;
+        job.pin = pin;
+      }
+
+      setStage(job, 'generate');
+      const generated = await runChild(job, buildArgv(job.value, pin, repoRoot));
+      if (!generated.ok) throw failureFromResult(generated, 'generate');
+
+      setStage(job, 'census');
+      const mapPath = path.join(job.dirs.worldDir, 'map.json');
+      if (!fs.existsSync(mapPath)) throw jobFailure('census', 'map', `map.json missing: ${path.relative(repoRoot, mapPath)}`);
+      let map;
+      try {
+        map = JSON.parse(fs.readFileSync(mapPath, 'utf8'));
+      } catch (e) {
+        throw jobFailure('census', 'map', `map.json unreadable: ${e.message}`);
+      }
+      if (!map || map.name !== job.world) {
+        throw jobFailure('census', 'name', `map.json name ${map && map.name} does not match ${job.world}`);
+      }
+      setStage(job, 'done');
+      job.state = 'done';
+    } catch (e) {
+      if (job.state !== 'cancelled') {
+        job.state = 'failed';
+        job.error = e && e.jobError ? e.jobError : { verb: 'job', stage: 'unknown', message: String(e && e.message ? e.message : e) };
+        if (e && e.jobStage) job.stage = e.jobStage;
+      }
+    } finally {
+      job.endedAt = Date.now();
+      if (activeId === job.id) activeId = null;
+      // Keep the last FINISHED_KEEP finished records; active ones are never pruned.
+      const finished = [...jobs.values()].filter((j) => j.endedAt);
+      while (finished.length > FINISHED_KEEP) jobs.delete(finished.shift().id);
+    }
+  }
+
+  function submit(value, dirs) {
+    if (activeId) return { ok: false, status: 409, error: 'a job is already running' };
+    const job = {
+      id: crypto.randomUUID(),
+      kind: 'world',
+      world: value.world,
+      value,
+      dirs,
+      pin: value.pin || null,
+      state: 'queued',
+      stage: 'queued',
+      stageStartedAt: nowIso(),
+      startedAt: null,
+      endedAt: null,
+      exitCode: undefined,
+      error: null,
+      logRing: makeLogRing(),
+      child: null,
+    };
+    jobs.set(job.id, job);
+    activeId = job.id;
+    runJob(job).catch(() => { /* runJob settles its own record */ });
+    return { ok: true, job };
+  }
+
+  function list() {
+    return [...jobs.values()].map(summaryOf);
+  }
+
+  function status(id) {
+    const job = jobs.get(id);
+    return job ? statusOf(job) : null;
+  }
+
+  function shutdown() {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    for (const job of jobs.values()) {
+      if (job.state === 'queued') {
+        job.state = 'cancelled';
+        job.endedAt = Date.now();
+      } else if (job.state === 'running') {
+        job.state = 'cancelled';
+        job.endedAt = Date.now();
+        killTree(job.child);
+      }
+    }
+  }
+
+  // POST body: actual-byte cap (never Content-Length), then JSON, then the
+  // closed schema, then the containment resolution.
+  async function handleSubmit(req, res) {
+    const chunks = [];
+    let size = 0;
+    let tooLarge = false;
+    await new Promise((resolve) => {
+      req.on('data', (chunk) => {
+        if (tooLarge) return;
+        size += chunk.length;
+        if (size > MAX_BODY_BYTES) { tooLarge = true; resolve(); return; }
+        chunks.push(chunk);
+      });
+      req.on('end', resolve);
+      req.on('error', resolve);
+    });
+    if (tooLarge) {
+      sendJson(res, 413, { ok: false, error: `body exceeds ${MAX_BODY_BYTES} bytes` });
+      req.destroy();
+      return;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    } catch {
+      sendJson(res, 400, { ok: false, error: 'body is not valid JSON' });
+      return;
+    }
+    const validated = validateSubmission(parsed);
+    if (!validated.ok) { sendJson(res, 400, { ok: false, error: validated.error }); return; }
+    const resolved = resolveSubmission(validated.value, repoRoot);
+    if (!resolved.ok) { sendJson(res, 400, { ok: false, error: resolved.error }); return; }
+    const created = submit(validated.value, resolved.dirs);
+    if (!created.ok) { sendJson(res, created.status, { ok: false, error: created.error }); return; }
+    sendJson(res, 202, { ok: true, id: created.job.id, kind: 'world', state: 'queued' }, { Location: `/__jobs/${created.job.id}` });
+  }
+
+  // Always writes exactly one response and never rejects.
+  function handle(req, res, p, urlObj) {
+    void urlObj;
+    const guard = checkRequestGuards(req, { port: req.socket && req.socket.localPort });
+    if (!guard.ok) { sendJson(res, guard.status, { ok: false, error: guard.error }); return; }
+    const rest = p === '/__jobs' ? '' : p.slice('/__jobs'.length);
+    if (rest === '') {
+      if (req.method === 'POST') { handleSubmit(req, res).catch(() => sendJson(res, 500, { ok: false, error: 'internal error' })); return; }
+      if (req.method === 'GET') { sendJson(res, 200, { ok: true, jobs: list() }); return; }
+      sendJson(res, 405, { ok: false, error: 'method not allowed' }, { Allow: 'GET, POST' });
+      return;
+    }
+    const m = /^\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(rest);
+    if (m) {
+      if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: 'method not allowed' }, { Allow: 'GET' }); return; }
+      const st = status(m[1]);
+      if (!st) { sendJson(res, 404, { ok: false, error: 'job not found' }); return; }
+      sendJson(res, 200, { ok: true, ...st });
+      return;
+    }
+    sendJson(res, 404, { ok: false, error: 'not found' });
+  }
+
+  return { handle, submit, list, status, shutdown };
+}
+
 module.exports = {
   constants,
   validateSubmission,
@@ -294,4 +647,5 @@ module.exports = {
   checkRequestGuards,
   realpathDeepest,
   containedUnder,
+  createJobManager,
 };

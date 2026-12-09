@@ -9,6 +9,16 @@
 // request history
 // (cross-tab/cross-world leakage). The only `?map=` touch is the document-request
 // whitelist below (D-12); no path rewriting exists anywhere in this file.
+//
+// Dev-only control plane (--jobs, Phase 19): the /__jobs job API is process
+// state, but it never participates in path→file mapping - the static branch
+// receives no reference to it, and requests are intercepted under /__jobs only,
+// after the viewer mounts and before document resolution. It is off by default
+// and refuses a non-loopback --host. Jobs write only under the creation root
+// mods/creation/; the generate-world verb additionally writes
+// mods/creation/overlay/generation-record.json - inside the creation root but
+// outside the two per-job subtrees (extract/<pin>, overlay/maps/<world>) - and
+// overwrites it per generation.
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -218,9 +228,13 @@ const REPO_ROOT = path.join(__dirname, '..', '..');
 const VIEWER_MOUNTS = [
   ['/__viewer/', path.join(REPO_ROOT, 'toolkit', 'viewer')],
   ['/__extract/', path.join(REPO_ROOT, 'mods', 'putrajaya_test', 'extract')],
+  // The creation-root preview: same contracted shapes as /__extract/, served
+  // from the job-created extract tree instead of the locked Putrajaya one.
+  ['/__creation/', path.join(REPO_ROOT, 'mods', 'creation', 'extract')],
 ];
 
 const { WORLDS_SET } = require('./worlds.js');
+const { createJobManager } = require('./jobs.js');
 
 // Is this request path a document (the title shell) rather than an asset?
 // Decided by extension — `path.extname` ('.html', '' for extensionless/directory
@@ -242,7 +256,7 @@ function latestBuild() {
   return entries.length ? path.join(builds, entries[0].n) : null;
 }
 
-function serve(dirArg, portArg, hostArg, probeArg) {
+function serve(dirArg, portArg, hostArg, probeArg, jobsArg) {
   const dir = dirArg || latestBuild();
   if (!dir || !fs.existsSync(dir)) {
     return { ok: false, error: dir ? `directory not found: ${dir}` : 'no directory given and no builds/ found' };
@@ -253,6 +267,13 @@ function serve(dirArg, portArg, hostArg, probeArg) {
   const host = hostArg || '';
   if (!(port > 0 && port < 65536)) {
     return { ok: false, error: `invalid port: ${portArg}` };
+  }
+
+  // --jobs (dev-only /__jobs control plane) executes local verbs: it must never
+  // be reachable from a non-loopback bind. Refused before anything listens.
+  const jobsOn = jobsArg === true || jobsArg === 'true';
+  if (jobsOn && !['127.0.0.1', 'localhost', '::1'].includes(host)) {
+    return { ok: false, error: `--jobs requires a loopback --host (127.0.0.1, localhost or ::1); got "${host || '(all interfaces)'}"` };
   }
 
   const indexPath = path.join(root, 'index.html');
@@ -267,6 +288,10 @@ function serve(dirArg, portArg, hostArg, probeArg) {
   const probeOn = probeArg === true || probeArg === 'true';
   const probe = probeOn ? buildProbe(root) : null;
   if (probe && probe.error) return { ok: false, dir: root, port, error: probe.error };
+
+  // The dev-only job registry (null unless --jobs). It is handed to the /__jobs
+  // branch only - the static path→file code below never sees it.
+  const jobs = jobsOn ? createJobManager({ repoRoot: REPO_ROOT }) : null;
 
   const server = http.createServer((req, res) => {
     const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
@@ -319,11 +344,12 @@ function serve(dirArg, portArg, hostArg, probeArg) {
       try { mountFileReal = fs.realpathSync.native(mountFile); } catch { /* path may not exist yet */ }
       const inMount = (x) => x === mReal || x.toLowerCase().startsWith(mReal.toLowerCase() + path.sep);
       if (!inMount(path.resolve(mountFile)) || (fs.existsSync(mountFile) && !inMount(mountFileReal))) { res.writeHead(403); res.end(); return; }
-      // The extract mount serves only the two contracted shapes (the pin
+      // The extract mounts serve only the two contracted shapes (the pin
       // pointer and the active features file); every other file in the
       // extract tree (manifests, coverage notes, raw intermediates,
-      // historical pins' extras) stays off the network (IN-07).
-      if (prefix === '/__extract/' && rel !== 'active.json' && !/^[^/]+\/features\.geojson$/.test(rel)) {
+      // historical pins' extras) stays off the network (IN-07). The
+      // creation-root preview mirrors that allowlist exactly.
+      if ((prefix === '/__extract/' || prefix === '/__creation/') && rel !== 'active.json' && !/^[^/]+\/features\.geojson$/.test(rel)) {
         res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('404 ' + p); return;
       }
       fs.readFile(mountFile, (err, data) => {
@@ -334,6 +360,16 @@ function serve(dirArg, portArg, hostArg, probeArg) {
         });
         res.end(data);
       });
+      return;
+    }
+
+    // Dev-only job control plane (--jobs): intercepted AFTER the mounts and
+    // BEFORE document resolution - /__jobs/<id> is extensionless, so the
+    // document branch would otherwise treat it as a document request. The
+    // manager always writes exactly one response and never falls through, and
+    // the static mapping below never consults it.
+    if (jobs && (p === '/__jobs' || p.startsWith('/__jobs/'))) {
+      jobs.handle(req, res, p, urlObj);
       return;
     }
 
@@ -395,6 +431,17 @@ function serve(dirArg, portArg, hostArg, probeArg) {
     server.once('error', (e) => {
       resolve({ ok: false, dir: root, port, error: `cannot listen on port ${port}: ${e.code}` });
     });
+    // --jobs owns child processes: kill them on server close and on process
+    // exit (a Ctrl+C must not orphan a running verb). The exit listener exists
+    // only while jobs are on and is removed when the server closes.
+    if (jobsOn) {
+      const onExit = () => jobs.shutdown();
+      process.on('exit', onExit);
+      server.once('close', () => {
+        jobs.shutdown();
+        process.removeListener('exit', onExit);
+      });
+    }
     server.listen(port, host, () => {
       const addr = server.address() || {};
       const boundHost = addr.address || host || 'localhost';
@@ -403,6 +450,9 @@ function serve(dirArg, portArg, hostArg, probeArg) {
         host: boundHost,
         url: `http://${boundHost === '::' || boundHost === '0.0.0.0' ? 'localhost' : boundHost}:${port}/`,
       };
+      // Dev-only control plane: new opt-in output only; every existing key
+      // keeps its order and value, and the key is absent when --jobs is off.
+      if (jobsOn) startup.jobs = { enabled: true, route: '/__jobs' };
       // Hand the listening http.Server to programmatic callers (serve-contract
       // needs to close it). Non-enumerable so the `toolkit serve` startup JSON is
       // byte-identical to before.
