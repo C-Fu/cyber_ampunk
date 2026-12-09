@@ -25,17 +25,30 @@
 //                      stays ampang, and the Putrajaya active pointer + pin tree
 //                      never move. Two real CLI deploys into scratch builds; a
 //                      negative (a tree without map.json) must fail closed.
+//   censusAndDeploy - (21-03) one real pin-only job through serve --jobs: the
+//                      done status carries `result` (pin/world/census arithmetically
+//                      consistent with the manifest, sidecar and emitted map),
+//                      `outDir` and a list summary `world`; /summary equals the
+//                      status result; POST /deploy assembles builds/creation from
+//                      the job's own world (metro pristine, ampang overlay, the
+//                      world just written) and refuses a second deploy, a deploy
+//                      while another job runs, a non-empty body and an unknown id.
 // Usage: node tools/check-handoff.js [--self-check]
 //   --self-check feeds captured fixtures (in memory, no generation) to the SAME
 //   predicates the run sections use: wiresProblems (control clean; five
 //   mutations - road-moved, wires-empty, wire-y, sidecar-count, png-hash - each
-//   caught) and treeProblems (control clean; a mutated metro hash caught). A
-//   predicate that always returned [] would fail road-moved / the tree mutation.
+//   caught), treeProblems (control clean; a mutated metro hash caught) and
+//   buildCensus (control clean; a +1 default bucket caught by the expected-value
+//   comparator). A predicate that always returned [] would fail every mutation.
 // Exit codes: 0 pass, 1 a check failed, 2 harness error.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const cp = require('node:child_process');
+const http = require('node:http');
+const { serve } = require('../toolkit/lib/serve.js');
+const { freePort } = require('../toolkit/lib/serve-contract.js');
+const { buildCensus } = require('../toolkit/lib/jobs.js');
 
 const REPO = path.join(__dirname, '..');
 const SELF_CHECK = process.argv.includes('--self-check');
@@ -208,6 +221,32 @@ function runToolkit(args) {
   return { status: r.status, verdict, stderr: String(r.stderr || '').trim() };
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// One HTTP request against a local check server; resolves (never rejects) with
+// {status, headers, body}. agent:false: a fresh connection per request.
+function request(port, method, rawPath, { headers = {}, body } = {}) {
+  return new Promise((resolve) => {
+    const req = http.request({ host: '127.0.0.1', port, path: rawPath, method, headers, agent: false }, (res) => {
+      let text = '';
+      res.setEncoding('utf8');
+      res.on('data', (d) => { text += d; });
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: text }));
+    });
+    req.on('error', (e) => resolve({ status: 0, headers: {}, body: '', error: String(e && e.message ? e.message : e) }));
+    if (body !== undefined) req.write(body);
+    req.end();
+  });
+}
+
+// Start toolkit serve on a free loopback port; returns {port, close}.
+async function startServe({ jobs }) {
+  const port = await freePort();
+  const startup = await serve(REPO, port, '127.0.0.1', false, jobs);
+  if (!startup || !startup.ok) throw new Error(`serve failed: ${startup && startup.error}`);
+  return { port, startup, close: () => new Promise((r) => startup.server.close(r)) };
+}
+
 // Read one generation back as a run record. outputsSha256 is recomputed from
 // the bytes on disk (never trusted from the sidecar's own claim).
 function loadRun(worldDirRel) {
@@ -300,6 +339,50 @@ function selfCheckSection() {
   };
   treeRunCase('deployTree/control', 'pass');
   treeRunCase('deployTree/metro-hash', 'caught', (t) => { t['map.json'] = 'd'.repeat(64); });
+
+  // censusArithmetic: the real buildCensus over a synthetic {map, sidecar,
+  // manifest}. The expected fallback share is arithmetic from the buckets; a
+  // +1 default mutation must both move it and be caught by the comparator.
+  const censusFixture = () => ({
+    map: {
+      fillers: [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1],
+      wires: [0, 0.3, 0, 1, 0.3, 0, 0.1],
+    },
+    sidecar: { buildings: { droppedRects: 2, clippedRects: 3, coverageSkipped: 4 }, outputsSha256: { 'map.json': 'a'.repeat(64) } },
+    manifest: { counts: { buildings: 10, roads: 5, drivableRoads: 4, water: 1, heights: { measured: 1, levels: 2, default: 7 } } },
+    pin: 'fixture-pin',
+    world: 'putrajaya_test',
+  });
+  const censusProblems = (c) => {
+    const problems = [];
+    const expectedPct = Math.round(7 / 10 * 1000) / 10;
+    if (c.pin !== 'fixture-pin') problems.push(`pin ${c.pin}`);
+    if (c.world !== 'putrajaya_test') problems.push(`world ${c.world}`);
+    if (c.census.fillerRects !== 2) problems.push(`fillerRects ${c.census.fillerRects}`);
+    if (c.census.fallbackPct !== expectedPct) problems.push(`fallbackPct ${c.census.fallbackPct} != ${expectedPct}`);
+    if (c.census.wires !== 1) problems.push(`wires ${c.census.wires}`);
+    if (c.census.dropped !== 2 || c.census.clipped !== 3 || c.census.skipped !== 4) problems.push('sidecar counts');
+    if (!deepEqual(c.census.outputs, { 'map.json': 'a'.repeat(64) })) problems.push('outputs');
+    return problems;
+  };
+  const censusControl = buildCensus(censusFixture());
+  const mutatedFixture = censusFixture();
+  mutatedFixture.manifest.counts.heights.default += 1;
+  const censusMutated = buildCensus(mutatedFixture);
+  const controlProblems = censusProblems(censusControl);
+  const mutatedProblems = censusProblems(censusMutated);
+  cases.push({
+    case: 'censusArithmetic/control',
+    expected: 'pass',
+    observed: controlProblems.length === 0 ? 'clean' : `flagged: ${controlProblems[0]}`,
+    pass: controlProblems.length === 0,
+  });
+  cases.push({
+    case: 'censusArithmetic/mutation',
+    expected: 'caught',
+    observed: mutatedProblems.length > 0 ? `caught: ${mutatedProblems[0]}` : 'not caught',
+    pass: censusMutated.census.fallbackPct !== censusControl.census.fallbackPct && mutatedProblems.length > 0,
+  });
   const ok = cases.every((c) => c.pass);
   const failed = cases.filter((c) => !c.pass).map((c) => ({ check: 'selfCheck', message: `${c.case} (expected ${c.expected}): ${c.observed}` }));
   console.log(JSON.stringify({ ok, verdict: ok ? 'PASS' : 'FAIL', mode: 'self-check', cases, failures: failed, durationMs: Date.now() - START_MS }));
@@ -403,6 +486,156 @@ async function deployFromWorldSection(scratch) {
   expect(treeDigest(activePinDir) === pinTreeBefore, 'deployFromWorld', 'the Putrajaya active pin tree changed');
 }
 
+// ---- section: census, summary and the deploy route -----------------------
+async function censusAndDeploySection() {
+  const creation = path.join(REPO, 'mods', 'creation');
+  const fixturePin = 'handoff-fixture';
+  const fixtureDir = path.join(creation, 'extract', fixturePin);
+  const worldRel = 'mods/creation/overlay/maps/putrajaya_test';
+  const worldDir = path.join(REPO, worldRel);
+  const putrajayaExtract = path.join(REPO, 'mods', 'putrajaya_test', 'extract');
+  const activePath = path.join(putrajayaExtract, 'active.json');
+  const activePin = readJson(activePath).pin;
+  const activePinDir = path.join(putrajayaExtract, activePin);
+  const pointerBefore = sha256File(activePath);
+  const pinTreeBefore = treeDigest(activePinDir);
+
+  fs.mkdirSync(fixtureDir, { recursive: true });
+  fs.copyFileSync(path.join(activePinDir, 'manifest.json'), path.join(fixtureDir, 'manifest.json'));
+  fs.copyFileSync(path.join(activePinDir, 'features.geojson'), path.join(fixtureDir, 'features.geojson'));
+
+  const srv = await startServe({ jobs: true });
+  try {
+    const origin = `http://127.0.0.1:${srv.port}`;
+    const postJson = (rawPath, obj) => request(srv.port, 'POST', rawPath, {
+      headers: { 'Content-Type': 'application/json', Origin: origin },
+      body: JSON.stringify(obj),
+    });
+    const getJson = async (rawPath) => {
+      const r = await request(srv.port, 'GET', rawPath);
+      let json = null;
+      try { json = JSON.parse(r.body); } catch { json = null; }
+      return { ...r, json };
+    };
+
+    const post = await postJson('/__jobs', { kind: 'world', world: 'putrajaya_test', pin: fixturePin });
+    let submitted = null;
+    try { submitted = JSON.parse(post.body); } catch { submitted = null; }
+    const id = submitted && typeof submitted.id === 'string' ? submitted.id : null;
+    expect(post.status === 202 && id !== null, 'censusAndDeploy', `POST /__jobs → ${post.status} ${post.body.slice(0, 200)}`);
+
+    // Before done: the summary is refused (409), an unknown id is 404.
+    if (id) {
+      const early = await getJson(`/__jobs/${id}/summary`);
+      expect(early.status === 409 && early.json && early.json.error === 'job has no summary', 'censusAndDeploy',
+        `summary before done → ${early.status} ${early.body.slice(0, 120)} (expected 409)`);
+    }
+    const unknownId = '00000000-0000-4000-8000-000000000000';
+    const unknownSummary = await getJson(`/__jobs/${unknownId}/summary`);
+    expect(unknownSummary.status === 404, 'censusAndDeploy', `summary of an unknown id → ${unknownSummary.status} (expected 404)`);
+
+    // Poll the real job to its terminal state (the generate runs for real).
+    let status = null;
+    const deadline = Date.now() + 120000;
+    while (id && Date.now() < deadline) {
+      const s = await getJson(`/__jobs/${id}`);
+      if (s.status !== 200) break;
+      status = s.json;
+      if (status && ['done', 'failed', 'cancelled'].includes(status.state)) break;
+      await sleep(250);
+    }
+    expect(!!status && status.state === 'done', 'censusAndDeploy',
+      `job terminal ${status && status.state}${status && status.error ? ' ' + JSON.stringify(status.error) : ''} (expected done)`);
+
+    if (status && status.state === 'done') {
+      const result = status.result;
+      const map = fs.existsSync(path.join(worldDir, 'map.json')) ? readJson(path.join(worldDir, 'map.json')) : null;
+      const sidecar = fs.existsSync(path.join(creation, 'overlay', 'generation-record.json')) ? readJson(path.join(creation, 'overlay', 'generation-record.json')) : null;
+      const fixtureManifest = readJson(path.join(fixtureDir, 'manifest.json'));
+      const h = (fixtureManifest.counts && fixtureManifest.counts.heights) || {};
+      const total = (h.measured || 0) + (h.levels || 0) + (h.default || 0);
+      const expectedFallback = total ? Math.round((h.default || 0) / total * 1000) / 10 : null;
+
+      expect(!!result && result.pin === fixturePin, 'censusAndDeploy', `result.pin ${result && result.pin} != ${fixturePin}`);
+      expect(!!result && result.world === 'putrajaya_test', 'censusAndDeploy', `result.world ${result && result.world}`);
+      expect(!!result && !!map && result.census.fillerRects === map.fillers.length / 7, 'censusAndDeploy',
+        `census.fillerRects ${result && result.census.fillerRects} != ${map ? map.fillers.length / 7 : '?'} (fillers on disk)`);
+      expect(!!result && result.census.fallbackPct === expectedFallback, 'censusAndDeploy',
+        `census.fallbackPct ${result && result.census.fallbackPct} != ${expectedFallback} (manifest buckets)`);
+      expect(!!result && !!sidecar && deepEqual(result.census.outputs, sidecar.outputsSha256), 'censusAndDeploy',
+        'census.outputs differs from the generation-record outputsSha256');
+      expect(status.outDir === worldRel, 'censusAndDeploy', `status.outDir ${status.outDir} != ${worldRel}`);
+
+      const list = await getJson('/__jobs');
+      const entry = list.json && Array.isArray(list.json.jobs) ? list.json.jobs.find((j) => j.id === id) : null;
+      expect(!!entry && entry.world === 'putrajaya_test', 'censusAndDeploy', `list summary world ${entry && entry.world} (expected putrajaya_test)`);
+
+      const summary = await getJson(`/__jobs/${id}/summary`);
+      expect(summary.status === 200, 'censusAndDeploy', `summary after done → ${summary.status} ${summary.body.slice(0, 120)}`);
+      if (summary.json && result) {
+        expect(summary.json.id === id && summary.json.state === 'done', 'censusAndDeploy', 'summary id/state mismatch');
+        expect(deepEqual({ pin: summary.json.pin, world: summary.json.world, census: summary.json.census }, result), 'censusAndDeploy',
+          'summary payload differs from the status result');
+      }
+
+      // A second job (another world) makes the deploy refuse while it runs.
+      const post2 = await postJson('/__jobs', { kind: 'world', world: 'metro', pin: fixturePin });
+      let id2 = null;
+      try { id2 = JSON.parse(post2.body).id; } catch { id2 = null; }
+      expect(post2.status === 202 && !!id2, 'censusAndDeploy', `second job submit → ${post2.status} ${post2.body.slice(0, 120)}`);
+      const busy = await postJson(`/__jobs/${id}/deploy`, {});
+      expect(busy.status === 409, 'censusAndDeploy', `deploy while a job runs → ${busy.status} (expected 409)`);
+      if (id2) {
+        const cancelled = await postJson(`/__jobs/${id2}/cancel`, {});
+        expect(cancelled.status === 202, 'censusAndDeploy', `cancel of the second job → ${cancelled.status}`);
+        const cancelDeadline = Date.now() + 15000;
+        let second = null;
+        while (Date.now() < cancelDeadline) {
+          second = await getJson(`/__jobs/${id2}`);
+          if (second.json && second.json.state === 'cancelled') break;
+          await sleep(100);
+        }
+        expect(!!second && !!second.json && second.json.state === 'cancelled', 'censusAndDeploy',
+          `second job settled ${second && second.json && second.json.state} (expected cancelled)`);
+      }
+
+      const dep = await postJson(`/__jobs/${id}/deploy`, {});
+      let depBody = null;
+      try { depBody = JSON.parse(dep.body); } catch { depBody = null; }
+      expect(dep.status === 200 && !!depBody && depBody.ok === true, 'censusAndDeploy', `deploy → ${dep.status} ${dep.body.slice(0, 200)}`);
+      expect(!!depBody && depBody.build === 'builds/creation', 'censusAndDeploy', `deploy build ${depBody && depBody.build}`);
+      expect(!!depBody && Array.isArray(depBody.worlds) && depBody.worlds.join(',') === 'ampang,metro,putrajaya_test', 'censusAndDeploy',
+        `deploy worlds ${depBody && JSON.stringify(depBody.worlds)}`);
+      expect(!!depBody && typeof depBody.entry === 'string' && /^\/assets\/index-[^/]+\.js$/.test(depBody.entry), 'censusAndDeploy',
+        `deploy entry ${depBody && depBody.entry}`);
+
+      const build = path.join(REPO, 'builds', 'creation');
+      const metroMap = path.join(build, 'maps', 'metro', 'map.json');
+      const captureMetro = path.join(REPO, 'captures', 'live', 'maps', 'metro', 'map.json');
+      expect(fs.existsSync(metroMap) && sha256File(metroMap) === sha256File(captureMetro), 'censusAndDeploy',
+        'builds/creation/maps/metro/map.json is not the pristine capture');
+      let ampangName = null;
+      try { ampangName = readJson(path.join(build, 'maps', 'ampang', 'map.json')).name; } catch { ampangName = null; }
+      expect(ampangName === 'ampang', 'censusAndDeploy', `builds/creation ampang tree declares ${JSON.stringify(ampangName)}`);
+      const builtWorld = path.join(build, 'maps', 'putrajaya_test', 'map.json');
+      expect(fs.existsSync(builtWorld) && sha256File(builtWorld) === sha256File(path.join(worldDir, 'map.json')), 'censusAndDeploy',
+        'builds/creation/maps/putrajaya_test/map.json is not the job world (a default-tree deploy would fail this)');
+
+      const dep2 = await postJson(`/__jobs/${id}/deploy`, {});
+      expect(dep2.status === 409, 'censusAndDeploy', `second deploy → ${dep2.status} (expected 409)`);
+      const badBody = await postJson(`/__jobs/${id}/deploy`, { x: 1 });
+      expect(badBody.status === 400, 'censusAndDeploy', `deploy with a non-empty body → ${badBody.status} (expected 400)`);
+      const unknownDeploy = await postJson(`/__jobs/${unknownId}/deploy`, {});
+      expect(unknownDeploy.status === 404, 'censusAndDeploy', `deploy of an unknown id → ${unknownDeploy.status} (expected 404)`);
+    }
+  } finally {
+    await srv.close();
+    fs.rmSync(fixtureDir, { recursive: true, force: true });
+    expect(sha256File(activePath) === pointerBefore, 'censusAndDeploy', 'the Putrajaya active pointer changed');
+    expect(treeDigest(activePinDir) === pinTreeBefore, 'censusAndDeploy', 'the Putrajaya active pin tree changed');
+  }
+}
+
 // Run one section, recording it even when it throws, and mark it in `checks`.
 async function runSection(name, fn) {
   const before = failures.length;
@@ -422,6 +655,7 @@ async function main() {
     scratch = fs.mkdtempSync(path.join(REPO, 'builds', '.handoff-check-'));
     await runSection('wiresVisualOnly', () => wiresVisualOnlySection(scratch));
     await runSection('deployFromWorld', () => deployFromWorldSection(scratch));
+    await runSection('censusAndDeploy', () => censusAndDeploySection());
   } finally {
     if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
   }

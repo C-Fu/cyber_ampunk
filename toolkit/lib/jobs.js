@@ -47,6 +47,17 @@
 // instances could sweep each other's stale scratch dirs; the sweep removes only
 // pre-existing debris - never a live pin or world created by this process.
 //
+// Phase 21 additions (additive to the Phase 19 payload, documented in the
+// UI-SPEC decisions table):
+//   - a done job's status carries `result` = { pin, world, census } (the census
+//     is computed from the pin manifest, the generation-record sidecar and the
+//     emitted map - absent numbers are null, never 0);
+//   - every status carries `outDir` (the world dir, posix relative to repoRoot);
+//   - the GET /__jobs list summary carries `world`;
+//   - GET /__jobs/<id>/summary returns the result (409 before done);
+//   - POST /__jobs/<id>/deploy assembles builds/creation from the job's own
+//     world dir via deployThreeWorld --from-world (never a request value).
+//
 // No side effects at require time.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -54,6 +65,7 @@ const crypto = require('node:crypto');
 
 const { WORLDS_SET } = require('./worlds.js');
 const { killTree } = require('./proc.js');
+const { deploy } = require('./deploy.js');
 
 // ---------------------------------------------------------------------------
 // Creation-root constants: every job path is derived from these, never from a
@@ -62,6 +74,8 @@ const { killTree } = require('./proc.js');
 const CREATION_REL = 'mods/creation';
 const EXTRACT_REL = 'mods/creation/extract';
 const worldMapRel = (w) => `mods/creation/overlay/maps/${w}`;
+// The deploy route's build dir is a constant, never a request value (T-21-06).
+const BUILD_REL = 'builds/creation';
 
 // 16 KiB is far more than the closed schema below can consume.
 const MAX_BODY_BYTES = 16 * 1024;
@@ -230,6 +244,49 @@ function containedUnder(root, p) {
   return rel === '' || (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep));
 }
 
+// ---------------------------------------------------------------------------
+// Census (Phase 21): the honest result a done job exposes. Pure, so the check
+// can feed it fixtures. Every absent number is null, never 0; the fallback
+// share is arithmetic from the manifest's height buckets (one decimal), never
+// a literal.
+// ---------------------------------------------------------------------------
+const finiteOrNull = (v) => (Number.isFinite(v) ? v : null);
+
+function buildCensus({ map, sidecar, manifest, pin, world } = {}) {
+  const m = map && typeof map === 'object' ? map : {};
+  const sc = sidecar && typeof sidecar === 'object' ? sidecar : {};
+  const counts = (manifest && typeof manifest === 'object' && manifest.counts) || {};
+  const heights = counts.heights && typeof counts.heights === 'object' ? counts.heights : {};
+  const measured = Number.isFinite(heights.measured) ? heights.measured : 0;
+  const levels = Number.isFinite(heights.levels) ? heights.levels : 0;
+  const dflt = Number.isFinite(heights.default) ? heights.default : 0;
+  const total = measured + levels + dflt;
+  const b = sc.buildings && typeof sc.buildings === 'object' ? sc.buildings : {};
+  return {
+    pin: typeof pin === 'string' ? pin : null,
+    world: typeof world === 'string' ? world : null,
+    census: {
+      buildings: finiteOrNull(counts.buildings),
+      roads: finiteOrNull(counts.roads),
+      drivable: finiteOrNull(counts.drivableRoads),
+      water: finiteOrNull(counts.water),
+      fillerRects: Array.isArray(m.fillers) ? m.fillers.length / 7 : null,
+      heights: {
+        measured: finiteOrNull(heights.measured),
+        levels: finiteOrNull(heights.levels),
+        default: finiteOrNull(heights.default),
+        total: total > 0 ? total : null,
+      },
+      fallbackPct: total > 0 ? Math.round(dflt / total * 1000) / 10 : null,
+      dropped: finiteOrNull(b.droppedRects),
+      clipped: finiteOrNull(b.clippedRects),
+      skipped: finiteOrNull(b.coverageSkipped),
+      wires: Array.isArray(m.wires) ? m.wires.length / 7 : null,
+      outputs: sc.outputsSha256 && typeof sc.outputsSha256 === 'object' ? sc.outputsSha256 : null,
+    },
+  };
+}
+
 // Resolve a validated submission to server-derived dirs. The pin source must
 // exist on disk; every derived dir must stay under the creation root.
 function resolveSubmission(value, repoRoot) {
@@ -361,6 +418,41 @@ function sendJson(res, status, obj, extraHeaders) {
     });
     res.end(JSON.stringify(obj));
   } catch { /* client gone */ }
+}
+
+// Shared POST body reader (submit + deploy): actual-byte cap (never
+// Content-Length), then JSON. Resolves {ok:true, body} | {ok:false, status, error}.
+async function readJsonBody(req) {
+  const chunks = [];
+  let size = 0;
+  let tooLarge = false;
+  await new Promise((resolve) => {
+    req.on('data', (chunk) => {
+      if (tooLarge) return;
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) { tooLarge = true; resolve(); return; }
+      chunks.push(chunk);
+    });
+    req.on('end', resolve);
+    req.on('error', resolve);
+  });
+  if (tooLarge) return { ok: false, status: 413, error: `body exceeds ${MAX_BODY_BYTES} bytes`, tooLarge: true };
+  try {
+    return { ok: true, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) };
+  } catch {
+    return { ok: false, status: 400, error: 'body is not valid JSON' };
+  }
+}
+
+// A body-read failure response. A 413 also tears the socket down only AFTER
+// the response is flushed (IN-03: destroying first can turn the pinned 413
+// into a reset the client sees instead).
+function sendBodyFailure(req, res, read) {
+  sendJson(res, read.status, { ok: false, error: read.error });
+  if (read.tooLarge) {
+    if (res.writableFinished) req.destroy();
+    else res.once('finish', () => req.destroy());
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -601,7 +693,7 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
   }
 
   function summaryOf(job) {
-    return { id: job.id, state: job.state, stage: job.stage, elapsedMs: elapsedOf(job) };
+    return { id: job.id, world: job.world, state: job.state, stage: job.stage, elapsedMs: elapsedOf(job) };
   }
 
   function statusOf(job) {
@@ -612,9 +704,11 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
       stageStartedAt: job.stageStartedAt,
       elapsedMs: elapsedOf(job),
       logTail: job.logRing.text(),
+      outDir: path.relative(repoRoot, job.dirs.worldDir).split(path.sep).join('/'),
     };
     if (TERMINAL_STATES.has(job.state)) out.exitCode = job.exitCode === undefined ? null : job.exitCode;
     if (job.state === 'failed' && job.error) out.error = job.error;
+    if (job.state === 'done') out.result = job.result || null;
     return out;
   }
 
@@ -754,6 +848,14 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
       if (!map || map.name !== job.world) {
         throw jobFailure('census', 'name', `map.json name ${map && map.name} does not match ${job.world}`);
       }
+      // Phase 21: the census result. Both reads are guarded - a missing
+      // sidecar or pin manifest leaves fields null, it never fails the job.
+      let sidecar = null;
+      try { sidecar = JSON.parse(fs.readFileSync(generationRecordPath(), 'utf8')); } catch { sidecar = null; }
+      const pinDir = job.dirs.pinDir || path.join(job.dirs.extractRoot, job.pin);
+      let pinManifest = null;
+      try { pinManifest = JSON.parse(fs.readFileSync(path.join(pinDir, 'manifest.json'), 'utf8')); } catch { pinManifest = null; }
+      job.result = buildCensus({ map, sidecar, manifest: pinManifest, pin: job.pin, world: job.world });
       throwIfCancelled();
       setStage(job, 'done');
       job.state = 'done';
@@ -857,6 +959,40 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
     return { status: 202, body: { ok: true, id, cancelRequested: true } };
   }
 
+  // Deploy: assemble builds/creation from the job's OWN world dir (T-21-06).
+  // The world path is server-derived from the record, the build dir is a
+  // constant, the body is an empty object, and nothing is launched.
+  function deployJob(id) {
+    const job = jobs.get(id);
+    if (!job) return { status: 404, body: { ok: false, error: 'unknown job' } };
+    if (job.state !== 'done') return { status: 409, body: { ok: false, error: 'job is not done' } };
+    for (const j of jobs.values()) {
+      if (j.state === 'queued' || j.state === 'running') return { status: 409, body: { ok: false, error: 'a job is running' } };
+    }
+    if (job.deployState === 'deploying' || job.deployState === 'deployed') {
+      return { status: 409, body: { ok: false, error: job.deployState === 'deployed' ? 'already deployed' : 'deploy in progress' } };
+    }
+    job.deployState = 'deploying';
+    let result;
+    try {
+      result = deploy(
+        path.join(repoRoot, 'mods', 'ampang'),
+        path.join(repoRoot, BUILD_REL),
+        { map: job.world, fromWorld: job.dirs.worldDir, captureDir: path.join(repoRoot, 'captures', 'live') }
+      );
+    } catch (e) {
+      job.deployState = 'failed';
+      return { status: 500, body: { ok: false, error: String(e && e.message ? e.message : e) } };
+    }
+    if (!result.ok) {
+      job.deployState = 'failed';
+      return { status: 500, body: { ok: false, error: String(result.error || 'deploy failed') } };
+    }
+    job.deployState = 'deployed';
+    job.deploy = { build: BUILD_REL, worlds: result.worlds, entry: result.entry };
+    return { status: 200, body: { ok: true, ...job.deploy } };
+  }
+
   // Idempotent. Queued jobs are cancelled and the queue cleared; a running
   // child is tree-killed (its close handler settles the record). This manager
   // keeps no timers, so nothing can outlive shutdown.
@@ -878,38 +1014,12 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
     }
   }
 
-  // POST body: actual-byte cap (never Content-Length), then JSON, then the
-  // closed schema, then the containment resolution.
+  // POST body: the shared reader (byte cap, JSON), then the closed schema,
+  // then the containment resolution.
   async function handleSubmit(req, res) {
-    const chunks = [];
-    let size = 0;
-    let tooLarge = false;
-    await new Promise((resolve) => {
-      req.on('data', (chunk) => {
-        if (tooLarge) return;
-        size += chunk.length;
-        if (size > MAX_BODY_BYTES) { tooLarge = true; resolve(); return; }
-        chunks.push(chunk);
-      });
-      req.on('end', resolve);
-      req.on('error', resolve);
-    });
-    if (tooLarge) {
-      sendJson(res, 413, { ok: false, error: `body exceeds ${MAX_BODY_BYTES} bytes` });
-      // req.destroy() tears down the socket shared with the response: destroy
-      // only after the 413 has been flushed, or the client may see a reset
-      // instead of the pinned 413 (IN-03).
-      if (res.writableFinished) req.destroy();
-      else res.once('finish', () => req.destroy());
-      return;
-    }
-    let parsed;
-    try {
-      parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    } catch {
-      sendJson(res, 400, { ok: false, error: 'body is not valid JSON' });
-      return;
-    }
+    const read = await readJsonBody(req);
+    if (!read.ok) { sendBodyFailure(req, res, read); return; }
+    const parsed = read.body;
     const validated = validateSubmission(parsed);
     if (!validated.ok) { sendJson(res, 400, { ok: false, error: validated.error }); return; }
     const resolved = resolveSubmission(validated.value, repoRoot);
@@ -938,6 +1048,28 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
       sendJson(res, result.status, result.body);
       return;
     }
+    const summaryMatch = /^\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/summary$/.exec(rest);
+    if (summaryMatch) {
+      if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: 'method not allowed' }, { Allow: 'GET' }); return; }
+      const job = jobs.get(summaryMatch[1]);
+      if (!job) { sendJson(res, 404, { ok: false, error: 'job not found' }); return; }
+      if (job.state !== 'done') { sendJson(res, 409, { ok: false, error: 'job has no summary' }); return; }
+      sendJson(res, 200, { ok: true, id: job.id, state: 'done', ...(job.result || {}) });
+      return;
+    }
+    const deployMatch = /^\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/deploy$/.exec(rest);
+    if (deployMatch) {
+      if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'method not allowed' }, { Allow: 'POST' }); return; }
+      readJsonBody(req).then((read) => {
+        if (!read.ok) { sendBodyFailure(req, res, read); return; }
+        const body = read.body;
+        const empty = !!body && typeof body === 'object' && !Array.isArray(body) && Object.getOwnPropertyNames(body).length === 0;
+        if (!empty) { sendJson(res, 400, { ok: false, error: 'deploy body must be an empty JSON object' }); return; }
+        const result = deployJob(deployMatch[1]);
+        sendJson(res, result.status, result.body);
+      }).catch(() => sendJson(res, 500, { ok: false, error: 'internal error' }));
+      return;
+    }
     const m = /^\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(rest);
     if (m) {
       if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: 'method not allowed' }, { Allow: 'GET' }); return; }
@@ -957,6 +1089,7 @@ module.exports = {
   validateSubmission,
   resolveSubmission,
   buildArgv,
+  buildCensus,
   checkRequestGuards,
   realpathDeepest,
   containedUnder,
