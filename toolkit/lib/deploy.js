@@ -107,7 +107,11 @@ function deploy(modDir, buildDir, opts = {}) {
   // Three-world assembly (16-04, replaces the 16-01 interim guard): the
   // putrajaya_test build carries ALL THREE trees, with metro sourced from the
   // pristine capture — never from the overlay (see deployThreeWorld).
-  if (opts.map === 'putrajaya_test') return deployThreeWorld(modDir, buildDir);
+  // `opts.fromWorld` (CLI --from-world) overrides only the generated tree;
+  // `opts.captureDir` pins the capture when the caller is cwd-independent.
+  if (opts.map === 'putrajaya_test') {
+    return deployThreeWorld(modDir, buildDir, { genTree: opts.fromWorld, captureDir: opts.captureDir });
+  }
   if (!fs.existsSync(modDir)) return { ok: false, error: `mod dir not found: ${modDir}` };
   if (!fs.existsSync(CAPTURE)) return { ok: false, error: `capture not found: ${CAPTURE}` };
   if (!fs.existsSync(path.join(modDir, 'mod.json'))) {
@@ -336,17 +340,21 @@ function finishAmpangBuild(modDir, buildDir, applied, copiedFiles, entry, maps) 
 // the PUTRAJAYA_TEST pick to LINK FAILED (no putrajaya tree there by design);
 // world-3 gate rows target builds/putrajaya_test only. builds/metro (pristine)
 // is explicitly not promised the new world.
-function deployThreeWorld(modDir, buildDir) {
+function deployThreeWorld(modDir, buildDir, opts = {}) {
   // Prerequisites fail closed BEFORE any write (house style of the Ampang-base
   // refusals): a wrong input must never leave a half-assembled build.
+  // opts.genTree overrides the generated world (the /__jobs deploy route hands
+  // it the job's own world dir); opts.captureDir pins the pristine capture for
+  // callers whose cwd is not the repo root. The defaults are today's behaviour.
+  const genTree = opts.genTree || path.join('mods', 'putrajaya_test', 'overlay', 'maps', 'putrajaya_test');
+  const captureDir = opts.captureDir || CAPTURE;
   if (!fs.existsSync(modDir)) return { ok: false, error: `mod dir not found: ${modDir}` };
-  if (!fs.existsSync(CAPTURE)) return { ok: false, error: `capture not found: ${CAPTURE}` };
+  if (!fs.existsSync(captureDir)) return { ok: false, error: `capture not found: ${captureDir}` };
   if (!fs.existsSync(path.join(modDir, 'mod.json'))) return { ok: false, error: `mod.json not found in ${modDir}` };
   const overlayDir = path.join(modDir, 'overlay');
   const overlayMaps = path.join(overlayDir, 'maps');
-  const genTree = path.join('mods', 'putrajaya_test', 'overlay', 'maps', 'putrajaya_test');
   const ampangTree = path.join(overlayMaps, 'ampang');
-  const captureMetroTree = path.join(CAPTURE, 'maps', 'metro');
+  const captureMetroTree = path.join(captureDir, 'maps', 'metro');
   if (!fs.existsSync(path.join(genTree, 'map.json'))) {
     return { ok: false, error: `${genTree}/map.json not found — a three-world build needs the generated putrajaya_test world` };
   }
@@ -378,7 +386,7 @@ function deployThreeWorld(modDir, buildDir) {
   // 1. Capture copy: builds/putrajaya_test starts as the pristine capture, so
   //    its maps/metro IS the pristine capture metro tree (name "metro") —
   //    kept, never overwritten by the overlay clone (skipTop below).
-  const copy = deployDirectory(CAPTURE, null, buildDir);
+  const copy = deployDirectory(captureDir, null, buildDir);
   if (!copy.ok) return { ok: false, build: buildDir, error: copy.error };
 
   // 2. Overlay everything else (3-card shell, spliced bundle, kit, title art)

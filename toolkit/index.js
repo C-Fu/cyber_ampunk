@@ -16,6 +16,9 @@ const FLAGS_WITH_VALUE = new Set(['--port', '--host', '--map', '--scenario', '--
   // generate-world (GEN-07): --pin takes a contained pin source path; the
   // pin-defaults flag (--from-pin) stays BOOLEAN and must never join this set.
   '--pin',
+  // deploy (21-03): --from-world overrides the generated putrajaya_test tree
+  // (only valid with --map putrajaya_test).
+  '--from-world',
   // forma-build (TOOL-02): every verb flag that consumes a following token is listed
   // here, so `--out builds/x` can never be read as the <script> positional (T-12-01).
   '--out', '--name', '--lod1', '--mode', '--matid', '--validator-bin', '--entries',
@@ -128,6 +131,11 @@ verbs.extract = (args) => (args.pos[0] ? extract(args.pos[0]) : { ok: false, err
 verbs.validate = (args) => (args.pos[0] ? validate(args.pos[0]) : { ok: false, error: 'usage: validate <file>' });
 verbs.pack = (args) => (args.pos[0] ? pack(args.pos[0]) : { ok: false, error: 'usage: pack <mod-dir>' });
 verbs.deploy = (args) => {
+  // --from-world overrides the generated tree of the three-world build only:
+  // it is meaningless (and would be silently ignored) for any other --map.
+  if (args.flags['from-world'] !== undefined && args.flags.map !== 'putrajaya_test') {
+    return { ok: false, error: '--from-world requires --map putrajaya_test' };
+  }
   if (args.flags.pristine === true) {
     const from = args.flags.from || 'captures/live';
     if (!args.pos[0]) return { ok: false, pristine: true, error: 'usage: deploy --pristine [--from captures/live] <build-dir>' };
@@ -149,8 +157,11 @@ verbs.deploy = (args) => {
   // only `--map ampang` was routed and every other value was silently dropped,
   // letting `--map bogus` exit 0 with the default build. deploy() rejects any
   // value outside the worlds allowlist and routes `ampang` to the Ampang base.
-  if (!(args.pos[0] && args.pos[1])) return { ok: false, error: `usage: deploy <mod-dir> <build-dir> [--map ${WORLDS.join('|')}] | deploy --ampang <build-dir> | deploy --pristine [--from <dir>] <build-dir> | deploy --shell <build-dir>` };
-  return deploy(args.pos[0], args.pos[1], args.flags.map !== undefined ? { map: args.flags.map } : {});
+  if (!(args.pos[0] && args.pos[1])) return { ok: false, error: `usage: deploy <mod-dir> <build-dir> [--map ${WORLDS.join('|')}] [--from-world <world-dir>] | deploy --ampang <build-dir> | deploy --pristine [--from <dir>] <build-dir> | deploy --shell <build-dir>` };
+  const deployOpts = {};
+  if (args.flags.map !== undefined) deployOpts.map = args.flags.map;
+  if (args.flags['from-world'] !== undefined) deployOpts.fromWorld = args.flags['from-world'];
+  return deploy(args.pos[0], args.pos[1], deployOpts);
 };
 verbs.serve = async (args) => {
   const result = await serve(args.pos[0], args.flags.port, args.flags.host, args.flags.probe, args.flags.jobs);

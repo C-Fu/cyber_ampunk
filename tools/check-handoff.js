@@ -18,13 +18,19 @@
 //                      The proof is the hash diff between two real runs, never
 //                      a declaration: a wire that leaked into roads, spawn or
 //                      the rasters fails here.
+//   deployFromWorld  - (21-03) the deploy generator-tree override: `--from-world
+//                      <dir>` must assemble that world under the putrajaya_test
+//                      id while the default deploy stays byte-identical, the
+//                      metro tree stays the pristine capture, the ampang tree
+//                      stays ampang, and the Putrajaya active pointer + pin tree
+//                      never move. Two real CLI deploys into scratch builds; a
+//                      negative (a tree without map.json) must fail closed.
 // Usage: node tools/check-handoff.js [--self-check]
-//   --self-check feeds a captured pair of run records (in memory, no
-//   generation) to the SAME wiresProblems predicate: the unmutated control must
-//   yield zero problems, and five mutations must each be caught -
-//   road-moved (a non-wires map field), wires-empty, wire-y, sidecar-count (a
-//   semantic sidecar field) and png-hash (a raster hash moved). A predicate
-//   that always returned [] would fail road-moved.
+//   --self-check feeds captured fixtures (in memory, no generation) to the SAME
+//   predicates the run sections use: wiresProblems (control clean; five
+//   mutations - road-moved, wires-empty, wire-y, sidecar-count, png-hash - each
+//   caught) and treeProblems (control clean; a mutated metro hash caught). A
+//   predicate that always returned [] would fail road-moved / the tree mutation.
 // Exit codes: 0 pass, 1 a check failed, 2 harness error.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -58,6 +64,49 @@ function deepEqual(a, b) { return canonical(a) === canonical(b); }
 function diffKeys(a, b) {
   const keys = new Set([...Object.keys(a || {}), ...Object.keys(b || {})]);
   return [...keys].filter((k) => !deepEqual(a ? a[k] : undefined, b ? b[k] : undefined));
+}
+
+// Recursive file map of a tree: rel path → SHA-256 (sorted traversal; dirs
+// recursed, files only). A missing directory yields {} - an absent tree is
+// compared by key set like any other.
+function treeHashes(dir) {
+  const out = {};
+  const walk = (d, relBase) => {
+    let entries = [];
+    try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const e of entries) {
+      const full = path.join(d, e.name);
+      const rel = relBase ? `${relBase}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(full, rel);
+      else if (e.isFile()) out[rel] = sha256File(full);
+    }
+  };
+  walk(dir, '');
+  return out;
+}
+
+// Pure comparator over two file maps: empty only when the trees are identical.
+// Names the FIRST class of difference per file (missing / unexpected / moved).
+function treeProblems(expected, actual) {
+  const problems = [];
+  const exp = expected && typeof expected === 'object' ? expected : {};
+  const act = actual && typeof actual === 'object' ? actual : {};
+  const keys = new Set([...Object.keys(exp), ...Object.keys(act)]);
+  for (const k of [...keys].sort()) {
+    if (!(k in exp)) problems.push(`unexpected file: ${k}`);
+    else if (!(k in act)) problems.push(`missing file: ${k}`);
+    else if (exp[k] !== act[k]) problems.push(`hash differs: ${k} (${String(exp[k]).slice(0, 12)}… != ${String(act[k]).slice(0, 12)}…)`);
+  }
+  return problems;
+}
+
+// One digest for a whole tree (sorted rel:hash lines), for before/after identity
+// of a tree that must not move.
+function treeDigest(dir) {
+  const h = treeHashes(dir);
+  const text = Object.keys(h).sort().map((k) => `${k}\0${h[k]}`).join('\n');
+  return crypto.createHash('sha256').update(text).digest('hex');
 }
 
 // Engine wire-row constants (map-schema.js: stride 7 [x0,y0,z0,x1,y1,z1,sag],
@@ -149,6 +198,16 @@ function generate(outRel, extra) {
   return { status: r.status, verdict, stderr: String(r.stderr || '').trim() };
 }
 
+// Spawn one toolkit CLI verb (deploy) the same way: last stdout line is the verdict.
+function runToolkit(args) {
+  const r = cp.spawnSync(process.execPath, ['toolkit/index.js', ...args], { cwd: REPO, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  const lines = String(r.stdout || '').split(/\r?\n/).filter((l) => l.trim() !== '');
+  const last = lines.length ? lines[lines.length - 1].trim() : '';
+  let verdict = null;
+  try { verdict = last ? JSON.parse(last) : null; } catch { verdict = null; }
+  return { status: r.status, verdict, stderr: String(r.stderr || '').trim() };
+}
+
 // Read one generation back as a run record. outputsSha256 is recomputed from
 // the bytes on disk (never trusted from the sidecar's own claim).
 function loadRun(worldDirRel) {
@@ -221,10 +280,138 @@ function selfCheckSection() {
   runCase('wire-y', 'caught', (p) => { p.with.map.wires[1] = 0.31; });
   runCase('sidecar-count', 'caught', (p) => { p.with.sidecar.counts.bridgeFeatures += 1; });
   runCase('png-hash', 'caught', (p) => { p.with.outputsSha256['landuse.png'] = 'e'.repeat(64); });
+
+  // deployTree: the pure tree comparator over a synthetic deployed tree. The
+  // control is identical; one mutated metro hash must be caught.
+  const treeRunCase = (name, expected, mutate) => {
+    const control = { 'map.json': 'a'.repeat(64), 'landuse.png': 'b'.repeat(64), 'minimap.png': 'c'.repeat(64) };
+    const actual = { ...control };
+    if (mutate) mutate(actual);
+    const problems = treeProblems(control, actual);
+    const pass = expected === 'pass' ? problems.length === 0 : problems.length > 0;
+    cases.push({
+      case: name,
+      expected,
+      observed: expected === 'pass'
+        ? (problems.length === 0 ? 'clean' : `flagged: ${problems[0]}`)
+        : (problems.length > 0 ? `caught: ${problems[0]}` : 'not caught'),
+      pass,
+    });
+  };
+  treeRunCase('deployTree/control', 'pass');
+  treeRunCase('deployTree/metro-hash', 'caught', (t) => { t['map.json'] = 'd'.repeat(64); });
   const ok = cases.every((c) => c.pass);
   const failed = cases.filter((c) => !c.pass).map((c) => ({ check: 'selfCheck', message: `${c.case} (expected ${c.expected}): ${c.observed}` }));
   console.log(JSON.stringify({ ok, verdict: ok ? 'PASS' : 'FAIL', mode: 'self-check', cases, failures: failed, durationMs: Date.now() - START_MS }));
   return ok ? 0 : 1;
+}
+
+// ---- section: wires visual-only -------------------------------------------
+async function wiresVisualOnlySection(scratch) {
+  // Section: wiresVisualOnly -- the same pin twice, with and without the flag.
+  const wiredRel = path.join(scratch, 'run-wires', 'putrajaya_test');
+  const plainRel = path.join(scratch, 'run-plain', 'putrajaya_test');
+  const wired = generate(wiredRel, ['--wires']);
+  const plain = generate(plainRel);
+  expect(wired.status === 0 && !!wired.verdict && wired.verdict.ok === true, 'wiresVisualOnly',
+    `--wires generation failed (status ${wired.status}): ${wired.verdict ? JSON.stringify(wired.verdict).slice(0, 400) : wired.stderr.slice(0, 400)}`);
+  expect(plain.status === 0 && !!plain.verdict && plain.verdict.ok === true, 'wiresVisualOnly',
+    `plain generation failed (status ${plain.status}): ${plain.verdict ? JSON.stringify(plain.verdict).slice(0, 400) : plain.stderr.slice(0, 400)}`);
+  if (wired.status === 0 && plain.status === 0) {
+    const withRun = loadRun(path.relative(REPO, wiredRel));
+    const withoutRun = loadRun(path.relative(REPO, plainRel));
+    const problems = wiresProblems(withRun, withoutRun);
+    for (const m of problems) expect(false, 'wiresVisualOnly', m);
+    if (problems.length === 0) {
+      console.error(`wiresVisualOnly: ${withRun.map.wires.length / WIRE_STRIDE} wire rows; map fields, sidecar and rasters identical`);
+    }
+  }
+}
+
+// ---- section: deploy --from-world ----------------------------------------
+async function deployFromWorldSection(scratch) {
+  const CREATION_WORLD_REL = 'mods/creation/overlay/maps/putrajaya_test';
+  const creationWorld = path.join(REPO, CREATION_WORLD_REL);
+  const putrajayaSource = path.join(REPO, 'mods', 'putrajaya_test', 'overlay', 'maps', 'putrajaya_test');
+  const putrajayaExtract = path.join(REPO, 'mods', 'putrajaya_test', 'extract');
+  const activePath = path.join(putrajayaExtract, 'active.json');
+  const activePin = readJson(activePath).pin;
+  const activePinDir = path.join(putrajayaExtract, activePin);
+  // The Putrajaya pointer + pin tree are the guard: byte-identical before and
+  // after every command in this section.
+  const pointerBefore = sha256File(activePath);
+  const pinTreeBefore = treeDigest(activePinDir);
+  const fileHash = (p) => (fs.existsSync(p) ? sha256File(p) : null);
+
+  // The creation world is the override source: generate it when absent (the
+  // create flow writes the same tree with --wires).
+  if (!fs.existsSync(path.join(creationWorld, 'map.json'))) {
+    const gen = generate(CREATION_WORLD_REL, ['--wires']);
+    expect(gen.status === 0 && !!gen.verdict && gen.verdict.ok === true, 'deployFromWorld',
+      `creation world generation failed (status ${gen.status}): ${gen.verdict ? JSON.stringify(gen.verdict).slice(0, 400) : gen.stderr.slice(0, 400)}`);
+  }
+
+  const defaultBuild = path.join(scratch, 'default');
+  const overBuild = path.join(scratch, 'over');
+  const def = runToolkit(['deploy', 'mods/ampang', defaultBuild, '--map', 'putrajaya_test']);
+  const over = runToolkit(['deploy', 'mods/ampang', overBuild, '--map', 'putrajaya_test', '--from-world', CREATION_WORLD_REL]);
+
+  const expectedWorlds = ['ampang', 'metro', 'putrajaya_test'];
+  for (const [label, r] of [['default', def], ['from-world', over]]) {
+    expect(r.status === 0 && !!r.verdict && r.verdict.ok === true, 'deployFromWorld',
+      `${label} deploy failed (status ${r.status}): ${r.verdict ? JSON.stringify(r.verdict).slice(0, 400) : r.stderr.slice(0, 400)}`);
+    const worlds = r.verdict && Array.isArray(r.verdict.worlds) ? r.verdict.worlds : null;
+    expect(!!worlds && worlds.join(',') === expectedWorlds.join(','), 'deployFromWorld',
+      `${label} deploy worlds ${JSON.stringify(worlds)} (expected ${expectedWorlds.join(',')})`);
+  }
+
+  // The default tree is the Putrajaya source; the override is the creation world.
+  expect(fileHash(path.join(defaultBuild, 'maps', 'putrajaya_test', 'map.json')) === fileHash(path.join(putrajayaSource, 'map.json')),
+    'deployFromWorld', 'the default deploy did not ship the Putrajaya source tree (default genTree moved)');
+  expect(fileHash(path.join(overBuild, 'maps', 'putrajaya_test', 'map.json')) === fileHash(path.join(creationWorld, 'map.json')),
+    'deployFromWorld', '--from-world did not ship the creation world');
+
+  // Metro is the pristine capture and ampang is the overlay world in BOTH builds.
+  const captureMetroTree = treeHashes(path.join(REPO, 'captures', 'live', 'maps', 'metro'));
+  for (const [label, build] of [['default', defaultBuild], ['from-world', overBuild]]) {
+    for (const m of treeProblems(captureMetroTree, treeHashes(path.join(build, 'maps', 'metro')))) {
+      expect(false, 'deployFromWorld', `${label} deploy metro tree differs from the pristine capture: ${m}`);
+    }
+    let ampangName = null;
+    try { ampangName = readJson(path.join(build, 'maps', 'ampang', 'map.json')).name; } catch { ampangName = null; }
+    expect(ampangName === 'ampang', 'deployFromWorld', `${label} deploy ampang tree declares name ${JSON.stringify(ampangName)}`);
+  }
+
+  // Negative: a --from-world directory without map.json fails closed, naming it.
+  const emptyWorld = path.join(scratch, 'empty-world');
+  fs.mkdirSync(emptyWorld, { recursive: true });
+  const negBuild = path.join(scratch, 'neg');
+  const neg = runToolkit(['deploy', 'mods/ampang', negBuild, '--map', 'putrajaya_test', '--from-world', emptyWorld]);
+  expect(neg.status !== 0, 'deployFromWorld', `--from-world over a tree without map.json exited ${neg.status} (must fail)`);
+  const negError = neg.verdict && typeof neg.verdict.error === 'string' ? neg.verdict.error : '';
+  expect(negError.includes('map.json not found') && negError.includes('empty-world'), 'deployFromWorld',
+    `negative deploy error ${JSON.stringify(negError)} does not name the missing tree`);
+  expect(!fs.existsSync(negBuild), 'deployFromWorld', 'the negative deploy wrote a build before failing');
+
+  // Negative: --from-world without --map putrajaya_test is refused.
+  const mism = runToolkit(['deploy', 'mods/ampang', path.join(scratch, 'mism'), '--from-world', CREATION_WORLD_REL]);
+  expect(mism.status !== 0 && !!mism.verdict && String(mism.verdict.error || '').includes('--from-world requires --map putrajaya_test'),
+    'deployFromWorld', `--from-world without --map putrajaya_test: status ${mism.status} ${JSON.stringify(mism.verdict && mism.verdict.error)}`);
+
+  // The guard: the Putrajaya pointer and active pin tree never moved.
+  expect(sha256File(activePath) === pointerBefore, 'deployFromWorld', 'the Putrajaya active pointer changed');
+  expect(treeDigest(activePinDir) === pinTreeBefore, 'deployFromWorld', 'the Putrajaya active pin tree changed');
+}
+
+// Run one section, recording it even when it throws, and mark it in `checks`.
+async function runSection(name, fn) {
+  const before = failures.length;
+  try {
+    await fn();
+  } catch (e) {
+    expect(false, name, `threw: ${e && e.message ? e.message : e}`);
+  }
+  mark(name, before);
 }
 
 async function main() {
@@ -233,29 +420,8 @@ async function main() {
   try {
     fs.mkdirSync(path.join(REPO, 'builds'), { recursive: true });
     scratch = fs.mkdtempSync(path.join(REPO, 'builds', '.handoff-check-'));
-
-    // Section: wiresVisualOnly -- the same pin twice, with and without the flag.
-    {
-      const before = failures.length;
-      const wiredRel = path.join(scratch, 'run-wires', 'putrajaya_test');
-      const plainRel = path.join(scratch, 'run-plain', 'putrajaya_test');
-      const wired = generate(wiredRel, ['--wires']);
-      const plain = generate(plainRel);
-      expect(wired.status === 0 && !!wired.verdict && wired.verdict.ok === true, 'wiresVisualOnly',
-        `--wires generation failed (status ${wired.status}): ${wired.verdict ? JSON.stringify(wired.verdict).slice(0, 400) : wired.stderr.slice(0, 400)}`);
-      expect(plain.status === 0 && !!plain.verdict && plain.verdict.ok === true, 'wiresVisualOnly',
-        `plain generation failed (status ${plain.status}): ${plain.verdict ? JSON.stringify(plain.verdict).slice(0, 400) : plain.stderr.slice(0, 400)}`);
-      if (wired.status === 0 && plain.status === 0) {
-        const withRun = loadRun(path.relative(REPO, wiredRel));
-        const withoutRun = loadRun(path.relative(REPO, plainRel));
-        const problems = wiresProblems(withRun, withoutRun);
-        for (const m of problems) expect(false, 'wiresVisualOnly', m);
-        if (problems.length === 0) {
-          console.error(`wiresVisualOnly: ${withRun.map.wires.length / WIRE_STRIDE} wire rows; map fields, sidecar and rasters identical`);
-        }
-      }
-      mark('wiresVisualOnly', before);
-    }
+    await runSection('wiresVisualOnly', () => wiresVisualOnlySection(scratch));
+    await runSection('deployFromWorld', () => deployFromWorldSection(scratch));
   } finally {
     if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
   }
