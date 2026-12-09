@@ -74,6 +74,62 @@
     </div>
     <button id="clear-window" class="secondary" type="button" disabled>Clear window</button>
   </section>
+
+  <section id="world-section" aria-labelledby="world-heading">
+    <h2 id="world-heading">World</h2>
+    <p id="source-pin" hidden>Source pin: <span id="source-pin-name"></span> <button id="source-pin-clear" class="secondary" type="button">Use a new location</button></p>
+    <button id="create-world" class="primary" type="button">Create world</button>
+    <p id="create-reason"></p>
+
+    <div id="job-block" hidden>
+      <h3 id="job-heading">Job</h3>
+      <p id="job-state" role="status" aria-live="polite" data-state="queued">Queued</p>
+      <p id="job-stage"></p>
+      <p id="poll-note"></p>
+      <p class="caption">Log tail</p>
+      <pre id="job-log">No log output yet.</pre>
+      <button id="job-cancel" class="secondary" type="button">Cancel job</button>
+    </div>
+
+    <div id="census-block" hidden>
+      <h3 id="census-heading">Census</h3>
+      <dl id="census-list"></dl>
+      <p id="census-overlay-note" hidden>Neon centerline overlay: included (visual only; no colliders or gameplay changes).</p>
+      <a id="open-viewer" class="primary" target="_blank" rel="noopener" hidden>Open viewer</a>
+      <p id="open-viewer-caption" class="caption" hidden>Opens in a new tab</p>
+      <p id="open-viewer-unavailable" class="caption" hidden>Pin not reported yet.</p>
+    </div>
+
+    <div id="job-error" role="alert" hidden>
+      <h3 id="job-error-heading">The world job failed</h3>
+      <p id="job-error-meta"></p>
+      <p id="job-error-message"></p>
+      <pre id="job-error-log"></pre>
+      <p id="job-error-path"></p>
+      <button id="job-retry" class="secondary" type="button">Retry</button>
+    </div>
+
+    <div id="deploy-block" hidden>
+      <h3 id="deploy-heading">Deploy</h3>
+      <button id="deploy-button" class="primary" type="button">Deploy to builds/creation</button>
+      <p id="deploy-status" role="status"></p>
+      <p id="deploy-details" class="caption">World: putrajaya_test · Build: builds/creation</p>
+      <div id="launch-hint" hidden>
+        <h4 id="launch-heading" tabindex="-1">Launch hint</h4>
+        <div class="launch-row">
+          <span class="launch-label">Serve</span>
+          <code id="launch-serve"></code>
+          <button class="copy secondary" type="button">Copy</button>
+        </div>
+        <div class="launch-row">
+          <span class="launch-label">Open</span>
+          <code id="launch-open"></code>
+          <button class="copy secondary" type="button">Copy</button>
+        </div>
+        <p id="launch-caption">Nothing is launched for you. Run the command above, then open the URL.</p>
+      </div>
+    </div>
+  </section>
 </aside>
 
 <div id="map-wrap">
