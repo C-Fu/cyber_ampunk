@@ -40,6 +40,7 @@
     "check:jobs": "node tools/check-jobs.js",
     "check:jobs:selftest": "node tools/check-jobs.js --self-check",
     "check:handoff": "node tools/check-handoff.js",
+    "check:handoff:selftest": "node tools/check-handoff.js --self-check",
     "verify:title": "node tools/check-title-gate.js",
     "verify:probe": "node tools/check-gpu-probe-live.js",
     "verify:select": "node toolkit/index.js verify builds/ampang --scenario select --map-name ampang",

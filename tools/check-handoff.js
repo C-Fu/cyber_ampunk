@@ -19,6 +19,12 @@
 //                      a declaration: a wire that leaked into roads, spawn or
 //                      the rasters fails here.
 // Usage: node tools/check-handoff.js [--self-check]
+//   --self-check feeds a captured pair of run records (in memory, no
+//   generation) to the SAME wiresProblems predicate: the unmutated control must
+//   yield zero problems, and five mutations must each be caught -
+//   road-moved (a non-wires map field), wires-empty, wire-y, sidecar-count (a
+//   semantic sidecar field) and png-hash (a raster hash moved). A predicate
+//   that always returned [] would fail road-moved.
 // Exit codes: 0 pass, 1 a check failed, 2 harness error.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -26,6 +32,7 @@ const crypto = require('node:crypto');
 const cp = require('node:child_process');
 
 const REPO = path.join(__dirname, '..');
+const SELF_CHECK = process.argv.includes('--self-check');
 const START_MS = Date.now();
 
 const failures = [];
@@ -151,7 +158,77 @@ function loadRun(worldDirRel) {
   return { map: readJson(path.join(REPO, worldDirRel, 'map.json')), sidecar, outputsSha256 };
 }
 
+// Captured pair of run records for --self-check: a valid with/without-wires
+// pair that the unmutated predicate accepts, so each mutation below proves a
+// specific predicate is alive. No files are read and nothing is generated.
+function fixturePair() {
+  const withMap = {
+    version: 1,
+    name: 'putrajaya_test',
+    bounds: { minX: -1200, maxX: 1200, minZ: -1000, maxZ: 1000 },
+    texture: { url: 'landuse.png', bounds: { minX: -1200, maxX: 1200, minZ: -1200, maxZ: 1200 }, size: 2048, roadRange: 24, landRange: 48 },
+    minimap: { url: 'minimap.png', bounds: { minX: -1200, maxX: 1200, minZ: -1000, maxZ: 1000 } },
+    spawn: { position: [10, 20], yaw: 0.5, road: 0 },
+    nodes: [[0, 0, 1], [5, 0, 1]],
+    roads: [{ points: [[0, 0], [5, 0]], width: 8, type: 'street', a: 0, b: 1 }],
+    buildings: [],
+    fillers: [1, 2, 0, 3, 4, 5, 6],
+    highways: [],
+    bridges: [],
+    landmarks: { assets: [], placements: [] },
+    wires: [0, WIRE_Y, 0, 2.5, WIRE_Y, 0, WIRE_SAG, 2.5, WIRE_Y, 0, 5, WIRE_Y, 0, WIRE_SAG],
+  };
+  const plainMap = JSON.parse(JSON.stringify(withMap));
+  plainMap.wires = [];
+  const withSidecar = {
+    pin: { pinDir: 'mods/putrajaya_test/extract/pin-1' },
+    params: { center: { lat: 2.934, lon: 101.681 }, bboxW: 2400, bboxH: 2000, out: 'builds/x/run-wires/putrajaya_test', name: 'putrajaya_test' },
+    counts: { roadFeatures: 1442, bridgeFeatures: 28 },
+    graph: { nodes: 1500, edges: 1920 },
+    spawn: { osm_id: 23844459 },
+    outputsSha256: { 'map.json': 'a'.repeat(64), 'landuse.png': 'c'.repeat(64), 'minimap.png': 'd'.repeat(64) },
+  };
+  const plainSidecar = JSON.parse(JSON.stringify(withSidecar));
+  plainSidecar.params.out = 'builds/x/run-plain/putrajaya_test';
+  plainSidecar.outputsSha256['map.json'] = 'b'.repeat(64);
+  return {
+    with: { map: withMap, sidecar: withSidecar, outputsSha256: JSON.parse(JSON.stringify(withSidecar.outputsSha256)) },
+    without: { map: plainMap, sidecar: plainSidecar, outputsSha256: JSON.parse(JSON.stringify(plainSidecar.outputsSha256)) },
+  };
+}
+
+// --self-check: the SAME wiresProblems predicate must pass the control and
+// catch every mutation. Exits 0 only when all six cases hold.
+function selfCheckSection() {
+  const cases = [];
+  const runCase = (name, expected, mutate) => {
+    const pair = fixturePair();
+    if (mutate) mutate(pair);
+    const problems = wiresProblems(pair.with, pair.without);
+    const pass = expected === 'pass' ? problems.length === 0 : problems.length > 0;
+    cases.push({
+      case: name,
+      expected,
+      observed: expected === 'pass'
+        ? (problems.length === 0 ? 'clean' : `flagged: ${problems[0]}`)
+        : (problems.length > 0 ? 'caught' : 'not caught'),
+      pass,
+    });
+  };
+  runCase('control', 'pass');
+  runCase('road-moved', 'caught', (p) => { p.with.map.roads[0].points[0][0] += 1; });
+  runCase('wires-empty', 'caught', (p) => { p.with.map.wires = []; });
+  runCase('wire-y', 'caught', (p) => { p.with.map.wires[1] = 0.31; });
+  runCase('sidecar-count', 'caught', (p) => { p.with.sidecar.counts.bridgeFeatures += 1; });
+  runCase('png-hash', 'caught', (p) => { p.with.outputsSha256['landuse.png'] = 'e'.repeat(64); });
+  const ok = cases.every((c) => c.pass);
+  const failed = cases.filter((c) => !c.pass).map((c) => ({ check: 'selfCheck', message: `${c.case} (expected ${c.expected}): ${c.observed}` }));
+  console.log(JSON.stringify({ ok, verdict: ok ? 'PASS' : 'FAIL', mode: 'self-check', cases, failures: failed, durationMs: Date.now() - START_MS }));
+  return ok ? 0 : 1;
+}
+
 async function main() {
+  if (SELF_CHECK) return selfCheckSection();
   let scratch = null;
   try {
     fs.mkdirSync(path.join(REPO, 'builds'), { recursive: true });
