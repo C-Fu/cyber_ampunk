@@ -41,6 +41,13 @@
 // fetches (no method). picker (Phase 21) — INDEX_URL declared once and
 // fetched, aria-current rows with roving tabindex and arrow keys, and the
 // single location.assign reload path preserving the whole query.
+// compare (Phase 21) — the compare controller and markup: table ids, locked
+// copy, the four columns/rows, the guarded synced camera, the lazy second map
+// removed on uncheck, and the bbox-area row using the metre mirror with the
+// km2 divisor. metres-mirror (Phase 21) — the app.js metresPerDegree mirror
+// is extracted (balanced braces), evaled in isolation and asserted numerically
+// against toolkit/lib/geo/project.js at the pinned latitude on both axes
+// (relative 1e-9).
 // zero-network-scan — first-party viewer files only (vendor hash-pinned):
 // no external URLs except the single attribution allowlist entry located in
 // the customAttribution string, no hosted-CDN or elevation tokens, no key
@@ -77,6 +84,7 @@ const process = require('node:process');
 const http = require('node:http');
 const { serve } = require('../toolkit/lib/serve.js');
 const { WIDTH_TABLE } = require('../toolkit/lib/geo/widths.js');
+const projectGeo = require('../toolkit/lib/geo/project.js');
 
 const SELF_CHECK = process.argv.includes('--self-check');
 
@@ -496,6 +504,67 @@ function decodeGlyphBucket(buf) {
   return stacks;
 }
 
+// --- Phase 21 plan 05 additions: compare contract + metres mirror. ---
+// The viewer cannot import the CommonJS projection module, so app.js mirrors
+// metresPerDegree. Both the default run and --self-check use these helpers:
+// the function source is extracted with a balanced-brace walk, evaled in
+// isolation (the page file is never imported), and compared numerically.
+function extractFunctionBalanced(text, name) {
+  const start = text.search(new RegExp('function\\s+' + name + '\\s*\\('));
+  if (start === -1) return null;
+  const open = text.indexOf('{', start);
+  if (open === -1) return null;
+  let depth = 0;
+  for (let i = open; i < text.length; i += 1) {
+    if (text[i] === '{') depth += 1;
+    else if (text[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
+function extractMetresImpl(text) {
+  const fnSrc = extractFunctionBalanced(text, 'metresPerDegree');
+  const constMatch = text.match(/const\s+EARTH_R\s*=\s*[^;]+;/);
+  if (fnSrc === null || constMatch === null) return null;
+  try {
+    return new Function(`${constMatch[0]}\n${fnSrc}\nreturn metresPerDegree;`)();
+  } catch {
+    return null;
+  }
+}
+
+const MIRROR_LAT = 2.93;
+const MIRROR_REL_EPS = 1e-9;
+
+function relativeDiff(a, b) {
+  if (a === b) return 0;
+  return Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b), Number.MIN_VALUE);
+}
+
+// Numeric comparator shared by the run and the self-check: both axes of the
+// extracted mirror must match toolkit/lib/geo/project.js at the pinned
+// latitude within the relative epsilon. Returns human-readable problems.
+function mirrorProblems(fn) {
+  if (typeof fn !== 'function') return ['metresPerDegree is not a function'];
+  const want = projectGeo.metresPerDegree(MIRROR_LAT);
+  let got = null;
+  try { got = fn(MIRROR_LAT); } catch (e) { return [`metresPerDegree threw (${e && e.message ? e.message : e})`]; }
+  if (!got || !Number.isFinite(got.lat) || !Number.isFinite(got.lon)) {
+    return [`metresPerDegree(${MIRROR_LAT}) must return finite lat/lon (got ${JSON.stringify(got)})`];
+  }
+  const problems = [];
+  for (const axis of ['lat', 'lon']) {
+    const d = relativeDiff(got[axis], want[axis]);
+    if (!(d <= MIRROR_REL_EPS)) {
+      problems.push(`${axis} must equal project.js within relative ${MIRROR_REL_EPS} at lat ${MIRROR_LAT} (got ${got[axis]} vs ${want[axis]}, relative ${d})`);
+    }
+  }
+  return problems;
+}
+
 async function main() {
   let scratchRoot = null;
   try {
@@ -650,6 +719,44 @@ async function main() {
           'the dot-dot-less mutant must accept a..b (so the fixture discriminates)');
       }
       mark('pin-grammar-self-check', before);
+
+      // Metres mirror (Phase 21): the real extracted function passes the
+      // numeric comparator, the unmutated copy is the control, and two
+      // mutants - swapped axes (lat computed with the cosine) and the cosine
+      // term dropped - must each be caught by the SAME comparator.
+      before = failures.length;
+      let appSrcForMirror = '';
+      try { appSrcForMirror = fs.readFileSync(path.join(REPO, 'toolkit', 'viewer', 'app.js'), 'utf8'); } catch { appSrcForMirror = ''; }
+      const mirrorSrc = extractFunctionBalanced(appSrcForMirror, 'metresPerDegree');
+      expect(mirrorSrc !== null, 'metres-mirror-self-check',
+        'metresPerDegree function source must be extractable from app.js');
+      const earthMatch = appSrcForMirror.match(/const\s+EARTH_R\s*=\s*[^;]+;/);
+      expect(earthMatch !== null, 'metres-mirror-self-check',
+        'EARTH_R constant must be extractable from app.js');
+      const evalMirror = (src) => {
+        try { return new Function(`${earthMatch ? earthMatch[0] : ''}\n${src}\nreturn metresPerDegree;`)(); } catch { return null; }
+      };
+      const mirrorBase = mirrorSrc !== null && earthMatch !== null ? evalMirror(mirrorSrc) : null;
+      expect(typeof mirrorBase === 'function', 'metres-mirror-self-check',
+        'extracted mirror source must eval to a function');
+      if (typeof mirrorBase === 'function' && mirrorSrc !== null) {
+        expect(mirrorProblems(mirrorBase).length === 0, 'metres-mirror-self-check',
+          `control: the unmutated mirror must pass (${mirrorProblems(mirrorBase).join('; ')})`);
+        const swapSrc = mirrorSrc
+          .replace('const lat =', 'const lon =')
+          .replace('return { lat, lon: lat *', 'return { lon, lat: lon *');
+        const droppedSrc = mirrorSrc.replace(' * Math.cos(lat0 * Math.PI / 180)', '');
+        for (const [label, src] of [['swapped axes', swapSrc], ['cosine dropped', droppedSrc]]) {
+          expect(src !== mirrorSrc, 'metres-mirror-self-check', `${label} mutation must change the source`);
+          const mutant = evalMirror(src);
+          expect(typeof mutant === 'function', 'metres-mirror-self-check', `${label} mutant must eval to a function`);
+          if (typeof mutant === 'function') {
+            expect(mirrorProblems(mutant).length > 0, 'metres-mirror-self-check',
+              `${label} mutant must be caught by the numeric comparator`);
+          }
+        }
+      }
+      mark('metres-mirror-self-check', before);
     } else {
       // fresh-pin-parity: active pin vs historical pin, road name masked.
       let before = failures.length;
@@ -1165,6 +1272,68 @@ async function main() {
       expect(!/\/__creation\/[^`$'"]+features\.geojson/.test(appText), 'picker',
         'no hardcoded pin may appear in the creation features path');
       mark('picker', before);
+
+      // compare (Phase 21): the compare controller and its markup. Copy tokens
+      // are asserted over the compare surface (app.js + index.html) because
+      // the wiring lives in the controller and the labels/headers/rows in the
+      // panel; ids are additionally required in app.js where they are looked
+      // up. The table is a real table (caption + scoped headers), the note is
+      // the single new alert region, and the bbox-area row uses the metre
+      // mirror with the km2 divisor.
+      before = failures.length;
+      const compareSurface = appText + '\n' + htmlText;
+      for (const token of [
+        'compare-toggle', 'sync-toggle', 'compare-table',
+        'Compare with Putrajaya', 'Sync cameras',
+        'Metric', 'Selected', 'Putrajaya', 'Δ',
+        'Buildings', 'Roads', 'Water', 'Bbox area',
+        // The plan's token is `map.remove()` (the MapLibre Map method); the
+        // second instance is the variable compareMap, so the literal call is
+        // compareMap.remove() followed by nulling - asserting both is the
+        // same contract and a stronger one (the primary map is never removed).
+        'compareMap.remove()', 'compareMap = null',
+        'jumpTo', 'if (syncing) return', 'if (!compareMap)',
+        'buildStyle(', 'Selected · ', 'Reference · ',
+      ]) {
+        expect(compareSurface.includes(token), 'compare', `missing compare token: ${token}`);
+      }
+      for (const id of ['compare-toggle', 'sync-toggle', 'compare-table']) {
+        expect(appText.includes(id), 'compare', `compare wiring must look up #${id} in app.js`);
+      }
+      const compareTableIdx = htmlText.indexOf('id="compare-table"');
+      const compareTableEnd = compareTableIdx === -1 ? -1 : htmlText.indexOf('</table>', compareTableIdx);
+      const compareTableHtml = compareTableIdx !== -1 && compareTableEnd !== -1
+        ? htmlText.slice(compareTableIdx, compareTableEnd)
+        : '';
+      expect(compareTableHtml.includes('<caption'), 'compare',
+        'compare table must carry a caption');
+      expect(compareTableHtml.includes('scope="col"'), 'compare',
+        'compare table column headers must use scope="col"');
+      expect(compareTableHtml.includes('scope="row"'), 'compare',
+        'compare metric cells must use scope="row"');
+      expect(/id="compare-note"[^>]*role="alert"/.test(htmlText), 'compare',
+        '#compare-note must carry role="alert"');
+      const bboxFnSrc = extractFunctionBalanced(appText, 'bboxAreaKm2');
+      expect(bboxFnSrc !== null, 'compare', 'bboxAreaKm2 function must exist in app.js');
+      if (bboxFnSrc !== null) {
+        expect(bboxFnSrc.includes('metresPerDegree('), 'compare',
+          'bbox area must use the metresPerDegree mirror');
+        expect(bboxFnSrc.includes('1e6'), 'compare',
+          'bbox area must divide by 1e6 for km2');
+      }
+      mark('compare', before);
+
+      // metres-mirror (Phase 21): the app.js mirror of project.js
+      // metresPerDegree must be numerically equal on both axes at the pinned
+      // latitude (relative 1e-9) - never trusted by eye.
+      before = failures.length;
+      const mirrorFn = extractMetresImpl(appText);
+      expect(typeof mirrorFn === 'function', 'metres-mirror',
+        'metresPerDegree (with EARTH_R) must be extractable from app.js');
+      if (typeof mirrorFn === 'function') {
+        for (const problem of mirrorProblems(mirrorFn)) expect(false, 'metres-mirror', problem);
+      }
+      mark('metres-mirror', before);
 
       // zero-network-scan: first-party files only (vendor dist is pinned by
       // hash instead). One attribution-URL allowlist entry, inside the
