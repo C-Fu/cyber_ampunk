@@ -15,7 +15,7 @@
 - Decimal phases (19.1, 19.2…) are reserved for urgent insertions via `/gsd-insert-phase`
 
 - [x] **Phase 19: Job Server Foundation & Creation Root** - Dev-only validated `/__jobs` control plane on `toolkit serve`, with stage progress, queueing, cancel (whole-tree kill) and a creation root that never touches the Putrajaya artifacts (completed 2026-12-09)
-- [ ] **Phase 20: Create Page & Location Input** - `create.html`/`create.js`: Nominatim search, click/drag bbox with resize handles, raw lat/lon, presets + custom W×H with a live metre preview on a blank graticule canvas
+- [x] **Phase 20: Create Page & Location Input** - `create.html`/`create.js`: Nominatim search, click/drag bbox with resize handles, raw lat/lon, presets + custom W×H with a live metre preview on a blank graticule canvas (completed 2026-12-09)
 - [ ] **Phase 21: Handoff & Deploy** - Census summary, `?pin=` viewer auto-open backed by a creation-root mount fallback, one-click deploy to `builds/creation` with launch hint, a side-by-side compare against the Putrajaya extract, a title-shell MAP VIEWER link, a viewer map picker over available pins, and an opt-in smoothed neon centerline overlay (engine wires, visual-only)
 - [ ] **Phase 22: E2E Proof & Gate Integration** - `check-create-ui` + `check-jobs` as gate rows with negative fixtures, one fresh-location end-to-end boot + drive proof, and multi-minute stage-progress evidence
 
@@ -87,7 +87,7 @@ Research (`SUMMARY.md`) suggested four phases (job foundation, create page, hand
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 19. Job Server Foundation & Creation Root | 3/3 | Complete   | 2026-12-09 |
-| 20. Create Page & Location Input | 0 | Not started | - |
+| 20. Create Page & Location Input | 3/3 | Complete   | 2026-12-09 |
 | 21. Handoff & Deploy | 0 | Not started | - |
 | 22. E2E Proof & Gate Integration | 0 | Not started | - |
 
