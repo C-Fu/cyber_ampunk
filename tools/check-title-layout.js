@@ -70,6 +70,7 @@ const COPY = {
   putrajayaMeta: 'PUTRA MOSQUE · LAKE · NEON',
   shellTagline: 'Three cities under the same rain. Pick your world.',
   credit: '://BY C-Fu',
+  viewerLink: 'MAP VIEWER',
   loading: 'LOADING WORLD',
   errorHeading: 'LINK FAILED',
   errorBody: "Couldn't load the world. Check your connection and try again.",
@@ -205,6 +206,7 @@ function DOM_COPY() {
     putrajayaMeta: t('.intro-card[data-world="putrajaya_test"] .intro-card__meta'),
     shellTagline: t('.intro-tagline'),
     credit: t('.intro-credit'),
+    viewerLink: t('.intro-footer__link'),
     loading: t('.intro-hint'),
     errorHeading: t('.intro-error__heading'),
     errorBody: t('.intro-error__body'),
@@ -511,6 +513,13 @@ function staticContract(html, build, entry) {
     putrajayaButton: html.includes(`<button type="button" class="intro-button intro-button--putrajaya_test" data-world="putrajaya_test">${COPY.enterPutrajayaTest}</button>`),
     zwspNames: /<h2 class="intro-card__name" id="card-name-metro">METRO&#8203;<\/h2>/.test(html) && /<h2 class="intro-card__name" id="card-name-ampang">AMPUNK&#8203;<\/h2>/.test(html) && /<h2 class="intro-card__name" id="card-name-putrajaya_test">PUTRAJAYA_<wbr>TEST&#8203;<\/h2>/.test(html),
     zwspTaglines: html.includes(`${COPY.metroTagline}&#8203;</p>`) && html.includes(`${COPY.ampangTagline}&#8203;</p>`) && html.includes(`${COPY.putrajayaTagline}&#8203;</p>`),
+    // The single MAP VIEWER footer anchor (Phase 21): exact markup, exactly one
+    // /__viewer/ anchor, and it sits after the credit inside the stack.
+    footerLink: /<p class="intro-footer"><a class="intro-footer__link" href="\/__viewer\/">MAP VIEWER<\/a><\/p>/.test(html),
+    oneViewerAnchor: count(/<a\b[^>]*href="\/__viewer\/"/g) === 1,
+    footerAfterCredit: html.indexOf('class="intro-footer"') !== -1
+      && html.indexOf('class="intro-credit"') !== -1
+      && html.indexOf('class="intro-footer"') > html.indexOf('class="intro-credit"'),
   };
   const copy = {
     enterMetro: hooks.metroButton,
@@ -820,6 +829,41 @@ function staticContract(html, build, entry) {
         mark(`${key}.ready.arrowKeysRoveWithoutActivating`, !!f2 && f2.world === 'ampang' && !!f3 && f3.world === 'metro' && hitsAfterArrows === hitsAtLoad && (await shellState(page)) === 'ready',
           `ArrowRight→${f2 && f2.world} ArrowLeft→${f3 && f3.world} bundle requests started by the keys=${hitsAfterArrows - hitsAtLoad} state=${await shellState(page)}`);
 
+        // Footer link (Phase 21): Tab from the LAST ENTER button reaches the
+        // MAP VIEWER anchor and Shift+Tab returns to it - the roving handler
+        // intercepts arrows/Enter/Space only, so Tab order stays native.
+        const lastWorld = buttonWorlds[buttonWorlds.length - 1];
+        await page.evaluate((w) => {
+          const el = document.querySelector(`button.intro-button[data-world="${w}"]`);
+          if (el) el.focus();
+        }, lastWorld);
+        await page.keyboard.press('Tab');
+        const fFooter = await page.evaluate(FOCUS);
+        await page.keyboard.press('Shift+Tab');
+        const fLast = await page.evaluate(FOCUS);
+        rec.ready.footerTab = { forward: fFooter, back: fLast };
+        mark(`${key}.ready.footerLinkReachable`,
+          !!fFooter && fFooter.tag === 'a' && fFooter.cls === 'intro-footer__link' && fFooter.text === COPY.viewerLink
+            && !!fLast && fLast.world === lastWorld,
+          `Tab from ${lastWorld} → ${JSON.stringify(fFooter)}; Shift+Tab → ${JSON.stringify(fLast)}`);
+        // Evidence, not a marker: whether the link is inside the viewport at
+        // load (TO-VERIFY per the UI-SPEC; the ENTER in-view markers keep
+        // precedence if a short viewport scrolls the footer).
+        rec.ready.footerLink = await page.evaluate(() => {
+          const shell = document.getElementById('title-shell');
+          if (shell) shell.scrollTop = 0;
+          const a = document.querySelector('.intro-footer__link');
+          if (!a) return null;
+          const b = a.getBoundingClientRect();
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          const r = (n) => Math.round(n * 100) / 100;
+          return {
+            x: r(b.left), y: r(b.top), w: r(b.width), h: r(b.height), right: r(b.right), bottom: r(b.bottom),
+            inView: b.left >= -0.5 && b.top >= -0.5 && b.right <= vw + 0.5 && b.bottom <= vh + 0.5,
+          };
+        });
+
         // Reduced motion: no transition, no animation, identical layout.
         const sigA = await page.evaluate(LAYOUT_SIG);
         await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -953,15 +997,28 @@ function staticContract(html, build, entry) {
             rec.error.retryFocusRingForcedColors = ringFc;
             mark(`${key}.error1.retryFocusRingInForcedColors`, ringFc.painted === true, `outline ${ringFc.outlineStyle} ${ringFc.outlineWidth || ''}, band=${JSON.stringify(ringFc.on)} gap=${JSON.stringify(ringFc.ref)}`);
             // Focus order around RETRY: with RETRY focused, Shift+Tab steps
-            // back to the last ENTER button and Tab returns to RETRY.
+            // back over the MAP VIEWER footer link to the last ENTER button,
+            // and two Tabs return to RETRY (the footer link is the only new
+            // stop between them; the roving handler never intercepts Tab).
             const f0 = await page.evaluate(FOCUS);
             await page.keyboard.press('Shift+Tab');
-            const back = await page.evaluate(FOCUS);
+            const back1 = await page.evaluate(FOCUS);
+            await page.keyboard.press('Shift+Tab');
+            const back2 = await page.evaluate(FOCUS);
+            await page.keyboard.press('Tab');
             await page.keyboard.press('Tab');
             const fwd = await page.evaluate(FOCUS);
-            rec.error.tabOrder = { start: f0 && f0.cls, back: back && back.world, forward: fwd && fwd.cls };
-            mark(`${key}.error1.tabOrderFromRetry`, !!f0 && f0.cls === 'intro-retry' && !!back && back.world === buttonWorlds[buttonWorlds.length - 1] && !!fwd && fwd.cls === 'intro-retry',
-              `before the keys activeElement=${JSON.stringify(f0)}; Shift+Tab→${JSON.stringify(back)} Tab→${JSON.stringify(fwd)} (last ENTER button is ${buttonWorlds[buttonWorlds.length - 1]})`);
+            rec.error.tabOrder = {
+              start: f0 && f0.cls,
+              back1: back1 && (back1.cls || back1.world),
+              back2: back2 && back2.world,
+              forward: fwd && fwd.cls,
+            };
+            mark(`${key}.error1.tabOrderFromRetry`, !!f0 && f0.cls === 'intro-retry'
+              && !!back1 && back1.cls === 'intro-footer__link'
+              && !!back2 && back2.world === buttonWorlds[buttonWorlds.length - 1]
+              && !!fwd && fwd.cls === 'intro-retry',
+              `before the keys activeElement=${JSON.stringify(f0)}; Shift+Tab→${JSON.stringify(back1)} Shift+Tab→${JSON.stringify(back2)} Tab,Tab→${JSON.stringify(fwd)} (last ENTER button is ${buttonWorlds[buttonWorlds.length - 1]})`);
             // The re-enabled ENTER buttons stay reachable: no control is trapped
             // under the docked alert.
             const ereach = await page.evaluate(REACHABILITY);

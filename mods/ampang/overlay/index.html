@@ -510,6 +510,30 @@
         opacity: 0.6;
       }
 
+      .intro-footer {
+        margin: 16px 0 0;
+      }
+      .intro-footer__link {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 8px;
+        font-family: "Orbitron", system-ui, sans-serif;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: #34f5e9;
+        text-decoration: none;
+      }
+      .intro-footer__link:hover {
+        text-decoration: underline;
+      }
+      .intro-footer__link:focus-visible {
+        outline: 2px solid #34f5e9;
+        outline-offset: 2px;
+      }
+
       .intro-visually-hidden {
         position: absolute;
         width: 1px;
@@ -542,6 +566,9 @@
           max-height: 176px;
         }
         .intro-credit {
+          margin-top: 0;
+        }
+        .intro-footer {
           margin-top: 0;
         }
       }
@@ -653,6 +680,7 @@
         </div>
 
         <p class="intro-credit">://BY C-Fu</p>
+        <p class="intro-footer"><a class="intro-footer__link" href="/__viewer/">MAP VIEWER</a></p>
       </div>
 
       <!-- Viewport-pinned boot status (UI-SPEC amendment A2): the loading hint,
