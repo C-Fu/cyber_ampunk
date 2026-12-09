@@ -774,7 +774,7 @@ async function main() {
       expect(/id="readout-window"[^>]*aria-live="polite"/.test(createHtmlText), 'readout',
         '#readout-window must be a polite live region in create.html');
       expect(countOccurrences(createJsText, 'renderReadout(') === 2, 'readout',
-        'renderReadout must be declared once and called once (from commitSelection only)');
+        'renderReadout must be declared once and called once (from syncPanel only)');
       mark('readout', before);
 
       // selection-tokens: the 20-02 constants and cursors, style-declared
@@ -829,7 +829,7 @@ async function main() {
         const mainBody = mainAt >= 0 ? createJsText.slice(mainAt) : '';
         const gateAt = mainBody.indexOf('if (!gl)');
         expect(gateAt > 0, 'panel-resilience', 'main() must carry the WebGL2 gate');
-        for (const call of ['loadFromUrl();', 'wirePanel();']) {
+        for (const call of ['loadFromUrl();', 'wirePanel();', 'syncPanel();']) {
           const at = mainBody.indexOf(call);
           expect(at > 0 && gateAt > 0 && at < gateAt, 'panel-resilience',
             `${call} must run before the WebGL gate`);

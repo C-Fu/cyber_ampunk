@@ -424,6 +424,16 @@ function loadFromUrl() {
   return selection.centre;
 }
 
+// Panel mirrors derived from the state: readout copy, lat/lon and W/H inputs,
+// preset pressed state. Shared by commitSelection and the initial paint so the
+// display always matches the state (a size-only URL included) before any map
+// exists (WR-07).
+function syncPanel() {
+  renderReadout();
+  syncInputs();
+  syncPresets();
+}
+
 // The only commit path: every interaction ends here, in this order, so the
 // readout (a polite live region) announces committed values once - never per
 // pointermove.
@@ -433,9 +443,7 @@ function commitSelection() {
   if (selection.centre) selection.centre.lon = wrapLon(selection.centre.lon);
   renderSelection();
   renderSquarePreview();
-  renderReadout();
-  syncInputs();
-  syncPresets();
+  syncPanel();
   syncUrl();
 }
 
@@ -1118,6 +1126,8 @@ async function main() {
   // opening camera.
   const restoredCentre = loadFromUrl();
   wirePanel();
+  // First paint mirrors the restored state before any map work (WR-07).
+  syncPanel();
 
   // WebGL2 gate: never construct a Map when WebGL2 is unavailable. The panel
   // is already wired above, so search/coordinate/size controls stay usable.
@@ -1263,6 +1273,8 @@ async function main() {
   map.on('load', () => {
     mapReady = true;
     clearWatchdog();
+    // A slow-but-successful load must clear the watchdog card (IN-06).
+    if (mapErrorEl) mapErrorEl.hidden = true;
     buildGraticule();
     if (restoredCentre) {
       const box = selectionBbox();
