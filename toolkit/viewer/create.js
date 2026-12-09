@@ -140,22 +140,21 @@ function axisPixelsPerDegree(center) {
   };
 }
 
-// Regenerates on moveend/zoomend only (never per frame): geometry is built
-// from the current bounds, extended one spacing beyond the viewport, with
-// latitude lines clamped to the Web Mercator limit.
-function buildGraticule() {
-  if (!mapReady || !map) return;
-  const source = map.getSource('graticule');
-  if (!source) return;
-  const bounds = map.getBounds();
-  const center = map.getCenter();
-  const ppd = axisPixelsPerDegree(center);
+// Pure graticule geometry (kept map-free so check-create-ui can eval it):
+// lines extend one spacing beyond the viewport as documented, with latitude
+// lines clamped to the Web Mercator limit. Labels are emitted only for grid
+// lines that intersect the viewport and are anchored on its west/south edge,
+// so the text (anchor left/bottom) always extends inward and renders inside
+// the canvas at every zoom. The label layer is the only orientation cue (the
+// lines are decorative), so an anchor outside the viewport would silently
+// deliver nothing.
+function graticuleFeatures(bounds, ppd) {
   const stepLat = graticuleStep(ppd.lat);
   const stepLon = graticuleStep(ppd.lon);
-  const west = bounds.getWest() - stepLon;
-  const east = bounds.getEast() + stepLon;
-  const south = bounds.getSouth() - stepLat;
-  const north = bounds.getNorth() + stepLat;
+  const west = bounds.west - stepLon;
+  const east = bounds.east + stepLon;
+  const south = bounds.south - stepLat;
+  const north = bounds.north + stepLat;
 
   const features = [];
   const seenLat = new Set();
@@ -170,11 +169,13 @@ function buildGraticule() {
       properties: {},
       geometry: { type: 'LineString', coordinates: [[west, y], [east, y]] },
     });
-    features.push({
-      type: 'Feature',
-      properties: { label: formatGraticuleLabel(y, stepLat, 'lat'), anchor: 'left' },
-      geometry: { type: 'Point', coordinates: [west, y] },
-    });
+    if (y >= bounds.south && y <= bounds.north) {
+      features.push({
+        type: 'Feature',
+        properties: { label: formatGraticuleLabel(y, stepLat, 'lat'), anchor: 'left' },
+        geometry: { type: 'Point', coordinates: [bounds.west, y] },
+      });
+    }
   }
   const seenLon = new Set();
   for (let lon = Math.ceil(west / stepLon) * stepLon; lon <= east + stepLon * 1e-9; lon += stepLon) {
@@ -187,14 +188,27 @@ function buildGraticule() {
       properties: {},
       geometry: { type: 'LineString', coordinates: [[lon, south], [lon, north]] },
     });
-    features.push({
-      type: 'Feature',
-      properties: { label: formatGraticuleLabel(lon, stepLon, 'lon'), anchor: 'bottom' },
-      geometry: { type: 'Point', coordinates: [lon, south] },
-    });
+    if (lon >= bounds.west && lon <= bounds.east) {
+      features.push({
+        type: 'Feature',
+        properties: { label: formatGraticuleLabel(lon, stepLon, 'lon'), anchor: 'bottom' },
+        geometry: { type: 'Point', coordinates: [lon, bounds.south] },
+      });
+    }
   }
+  return { type: 'FeatureCollection', features };
+}
 
-  source.setData({ type: 'FeatureCollection', features });
+// Regenerates on moveend/zoomend only (never per frame).
+function buildGraticule() {
+  if (!mapReady || !map) return;
+  const source = map.getSource('graticule');
+  if (!source) return;
+  const b = map.getBounds();
+  source.setData(graticuleFeatures(
+    { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() },
+    axisPixelsPerDegree(map.getCenter()),
+  ));
 }
 
 // --- Selection model (the single derivation law) --------------------------

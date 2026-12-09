@@ -323,6 +323,67 @@ function extractBboxImpl(text) {
   }
 }
 
+// Graticule geometry (CR-01): labels must be anchored INSIDE the viewport at
+// every zoom - the label layer is the only orientation cue - while the lines
+// keep their documented one-spacing extension beyond it.
+const GRATICULE_FUNCTIONS = ['graticuleStep', 'graticuleDecimals', 'formatGraticuleLabel', 'graticuleFeatures'];
+const GRATICULE_CONSTS = ['GRATICULE_LADDER', 'GRATICULE_MIN_PX', 'MERCATOR_MAX_LAT'];
+
+function extractGraticuleImpl(text) {
+  const pieces = GRATICULE_CONSTS.map((name) => extractConst(text, name));
+  for (const name of GRATICULE_FUNCTIONS) pieces.push(extractFunction(text, name));
+  if (pieces.some((piece) => piece === null)) return null;
+  try {
+    return new Function(pieces.join('\n') + '; return { graticuleFeatures };')();
+  } catch {
+    return null;
+  }
+}
+
+// Bounds/zoom cases shared by the default run and --self-check: a wide
+// min-zoom viewport, a city view, a street view and the coarsest-step case.
+const GRATICULE_CASES = [
+  { name: 'city zoom', bounds: { west: 101.6, south: 3.0, east: 101.8, north: 3.2 }, ppd: { lat: 111195, lon: 111050 } },
+  { name: 'min zoom wide', bounds: { west: -179.5, south: -1, east: 179.5, north: 1 }, ppd: { lat: 10, lon: 10 } },
+  { name: 'street zoom', bounds: { west: 101.686, south: 3.138, east: 101.688, north: 3.14 }, ppd: { lat: 1111950, lon: 1110500 } },
+  { name: 'coarsest step', bounds: { west: 0, south: 0, east: 0.4, north: 0.3 }, ppd: { lat: 5.7, lon: 5.7 } },
+];
+
+// Labels must be contained in the viewport; lines must still extend beyond it.
+function graticuleLabelFailures(impl) {
+  const problems = [];
+  const add = (message) => problems.push(message);
+  if (!impl) {
+    add('graticule implementation is not extractable from create.js');
+    return problems;
+  }
+  for (const c of GRATICULE_CASES) {
+    const fc = impl.graticuleFeatures(c.bounds, c.ppd);
+    const points = fc.features.filter((f) => f.geometry.type === 'Point');
+    const lines = fc.features.filter((f) => f.geometry.type === 'LineString');
+    if (points.length === 0) add(`${c.name}: at least one label must be emitted`);
+    if (lines.length === 0) add(`${c.name}: grid lines must be emitted`);
+    for (const f of points) {
+      const [x, y] = f.geometry.coordinates;
+      if (!(x >= c.bounds.west - 1e-9 && x <= c.bounds.east + 1e-9
+        && y >= c.bounds.south - 1e-9 && y <= c.bounds.north + 1e-9)) {
+        add(`${c.name}: label ${JSON.stringify(f.properties.label)} at ${x},${y} must lie inside the viewport`);
+      }
+    }
+    for (const f of lines) {
+      const [[x0, y0], [x1, y1]] = f.geometry.coordinates;
+      if (y0 === y1) {
+        if (!(x0 <= c.bounds.west + 1e-9 && x1 >= c.bounds.east - 1e-9)) {
+          add(`${c.name}: latitude line must extend beyond the viewport horizontally`);
+        }
+      } else if (!(y0 <= c.bounds.south + 1e-9 && y1 >= c.bounds.north - 1e-9)) {
+        add(`${c.name}: longitude line must extend beyond the viewport vertically`);
+      }
+    }
+  }
+  return problems;
+}
+
 function relativeDiff(a, b) {
   if (!Number.isFinite(a) || !Number.isFinite(b)) return Infinity;
   return Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b), 1e-12);
@@ -512,6 +573,33 @@ async function main() {
         }
       }
       mark('bbox-math-self-check', before);
+
+      // graticule-labels-self-check: the clean extracted geometry passes and
+      // a mutant whose labels are anchored outside the viewport (the CR-01
+      // bug shape) must be detected.
+      before = failures.length;
+      {
+        const baseGraticule = extractGraticuleImpl(createTextForFixtures);
+        expect(baseGraticule !== null, 'graticule-labels-self-check',
+          'the clean graticule must extract from create.js before fixtures can run');
+        if (baseGraticule !== null) {
+          const cleanProblems = graticuleLabelFailures(baseGraticule);
+          expect(cleanProblems.length === 0, 'graticule-labels-self-check',
+            `clean control must pass (got: ${cleanProblems.join('; ')})`);
+          const outsideMutant = {
+            graticuleFeatures: (bounds, ppd) => {
+              const fc = baseGraticule.graticuleFeatures(bounds, ppd);
+              for (const f of fc.features) {
+                if (f.geometry.type === 'Point') f.geometry.coordinates = [f.geometry.coordinates[0] - 20, f.geometry.coordinates[1] - 20];
+              }
+              return fc;
+            },
+          };
+          expect(graticuleLabelFailures(outsideMutant).length > 0, 'graticule-labels-self-check',
+            'labels pushed outside the viewport fixture must be detected');
+        }
+      }
+      mark('graticule-labels-self-check', before);
     } else {
       // viewer-scope: check-viewer must still read exactly its two files and
       // never the create page (PITFALLS P-note: no sweep into the viewer scan).
@@ -645,6 +733,20 @@ async function main() {
         for (const problem of bboxMathFailures(bboxImpl, createJsText)) expect(false, 'bbox-math', problem);
       }
       mark('bbox-math', before);
+
+      // graticule-labels (CR-01): the label anchors must lie inside the map
+      // canvas for every bounds/zoom case (the lines may keep extending one
+      // spacing beyond it) - the label layer is the only orientation cue.
+      before = failures.length;
+      {
+        const graticuleImpl = extractGraticuleImpl(createJsText);
+        expect(graticuleImpl !== null, 'graticule-labels',
+          'graticule geometry must be extractable from create.js');
+        if (graticuleImpl !== null) {
+          for (const problem of graticuleLabelFailures(graticuleImpl)) expect(false, 'graticule-labels', problem);
+        }
+      }
+      mark('graticule-labels', before);
 
       // readout: the exact copy contract and the commit-only live region.
       before = failures.length;
