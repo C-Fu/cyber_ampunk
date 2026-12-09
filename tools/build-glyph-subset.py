@@ -1,13 +1,20 @@
 # tools/build-glyph-subset.py — build-time only glyph subset generator for the
-# offline viewer (Phase 15, plan 15-04, VIEW-04). Enumerates codepoints from
-# the ACTIVE pin's drivable road names (+ space), rasterizes each char from a
-# host system font at 24px, computes a tiny-sdf-compatible signed distance
-# field, hand-encodes the glyphs.proto message, and writes one .pbf per
-# 256-bucket plus coverage.json under toolkit/viewer/glyphs/system-sans/.
-# Generated .pbf files are the committed artifacts, so fresh clones need no
-# Python. Fails closed (stderr ERROR + exit 1) on a missing font or any
-# required codepoint absent from the font cmap.
-# Usage: python tools/build-glyph-subset.py
+# offline viewer (Phase 15, plan 15-04, VIEW-04; argv options added in Phase 20,
+# plan 20-01). Enumerates codepoints from the ACTIVE pin's drivable road names
+# (+ space), rasterizes each char from a host system font at 24px, computes a
+# tiny-sdf-compatible signed distance field, hand-encodes the glyphs.proto
+# message, and writes one .pbf per 256-bucket plus coverage.json under the
+# chosen output directory. Generated .pbf files are the committed artifacts,
+# so fresh clones need no Python. Fails closed (stderr ERROR + exit 1) on a
+# missing font or any required codepoint absent from the font cmap.
+# Usage: python tools/build-glyph-subset.py [--fontstack NAME]
+#        [--extra-codepoints CP,CP,...] [--out DIR]
+# With no arguments every value equals the Phase 15 defaults (fontstack
+# system-sans, no extra codepoints, toolkit/viewer/glyphs/system-sans), so the
+# run reproduces the committed viewer bucket byte-for-byte. --extra-codepoints
+# takes DECIMAL codepoints on argv (never raw characters), unioned into the
+# enumerated set before font resolution; a font lacking one fails closed.
+import argparse
 import hashlib
 import json
 import os
@@ -22,8 +29,8 @@ SIZE, BUFFER, RADIUS, CUTOFF = 24, 3, 8, 0.25
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXTRACT_ROOT = os.path.join(REPO_ROOT, 'mods', 'putrajaya_test', 'extract')
-GLYPH_DIR = os.path.join(REPO_ROOT, 'toolkit', 'viewer', 'glyphs', 'system-sans')
-FONTSTACK_NAME = 'system-sans'
+DEFAULT_GLYPH_DIR = os.path.join(REPO_ROOT, 'toolkit', 'viewer', 'glyphs', 'system-sans')
+DEFAULT_FONTSTACK_NAME = 'system-sans'
 
 DRIVABLE_CLASSES = {
     'motorway', 'trunk', 'primary', 'secondary', 'tertiary',
@@ -42,6 +49,38 @@ FONT_CANDIDATES = [
 def fail(message):
     print('ERROR: ' + message, file=sys.stderr)
     sys.exit(1)
+
+
+def parse_args(argv):
+    parser = argparse.ArgumentParser(
+        description='Build a small-sdf glyph subset for the offline viewer.')
+    parser.add_argument('--fontstack', default=DEFAULT_FONTSTACK_NAME,
+                        help='fontstack name and bucket identity (default: system-sans)')
+    parser.add_argument('--extra-codepoints', default='',
+                        help='comma-separated DECIMAL codepoints to add to the enumerated set (default: none)')
+    parser.add_argument('--out', default=DEFAULT_GLYPH_DIR,
+                        help='output glyph directory (default: toolkit/viewer/glyphs/system-sans)')
+    args = parser.parse_args(argv)
+    if not re.fullmatch(r'[\w.-]+', args.fontstack) or '..' in args.fontstack:
+        fail(f'invalid --fontstack name: {args.fontstack!r}')
+    if args.out == '':
+        fail('--out must name a directory')
+    return args
+
+
+def parse_extra_codepoints(spec):
+    if spec == '':
+        return []
+    extra = []
+    for part in spec.split(','):
+        part = part.strip()
+        if not re.fullmatch(r'\d+', part):
+            fail(f'--extra-codepoints entries must be decimal codepoints, got {part!r}')
+        cp = int(part)
+        if cp > 0x10FFFF:
+            fail(f'--extra-codepoints codepoint out of range: {cp}')
+        extra.append(cp)
+    return extra
 
 
 def parent_class(cls):
@@ -204,6 +243,9 @@ def encode_pbf(name, rng, glyphs):
 
 
 def main():
+    args = parse_args(sys.argv[1:])
+    glyph_dir = args.out
+    fontstack_name = args.fontstack
     active_path = os.path.join(EXTRACT_ROOT, 'active.json')
     try:
         with open(active_path, 'r', encoding='utf-8') as fh:
@@ -237,6 +279,9 @@ def main():
         fail(f'active pin features {features_path} has no features array')
 
     codepoints = enumerate_codepoints(features)
+    extra_codepoints = parse_extra_codepoints(args.extra_codepoints)
+    if extra_codepoints:
+        codepoints = sorted(set(codepoints).union(extra_codepoints))
 
     # First candidate covering the full required set wins; coverage is
     # tested per candidate inside resolve_font (WR-09).
@@ -257,7 +302,7 @@ def main():
         for cp in buckets[bucket]:
             bitmap, width, height, left, top, advance = render_glyph(font_path, chr(cp))
             glyphs.append(encode_glyph(cp, bitmap, width, height, left, top, advance))
-        outputs[f'{rng}.pbf'] = encode_pbf(FONTSTACK_NAME, rng, glyphs)
+        outputs[f'{rng}.pbf'] = encode_pbf(fontstack_name, rng, glyphs)
 
     with open(font_path, 'rb') as fh:
         font_sha256 = hashlib.sha256(fh.read()).hexdigest()
@@ -275,33 +320,33 @@ def main():
     # (staged the same way) lands last, so a crash mid-write can never
     # leave a truncated bucket or a coverage file describing a pin that
     # was never fully written.
-    os.makedirs(GLYPH_DIR, exist_ok=True)
+    os.makedirs(glyph_dir, exist_ok=True)
     try:
         for filename, payload in outputs.items():
-            tmp_path = os.path.join(GLYPH_DIR, filename + '.tmp')
+            tmp_path = os.path.join(glyph_dir, filename + '.tmp')
             with open(tmp_path, 'wb') as fh:
                 fh.write(payload)
                 fh.flush()
                 os.fsync(fh.fileno())
-            os.replace(tmp_path, os.path.join(GLYPH_DIR, filename))
-        for stale in os.listdir(GLYPH_DIR):
+            os.replace(tmp_path, os.path.join(glyph_dir, filename))
+        for stale in os.listdir(glyph_dir):
             if stale.endswith('.pbf') and stale not in outputs:
-                os.remove(os.path.join(GLYPH_DIR, stale))
-        coverage_tmp = os.path.join(GLYPH_DIR, 'coverage.json.tmp')
+                os.remove(os.path.join(glyph_dir, stale))
+        coverage_tmp = os.path.join(glyph_dir, 'coverage.json.tmp')
         with open(coverage_tmp, 'w', encoding='utf-8') as fh:
             json.dump(coverage, fh, indent=2, sort_keys=True)
             fh.write('\n')
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(coverage_tmp, os.path.join(GLYPH_DIR, 'coverage.json'))
+        os.replace(coverage_tmp, os.path.join(glyph_dir, 'coverage.json'))
     except OSError as exc:
-        for stale in os.listdir(GLYPH_DIR):
+        for stale in os.listdir(glyph_dir):
             if stale.endswith('.tmp'):
                 try:
-                    os.remove(os.path.join(GLYPH_DIR, stale))
+                    os.remove(os.path.join(glyph_dir, stale))
                 except OSError:
                     pass
-        fail(f'could not write glyph outputs under {GLYPH_DIR}: {exc}')
+        fail(f'could not write glyph outputs under {glyph_dir}: {exc}')
 
     print(f'pin: {pin}')
     print(f'font: {font_path}')
