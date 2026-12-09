@@ -267,7 +267,7 @@ function buildGraticule() {
 // square texture preview, the readout, the inputs, the presets and the URL are
 // always rebuilt from this state. Raw pointer corners only exist inside an
 // active gesture and are converted back to centre + metres on commit.
-let selection = { centre: null, w: DEFAULT_W_M, h: DEFAULT_H_M, sourceBbox: null };
+let selection = { centre: null, w: DEFAULT_W_M, h: DEFAULT_H_M };
 let centreMarker = null;
 // MapLibre's Map class shadows the global Map in this module scope, so the
 // handle registry is a plain null-prototype object keyed by handle id.
@@ -510,12 +510,6 @@ function cloneSelection() {
     centre: selection.centre ? { lat: selection.centre.lat, lon: selection.centre.lon } : null,
     w: selection.w,
     h: selection.h,
-    sourceBbox: selection.sourceBbox ? {
-      west: selection.sourceBbox.west,
-      south: selection.sourceBbox.south,
-      east: selection.sourceBbox.east,
-      north: selection.sourceBbox.north,
-    } : null,
   };
 }
 
@@ -645,7 +639,6 @@ function updateGesture(point, lngLat) {
     selection.centre = { lat: (south + north) / 2, lon: (west + east) / 2 };
     selection.w = (east - west) * m.lon;
     selection.h = (north - south) * m.lat;
-    selection.sourceBbox = null;
     renderSelection();
     renderSquarePreview();
     return;
@@ -818,7 +811,6 @@ function applyCustomSize() {
 
 function clearWindow() {
   selection.centre = null;
-  selection.sourceBbox = null;
   selection.w = DEFAULT_W_M;
   selection.h = DEFAULT_H_M;
   clearUrl();
@@ -1107,7 +1099,6 @@ async function runSearch(bypassCache = false) {
 // ever a camera target - the world extent is never derived from it.
 function selectResult(result, rowEl) {
   selection.centre = { lat: result.lat, lon: result.lon };
-  selection.sourceBbox = result.bbox;
   commitSelection();
   markChosenResult(rowEl);
   if (!map) return;
@@ -1142,7 +1133,6 @@ function applyCoords() {
   if (lonInputEl) lonInputEl.setAttribute('aria-invalid', String(!lonOk));
   if (!latOk || !lonOk) return; // previous selection kept
   selection.centre = { lat, lon };
-  selection.sourceBbox = null;
   commitSelection();
   if (map) map.jumpTo({ center: [lon, lat], duration: 0 });
 }
