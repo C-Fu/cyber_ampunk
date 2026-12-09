@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Create a world</title>
+<link rel="stylesheet" href="./vendor/maplibre-gl.css">
+<link rel="stylesheet" href="./create.css">
+</head>
+<body>
+<div class="shell">
+<aside id="panel" aria-label="Create a world controls">
+  <div class="panel-head">
+    <h1>Create a world</h1>
+    <a class="panel-link" href="./index.html">Open the viewer</a>
+    <p class="subline">Pick a place and size the window before anything is created.</p>
+  </div>
+
+  <section id="location-section" aria-labelledby="location-heading">
+    <h2 id="location-heading">Location</h2>
+    <form id="search-form" novalidate>
+      <label for="search-input">Search a place</label>
+      <div class="field-row">
+        <input id="search-input" type="search" placeholder="e.g. Ampang, Kuala Lumpur" autocomplete="off">
+        <button id="search-submit" class="primary" type="submit">Search</button>
+      </div>
+    </form>
+    <p id="search-status" role="status"></p>
+    <p id="search-error" role="alert" hidden>Search failed. Check your connection, then retry. <button id="search-retry" class="secondary" type="button">Retry</button></p>
+    <ul id="results"></ul>
+
+    <div class="field-row">
+      <div class="field">
+        <label for="lat-input">Latitude</label>
+        <input id="lat-input" type="number" inputmode="decimal" step="any" placeholder="2.930000">
+        <p id="lat-error" class="field-error" hidden>Latitude must be between -90 and 90.</p>
+      </div>
+      <div class="field">
+        <label for="lon-input">Longitude</label>
+        <input id="lon-input" type="number" inputmode="decimal" step="any" placeholder="101.680000">
+        <p id="lon-error" class="field-error" hidden>Longitude must be between -180 and 180.</p>
+      </div>
+    </div>
+    <button id="coords-apply" class="primary" type="button">Apply coordinates</button>
+
+    <p id="attribution">Search by Nominatim · © OpenStreetMap contributors (<a id="odbl-link">ODbL</a>)</p>
+  </section>
+
+  <section id="size-section" aria-labelledby="size-heading">
+    <h2 id="size-heading">Window size</h2>
+    <div class="preset-row">
+      <button id="preset-800" class="secondary" type="button" aria-pressed="false">800 × 800 m</button>
+      <button id="preset-2400x2000" class="secondary" type="button" aria-pressed="false">2400 × 2000 m</button>
+    </div>
+    <div class="field-row">
+      <div class="field">
+        <label for="width-input">Width (m)</label>
+        <input id="width-input" type="number" inputmode="numeric" step="1" min="400" max="4000">
+        <p id="width-error" class="field-error" hidden>Width must be 400-4000 m.</p>
+      </div>
+      <div class="field">
+        <label for="height-input">Height (m)</label>
+        <input id="height-input" type="number" inputmode="numeric" step="1" min="400" max="4000">
+        <p id="height-error" class="field-error" hidden>Height must be 400-4000 m.</p>
+      </div>
+    </div>
+    <button id="size-apply" class="primary" type="button">Apply size</button>
+
+    <div id="readout">
+      <p id="readout-location">No location selected yet. Search a place, type coordinates, or click the map.</p>
+      <p id="readout-window" aria-live="polite">Window: 800 × 800 m</p>
+      <p id="readout-texture">Texture bounds: 800 × 800 m (square)</p>
+      <p id="readout-note">The texture is square and matches the window.</p>
+    </div>
+    <button id="clear-window" class="secondary" type="button" disabled>Clear window</button>
+  </section>
+</aside>
+
+<div id="map-wrap">
+  <div id="map" role="region" aria-label="Location pick map" aria-describedby="map-instructions"></div>
+  <p id="map-instructions" class="sr-only">Location pick map. Drag on the map to draw a window. Drag inside the window to move it. Drag a handle to resize it. The window can also be set from the search field, the latitude and longitude fields, and the window size fields.</p>
+  <p id="map-hint">Drag to draw · drag inside to move · handles resize</p>
+  <div id="map-error" hidden>
+    <h2 id="map-error-heading">The pick map could not be loaded</h2>
+    <p id="map-error-body"></p>
+  </div>
+</div>
+</div>
+
+<script>
+  // Watchdog (WR-04): if the module below never runs (for example its
+  // vendored import fails), show the error card instead of a blank map
+  // area forever. create.js clears this timer once it boots.
+  window.__createWatchdog = setTimeout(function () {
+    var heading = document.getElementById('map-error-heading');
+    var body = document.getElementById('map-error-body');
+    var card = document.getElementById('map-error');
+    if (heading) heading.textContent = 'The pick map could not be loaded';
+    if (body) body.textContent = 'The MapLibre module failed to load from /__viewer/. Re-serve the toolkit and reload.';
+    if (card) card.hidden = false;
+  }, 15000);
+</script>
+<script type="module" src="./create.js"></script>
+</body>
+</html>
