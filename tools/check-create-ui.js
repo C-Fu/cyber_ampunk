@@ -777,6 +777,7 @@ async function main() {
       const pageText = createJsText + '\n' + createCssText;
       for (const token of ['DRAG_THRESHOLD_PX = 4', 'MIN_DRAW_M = 50', 'dragPan.disable()', 'dragPan.enable()',
         'keyboard.disableRotation()', 'scrollZoom.disable()', 'scrollZoom.enable()',
+        'setPointerCapture', 'pointercancel', 'touchcancel',
         'nwse-resize', 'nesw-resize', 'ns-resize', 'ew-resize', 'crosshair', "'move'"]) {
         expect(pageText.includes(token), 'selection-tokens', `missing selection token ${token}`);
       }

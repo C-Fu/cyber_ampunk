@@ -624,6 +624,7 @@ function endGesture() {
   if (g.kind === 'resize') {
     window.removeEventListener('pointermove', onResizeMove);
     window.removeEventListener('pointerup', onResizeEnd);
+    window.removeEventListener('pointercancel', onResizeEnd);
     commitResize(g);
     selection.w = clampSize(selection.w);
     selection.h = clampSize(selection.h);
@@ -650,6 +651,7 @@ function endGesture() {
 
 function beginResize(handle, e) {
   if (!mapReady || !selection.centre || activeGesture) return;
+  if (e.button !== 0) return; // touch contact reports button 0
   e.preventDefault();
   e.stopPropagation();
   const point = { x: e.clientX, y: e.clientY };
@@ -665,13 +667,20 @@ function beginResize(handle, e) {
     pointerId: e.pointerId,
   };
   lockCamera();
+  // Capture the pointer so a release outside the window still reaches us,
+  // and end on cancellation exactly like on release: a cancelled pointer must
+  // never leave the gesture active (pan stays locked, later hovers keep
+  // resizing).
+  try { e.target.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
   window.addEventListener('pointermove', onResizeMove);
   window.addEventListener('pointerup', onResizeEnd);
+  window.addEventListener('pointercancel', onResizeEnd);
 }
 
 function onResizeMove(e) {
   const g = activeGesture;
   if (!g || g.kind !== 'resize' || e.pointerId !== g.pointerId) return;
+  if (typeof e.buttons === 'number' && e.buttons === 0) { onResizeEnd(e); return; }
   const rect = map.getCanvas().getBoundingClientRect();
   const ll = map.unproject([e.clientX - rect.left, e.clientY - rect.top]);
   updateGesture({ x: e.clientX, y: e.clientY }, { lat: ll.lat, lon: ll.lng });
@@ -1216,6 +1225,7 @@ async function main() {
     updateGesture(containerPoint(e), lngLatOf(e));
   });
   map.on('touchend', () => endGesture());
+  map.on('touchcancel', () => endGesture());
   // A release outside the canvas must still end the gesture.
   window.addEventListener('mouseup', () => {
     if (activeGesture && activeGesture.kind !== 'resize') endGesture();
