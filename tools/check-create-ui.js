@@ -295,7 +295,7 @@ function decodeGlyphIds(buf) {
 // function SOURCE text by regex and evals that source in isolation - the page
 // file itself is never imported or executed in Node (check-viewer's
 // honestyPct pattern).
-const BBOX_FUNCTIONS = ['metresPerDegree', 'bboxFromSelection', 'squareSpan', 'clampSize', 'displayBbox'];
+const BBOX_FUNCTIONS = ['metresPerDegree', 'bboxFromSelection', 'squareSpan', 'clampSize', 'displayBbox', 'wrapLon'];
 
 function extractFunction(text, name) {
   const m = text.match(new RegExp('function\\s+' + name + '\\s*\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n\\}'));
@@ -317,7 +317,7 @@ function extractBboxImpl(text) {
   if (pieces.some((piece) => piece === null)) return null;
   try {
     return new Function(pieces.join('\n') +
-      '; return { metresPerDegree, bboxFromSelection, squareSpan, clampSize, displayBbox };')();
+      '; return { metresPerDegree, bboxFromSelection, squareSpan, clampSize, displayBbox, wrapLon };')();
   } catch {
     return null;
   }
@@ -431,6 +431,10 @@ function bboxMathFailures(impl, sourceText) {
   }
   for (const [input, want] of [[399, 400], [4001, 4000], [400, 400], [4000, 4000], [0, 400], [123456, 4000]]) {
     if (impl.clampSize(input) !== want) add(`clampSize(${input}) must be ${want} (got ${impl.clampSize(input)})`);
+  }
+  // World-copy longitudes wrap into [-180, 180] while ±180 stays as entered.
+  for (const [input, want] of [[190, -170], [-190, 170], [180, 180], [-180, -180], [0, 0], [360, 0], [-540.5, 179.5]]) {
+    if (impl.wrapLon(input) !== want) add(`wrapLon(${input}) must be ${want} (got ${impl.wrapLon(input)})`);
   }
   // Antimeridian fixture (UC-12 resolution: clamp edges, no wrap) and the
   // Mercator latitude display clamp; displayBbox must never mutate its input.
@@ -558,6 +562,10 @@ async function main() {
           {
             name: 'no-clamp clampSize',
             impl: { ...baseImpl, clampSize: (v) => Math.round(v) },
+          },
+          {
+            name: 'no-wrap wrapLon',
+            impl: { ...baseImpl, wrapLon: (lon) => lon },
           },
           {
             name: 'metresPerDegree perturbed by 1e-8 relative',

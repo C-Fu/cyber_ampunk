@@ -263,6 +263,15 @@ function displayBbox(box) {
   };
 }
 
+// Longitude normalisation for the state: MapLibre renders world copies, so a
+// pointer past the antimeridian yields lng outside [-180, 180]. ±180 is kept
+// as entered; everything else wraps into the canonical range so the URL, the
+// inputs and the selection always describe one location.
+function wrapLon(lon) {
+  if (lon >= -180 && lon <= 180) return lon;
+  return ((lon + 180) % 360 + 360) % 360 - 180;
+}
+
 function selectionBbox() {
   if (!selection.centre) return null;
   return bboxFromSelection({ lat: selection.centre.lat, lon: selection.centre.lon, w: selection.w, h: selection.h });
@@ -419,6 +428,9 @@ function loadFromUrl() {
 // readout (a polite live region) announces committed values once - never per
 // pointermove.
 function commitSelection() {
+  // World-copy lng values are canonicalised once, here, so every mirror
+  // (rectangle, readout, inputs, URL) sees the same in-range location.
+  if (selection.centre) selection.centre.lon = wrapLon(selection.centre.lon);
   renderSelection();
   renderSquarePreview();
   renderReadout();
@@ -551,14 +563,19 @@ function updateGesture(point, lngLat) {
   }
   if (g.kind === 'draw') {
     const m = metresPerDegree((g.startLngLat.lat + lngLat.lat) / 2);
-    let west = Math.min(g.startLngLat.lon, lngLat.lon);
-    let east = Math.max(g.startLngLat.lon, lngLat.lon);
+    // Unwrap the moving corner relative to the start so a drag across the
+    // antimeridian measures the short way instead of a ~360 degree span.
+    let curLon = lngLat.lon;
+    if (curLon - g.startLngLat.lon > 180) curLon -= 360;
+    else if (curLon - g.startLngLat.lon < -180) curLon += 360;
+    let west = Math.min(g.startLngLat.lon, curLon);
+    let east = Math.max(g.startLngLat.lon, curLon);
     let south = Math.min(g.startLngLat.lat, lngLat.lat);
     let north = Math.max(g.startLngLat.lat, lngLat.lat);
     const minLonSpan = MIN_DRAW_M / m.lon;
     const minLatSpan = MIN_DRAW_M / m.lat;
     if (east - west < minLonSpan) {
-      if (lngLat.lon >= g.startLngLat.lon) east = west + minLonSpan;
+      if (curLon >= g.startLngLat.lon) east = west + minLonSpan;
       else west = east - minLonSpan;
     }
     if (north - south < minLatSpan) {
