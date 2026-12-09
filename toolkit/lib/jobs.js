@@ -280,12 +280,15 @@ function buildArgv(value, pin, repoRoot) {
         '--pin', `${EXTRACT_REL}/${pin}`,
         '--center', `${value.center[0].toFixed(6)},${value.center[1].toFixed(6)}`,
         '--bbox', `${value.bbox[0]}x${value.bbox[1]}`,
-        '--out', worldRel],
+        '--out', worldRel,
+        // Neon centerline overlay for the create flow (RESULT-07): on by
+        // default here; plain generate-world keeps it opt-in.
+        '--wires'],
     };
   }
   return {
     verb: 'generate-world',
-    argv: ['generate-world', '--from-pin', '--pin', `${EXTRACT_REL}/${pin}`, '--out', worldRel],
+    argv: ['generate-world', '--from-pin', '--pin', `${EXTRACT_REL}/${pin}`, '--out', worldRel, '--wires'],
   };
 }
 

@@ -330,8 +330,8 @@ function templateAssertionsSection() {
   const bake = buildArgv({ kind: 'world', world: 'ampang', center, bbox: [800, 600] }, null, REPO).argv;
   const eq = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
   const expected = {
-    pinOnly: ['generate-world', '--from-pin', '--pin', 'mods/creation/extract/p1', '--out', 'mods/creation/overlay/maps/ampang'],
-    centerWithPin: ['generate-world', '--pin', 'mods/creation/extract/p1', '--center', '1.234568,103.456789', '--bbox', '800x600', '--out', 'mods/creation/overlay/maps/ampang'],
+    pinOnly: ['generate-world', '--from-pin', '--pin', 'mods/creation/extract/p1', '--out', 'mods/creation/overlay/maps/ampang', '--wires'],
+    centerWithPin: ['generate-world', '--pin', 'mods/creation/extract/p1', '--center', '1.234568,103.456789', '--bbox', '800x600', '--out', 'mods/creation/overlay/maps/ampang', '--wires'],
     bake: ['bake-extract', '--center', '1.234568,103.456789', '--bbox', '800x600', '--out', 'mods/creation/extract'],
   };
   if (!eq(pinOnly, expected.pinOnly)) problems.push(`pin-only argv ${JSON.stringify(pinOnly)}`);
@@ -341,8 +341,8 @@ function templateAssertionsSection() {
   // A request key must never become a flag the template does not own.
   const templates = [
     { name: 'bake', body: { kind: 'world', world: 'ampang', center, bbox: [800, 600] }, argv: bake, owned: new Set(['--center', '--bbox', '--out']) },
-    { name: 'pin-only', body: { kind: 'world', world: 'ampang', pin: 'p1' }, argv: pinOnly, owned: new Set(['--from-pin', '--pin', '--out']) },
-    { name: 'center', body: { kind: 'world', world: 'ampang', center, bbox: [800, 600] }, argv: centerWithPin, owned: new Set(['--pin', '--center', '--bbox', '--out']) },
+    { name: 'pin-only', body: { kind: 'world', world: 'ampang', pin: 'p1' }, argv: pinOnly, owned: new Set(['--from-pin', '--pin', '--out', '--wires']) },
+    { name: 'center', body: { kind: 'world', world: 'ampang', center, bbox: [800, 600] }, argv: centerWithPin, owned: new Set(['--pin', '--center', '--bbox', '--out', '--wires']) },
   ];
   for (const t of templates) {
     for (const token of t.argv) {
@@ -784,8 +784,8 @@ function argvTemplatesSection() {
   const centerWithPin = buildArgv({ kind: 'world', world: 'ampang', center, bbox: [800, 600] }, 'p1', REPO).argv;
   const bake = buildArgv({ kind: 'world', world: 'ampang', center, bbox: [800, 600] }, null, REPO).argv;
   const expected = {
-    pinOnly: ['generate-world', '--from-pin', '--pin', 'mods/creation/extract/p1', '--out', 'mods/creation/overlay/maps/ampang'],
-    centerWithPin: ['generate-world', '--pin', 'mods/creation/extract/p1', '--center', '1.234568,103.456789', '--bbox', '800x600', '--out', 'mods/creation/overlay/maps/ampang'],
+    pinOnly: ['generate-world', '--from-pin', '--pin', 'mods/creation/extract/p1', '--out', 'mods/creation/overlay/maps/ampang', '--wires'],
+    centerWithPin: ['generate-world', '--pin', 'mods/creation/extract/p1', '--center', '1.234568,103.456789', '--bbox', '800x600', '--out', 'mods/creation/overlay/maps/ampang', '--wires'],
     bake: ['bake-extract', '--center', '1.234568,103.456789', '--bbox', '800x600', '--out', 'mods/creation/extract'],
   };
   const eq = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -793,7 +793,7 @@ function argvTemplatesSection() {
   if (!eq(pinOnly, expected.pinOnly)) problems.push(`pin-only argv ${JSON.stringify(pinOnly)}`);
   if (!eq(centerWithPin, expected.centerWithPin)) problems.push(`center+pin argv ${JSON.stringify(centerWithPin)}`);
   if (!eq(bake, expected.bake)) problems.push(`bake argv ${JSON.stringify(bake)}`);
-  const allowed = new Set(['--from-pin', '--pin', '--center', '--bbox', '--out']);
+  const allowed = new Set(['--from-pin', '--pin', '--center', '--bbox', '--out', '--wires']);
   for (const argv of [pinOnly, centerWithPin, bake]) {
     for (const token of argv) {
       if (token.startsWith('--') && !allowed.has(token)) problems.push(`unexpected flag token ${token}`);
@@ -1453,7 +1453,7 @@ async function selfCheck() {
   // ---- 3. argv-forwards-body ----------------------------------------------
   {
     const body = { kind: 'world', world: 'ampang', center: [1.2345678, 103.4567891], bbox: [800, 600] };
-    const expected = ['generate-world', '--pin', 'mods/creation/extract/p1', '--center', '1.234568,103.456789', '--bbox', '800x600', '--out', 'mods/creation/overlay/maps/ampang'];
+    const expected = ['generate-world', '--pin', 'mods/creation/extract/p1', '--center', '1.234568,103.456789', '--bbox', '800x600', '--out', 'mods/creation/overlay/maps/ampang', '--wires'];
     const realArgv = buildArgv(body, 'p1', REPO).argv;
     const brokenArgv = realArgv.slice();
     for (const [k, v] of Object.entries(body)) brokenArgv.push('--' + k, String(v));
