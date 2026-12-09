@@ -125,20 +125,20 @@ button {
 
 button:disabled { opacity: 0.45; cursor: default; }
 
-.primary {
+.primary, .button--primary {
   background: var(--accent);
   border: 1px solid var(--accent);
   color: var(--bg);
   font-weight: 600;
 }
-.primary:hover:not(:disabled) { background: transparent; color: var(--accent); }
+.primary:hover:not(:disabled), .button--primary:hover:not(:disabled) { background: transparent; color: var(--accent); }
 
-.secondary {
+.secondary, .button--secondary {
   background: var(--border);
   border: 1px solid var(--border);
   color: var(--text);
 }
-.secondary:hover:not(:disabled) { background: var(--grid); }
+.secondary:hover:not(:disabled), .button--secondary:hover:not(:disabled) { background: var(--grid); }
 
 :focus-visible {
   outline: 2px solid var(--focus);
@@ -178,11 +178,21 @@ input[aria-invalid="true"] { border-color: var(--error); }
   color: var(--text);
 }
 .result:hover { background: var(--border); }
-.result[aria-current="true"] { background: var(--border); border-left-color: var(--accent); }
+.result[aria-current="true"], .result--chosen { background: var(--border); border-left-color: var(--accent); }
+.result-name { overflow-wrap: anywhere; }
 .result-caption { display: block; font-size: 12px; line-height: 1.4; color: var(--muted); }
 
 .preset-row { display: flex; gap: 8px; }
 .preset-row button { flex: 1; }
+/* Preset rest state (UI-SPEC: #1E293B surface, --text label); the pressed
+   state below wins because this rule only applies at aria-pressed="false". */
+#preset-800[aria-pressed="false"], #preset-2400x2000[aria-pressed="false"] {
+  background: var(--border);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+#preset-800[aria-pressed="false"]:hover:not(:disabled),
+#preset-2400x2000[aria-pressed="false"]:hover:not(:disabled) { background: var(--grid); }
 button[aria-pressed="true"] {
   background: var(--surface);
   border: 1px solid var(--accent);

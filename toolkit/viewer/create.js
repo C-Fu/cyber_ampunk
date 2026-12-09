@@ -43,6 +43,9 @@ const MIN_DRAW_M = 50;
 const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 
 const MAP_MODULE_ERROR = 'The MapLibre module failed to load from /__viewer/. Re-serve the toolkit and reload.';
+const SEARCH_ERROR_TEXT = 'Search failed. Check your connection, then retry.';
+const LAT_ERROR_TEXT = 'Latitude must be between -90 and 90.';
+const LON_ERROR_TEXT = 'Longitude must be between -180 and 180.';
 
 const mapErrorEl = document.getElementById('map-error');
 const mapErrorHeadingEl = document.getElementById('map-error-heading');
@@ -63,6 +66,15 @@ const preset800El = document.getElementById('preset-800');
 const preset2400El = document.getElementById('preset-2400x2000');
 const clearWindowEl = document.getElementById('clear-window');
 const searchStatusEl = document.getElementById('search-status');
+const searchFormEl = document.getElementById('search-form');
+const searchInputEl = document.getElementById('search-input');
+const searchSubmitEl = document.getElementById('search-submit');
+const searchErrorEl = document.getElementById('search-error');
+const searchRetryEl = document.getElementById('search-retry');
+const resultsEl = document.getElementById('results');
+const latErrorEl = document.getElementById('lat-error');
+const lonErrorEl = document.getElementById('lon-error');
+const coordsApplyEl = document.getElementById('coords-apply');
 
 let map = null;
 let mapReady = false;
@@ -832,6 +844,180 @@ async function fetchSerialized(query, bypassCache) {
   return outcome;
 }
 
+// --- Search UI: explicit submit, states, result rows ----------------------
+// The form submit (button or Enter in the input) is the only trigger; no
+// keystroke listener exists. One request in flight at a time.
+let inFlight = false;
+let bypassCacheOnce = false;
+let cooldownTimer = null;
+
+function hideSearchError() {
+  if (searchErrorEl) searchErrorEl.hidden = true;
+}
+
+// Rebuilt from the copy constant so the retry button survives (it is
+// re-appended, never re-created).
+function showSearchError() {
+  if (!searchErrorEl) return;
+  searchErrorEl.textContent = SEARCH_ERROR_TEXT + ' ';
+  if (searchRetryEl) searchErrorEl.appendChild(searchRetryEl);
+  searchErrorEl.hidden = false;
+}
+
+// 429: visible 1 s countdown for the cooldown window; Submit stays disabled
+// until it ends and nothing is re-requested automatically.
+function startRateLimitCooldown() {
+  if (cooldownTimer) clearInterval(cooldownTimer);
+  let remaining = Math.ceil(RATE_LIMIT_COOLDOWN_MS / 1000);
+  const render = () => {
+    if (remaining > 0) {
+      setSearchStatus(`Rate limited by Nominatim. Try again in ${remaining} s.`);
+      if (searchSubmitEl) searchSubmitEl.disabled = true;
+      remaining -= 1;
+      return;
+    }
+    clearInterval(cooldownTimer);
+    cooldownTimer = null;
+    if (searchSubmitEl) searchSubmitEl.disabled = false;
+    setSearchStatus('');
+  };
+  render();
+  cooldownTimer = setInterval(render, 1000);
+}
+
+function clearResults() {
+  if (!resultsEl) return;
+  while (resultsEl.firstChild) resultsEl.removeChild(resultsEl.firstChild);
+}
+
+function resultRows() {
+  if (!resultsEl) return [];
+  return Array.from(resultsEl.querySelectorAll('button.result'));
+}
+
+function markChosenResult(rowEl) {
+  for (const row of resultRows()) {
+    const chosen = row === rowEl;
+    row.setAttribute('aria-current', chosen ? 'true' : 'false');
+    row.classList.toggle('result--chosen', chosen);
+  }
+}
+
+// Roving tabindex: rows are native buttons; arrows move focus without
+// wrapping past the ends, Enter/Space activate natively.
+function onResultKeydown(event, index) {
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+  const rows = resultRows();
+  const next = index + (event.key === 'ArrowDown' ? 1 : -1);
+  if (next < 0 || next >= rows.length) return;
+  event.preventDefault();
+  rows.forEach((row, i) => { row.tabIndex = i === next ? 0 : -1; });
+  rows[next].focus();
+}
+
+function appendResultRow(result, index) {
+  if (!resultsEl) return;
+  const item = document.createElement('li');
+  const row = document.createElement('button');
+  row.type = 'button';
+  row.className = 'result';
+  row.tabIndex = index === 0 ? 0 : -1;
+  const name = document.createElement('span');
+  name.className = 'result-name';
+  name.textContent = result.displayName;
+  const caption = document.createElement('span');
+  caption.className = 'result-caption';
+  caption.textContent = `${result.type} · ${result.klass}`;
+  row.appendChild(name);
+  row.appendChild(caption);
+  row.addEventListener('click', () => selectResult(result, row));
+  row.addEventListener('keydown', (event) => onResultKeydown(event, index));
+  item.appendChild(row);
+  resultsEl.appendChild(item);
+}
+
+function handleOutcome(outcome) {
+  if (!outcome.ok) {
+    if (outcome.kind === 'rate-limit') {
+      startRateLimitCooldown();
+    } else {
+      setSearchStatus('');
+      showSearchError(); // the previous list is kept
+    }
+    return;
+  }
+  const results = outcome.results;
+  clearResults();
+  if (results.length === 0) {
+    setSearchStatus('No places found. Try a more specific name or a nearby landmark.');
+    return;
+  }
+  setSearchStatus(results.length === 1 ? '1 result' : `${results.length} results`);
+  results.forEach((result, index) => appendResultRow(result, index));
+}
+
+async function runSearch() {
+  if (inFlight || cooldownTimer) return;
+  const raw = searchInputEl ? searchInputEl.value : '';
+  if (!normalizeQuery(raw)) return; // no request for an empty query
+  inFlight = true;
+  if (searchSubmitEl) {
+    searchSubmitEl.disabled = true;
+    searchSubmitEl.textContent = 'Searching…';
+  }
+  hideSearchError();
+  const bypass = bypassCacheOnce;
+  bypassCacheOnce = false;
+  const outcome = await fetchSerialized(raw, bypass);
+  inFlight = false;
+  if (searchSubmitEl) {
+    searchSubmitEl.disabled = false;
+    searchSubmitEl.textContent = 'Search';
+  }
+  handleOutcome(outcome);
+}
+
+// Result click (or Enter/Space on the focused row): the selection centre
+// becomes the result POINT and the W x H window is kept. The bbox is only
+// ever a camera target - the world extent is never derived from it.
+function selectResult(result, rowEl) {
+  selection.centre = { lat: result.lat, lon: result.lon };
+  selection.sourceBbox = result.bbox;
+  commitSelection();
+  markChosenResult(rowEl);
+  if (!map) return;
+  const box = result.bbox;
+  if (box && [box.west, box.south, box.east, box.north].every((v) => Number.isFinite(v))) {
+    map.fitBounds([[box.west, box.south], [box.east, box.north]], { padding: 48, maxZoom: 16, duration: 0 });
+  } else {
+    map.jumpTo({ center: [result.lon, result.lat], duration: 0 });
+  }
+}
+
+// Raw lat/lon entry runs the same commit pipeline as a result click; the
+// inputs are mirrored from the committed selection at 6 dp (syncInputs).
+function applyCoords() {
+  const lat = latInputEl ? Number(latInputEl.value) : NaN;
+  const lon = lonInputEl ? Number(lonInputEl.value) : NaN;
+  const latOk = Number.isFinite(lat) && lat >= -90 && lat <= 90;
+  const lonOk = Number.isFinite(lon) && lon >= -180 && lon <= 180;
+  if (latErrorEl) {
+    latErrorEl.hidden = latOk;
+    if (!latOk) latErrorEl.textContent = LAT_ERROR_TEXT;
+  }
+  if (lonErrorEl) {
+    lonErrorEl.hidden = lonOk;
+    if (!lonOk) lonErrorEl.textContent = LON_ERROR_TEXT;
+  }
+  if (latInputEl) latInputEl.setAttribute('aria-invalid', String(!latOk));
+  if (lonInputEl) lonInputEl.setAttribute('aria-invalid', String(!lonOk));
+  if (!latOk || !lonOk) return; // previous selection kept
+  selection.centre = { lat, lon };
+  selection.sourceBbox = null;
+  commitSelection();
+  if (map) map.jumpTo({ center: [lon, lat], duration: 0 });
+}
+
 async function main() {
   // WebGL2 gate: never construct a Map when WebGL2 is unavailable.
   let gl = null;
@@ -976,6 +1162,22 @@ async function main() {
   if (preset2400El) preset2400El.addEventListener('click', () => applyPreset(2400, 2000));
   if (sizeApplyEl) sizeApplyEl.addEventListener('click', applyCustomSize);
   if (clearWindowEl) clearWindowEl.addEventListener('click', clearWindow);
+
+  // Search wiring: the form submit is the single trigger (button + Enter);
+  // Retry is the only bypass of the cache, and it is manual.
+  if (searchFormEl) {
+    searchFormEl.addEventListener('submit', (event) => {
+      event.preventDefault();
+      runSearch();
+    });
+  }
+  if (searchRetryEl) {
+    searchRetryEl.addEventListener('click', () => {
+      bypassCacheOnce = true;
+      runSearch();
+    });
+  }
+  if (coordsApplyEl) coordsApplyEl.addEventListener('click', applyCoords);
 
   // A style/source failure before load would leave a blank surface forever:
   // show the card once. Post-load errors stay console-only so glyph or label
