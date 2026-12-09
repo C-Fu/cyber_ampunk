@@ -1494,7 +1494,9 @@ async function selfCheck() {
 
   const failures = cases.filter((c) => !c.pass).map((c) => c.case);
   const verdict = { ok: failures.length === 0, check: 'jobs', mode: 'self-check', cases, failures };
-  console.log(JSON.stringify(verdict, null, 2));
+  // ONE line: the gate (run-verify-gate.js) parses the LAST stdout line as the
+  // row's JSON verdict, so a pretty-printed document (ending in `}`) is unparseable.
+  console.log(JSON.stringify(verdict));
   process.exit(verdict.ok ? 0 : 1);
 }
 
@@ -1544,6 +1546,8 @@ async function selfCheck() {
     failures,
     durationMs: Date.now() - started,
   };
-  console.log(JSON.stringify(verdict, null, 2));
+  // ONE line: the gate (run-verify-gate.js) parses the LAST stdout line as the
+  // row's JSON verdict, so a pretty-printed document (ending in `}`) is unparseable.
+  console.log(JSON.stringify(verdict));
   process.exit(verdict.ok ? 0 : 1);
 })();

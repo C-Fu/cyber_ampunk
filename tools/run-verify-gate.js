@@ -105,6 +105,17 @@ const ROWS = [
   // tamper refusals, byte-unchanged ceiling and the Intel BLOCKED-ENV record,
   // all read from the perf artifact the putrajaya_test/perf row just wrote.
   { id: 'check/perf-mechanism', kind: 'check', cmd: ['tools/check-perf-mechanism.js', '--perf-artifact', 'builds/18-gate/perf-putrajaya.json'], expectJson: (j) => j.ok === true && j.markers.bothEntriesLoaded === true && j.markers.intelRecorded === true, timeoutMs: 120000 },
+  // Phase 22 creation checks (PROOF-01/02). The self-check rows assert the
+  // EXPECTED-FAIL verdict of a named mutation (never merely that the script
+  // runs), matching the existing putrajaya-world-selfcheck/geo-mirror pattern:
+  // each predicate names a marker the check's own mutation suite proves it can
+  // produce.
+  { id: 'check/create-ui', kind: 'check', cmd: ['tools/check-create-ui.js'], expectJson: (j) => j.ok === true, timeoutMs: 300000 },
+  { id: 'check/create-ui-selfcheck', kind: 'check', cmd: ['tools/check-create-ui.js', '--self-check'], expectJson: (j) => j.ok === true && j.checks['network-allowlist-self-check'] === true && j.checks['bbox-math-self-check'] === true, timeoutMs: 300000 },
+  { id: 'check/jobs', kind: 'check', cmd: ['tools/check-jobs.js'], expectJson: (j) => j.ok === true, timeoutMs: 600000 },
+  { id: 'check/jobs-selfcheck', kind: 'check', cmd: ['tools/check-jobs.js', '--self-check'], expectJson: (j) => j.ok === true && j.cases.some((c) => c.case === 'validator-accepts-traversal' && c.pass === true) && j.cases.some((c) => c.case === 'guard-ignores-origin' && c.pass === true), timeoutMs: 600000 },
+  { id: 'check/handoff', kind: 'check', cmd: ['tools/check-handoff.js'], expectJson: (j) => j.ok === true, timeoutMs: 600000 },
+  { id: 'check/handoff-selfcheck', kind: 'check', cmd: ['tools/check-handoff.js', '--self-check'], expectJson: (j) => j.ok === true && j.cases.some((c) => c.case === 'wires-empty' && c.pass === true) && j.cases.some((c) => c.case === 'deployIdentity/stale-hash' && c.pass === true), timeoutMs: 300000 },
 ];
 
 // The stable row id: the audit contract and the --only match string. Check
@@ -228,9 +239,68 @@ function selfCheck() {
     const target = classifyBlockedEnv(c.rows, perfRowDefs).find((r) => r.control !== true);
     return { name: c.name, verdict: target.verdict, expect: c.expect, pass: target.verdict === c.expect };
   });
+  // Phase 22 (PROOF-01/02): for each new check row, expectJson must ACCEPT the
+  // row's clean document and REJECT a copy with ONE named marker flipped. The
+  // predicate-level negative is proven here; the underlying mutation is proven
+  // inside each check's own --self-check (itself a gate row), so no layer
+  // merely asserts itself.
+  const rowNegativeFixtures = [
+    {
+      id: 'check/create-ui',
+      marker: 'network-allowlist',
+      pass: { ok: true, verdict: 'PASS', checks: { 'network-allowlist': true } },
+      negative: { ok: false, verdict: 'FAIL', checks: { 'network-allowlist': false }, failures: ['network-allowlist: hosted-CDN token'] },
+    },
+    {
+      id: 'check/create-ui-selfcheck',
+      marker: 'bbox-math-self-check',
+      pass: { ok: true, checks: { 'network-allowlist-self-check': true, 'bbox-math-self-check': true } },
+      negative: { ok: true, checks: { 'network-allowlist-self-check': true, 'bbox-math-self-check': false } },
+    },
+    {
+      id: 'check/jobs',
+      marker: 'httpNegatives',
+      // The predicate is `j.ok === true`: the named section is what the
+      // mutation flipped, readable in the audit record.
+      pass: { ok: true, check: 'jobs', mode: 'run', sections: [{ id: 'httpNegatives', pass: true, detail: '35 hostile rows refused' }], failures: [] },
+      negative: { ok: false, check: 'jobs', mode: 'run', sections: [{ id: 'httpNegatives', pass: false, detail: 'traversal accepted' }], failures: ['httpNegatives: traversal accepted'] },
+    },
+    {
+      id: 'check/jobs-selfcheck',
+      marker: 'validator-accepts-traversal',
+      pass: { ok: true, cases: [{ case: 'validator-accepts-traversal', pass: true }, { case: 'guard-ignores-origin', pass: true }] },
+      negative: { ok: true, cases: [{ case: 'validator-accepts-traversal', pass: false }, { case: 'guard-ignores-origin', pass: true }] },
+    },
+    {
+      id: 'check/handoff',
+      marker: 'wiresVisualOnly',
+      pass: { ok: true, verdict: 'PASS', checks: { wiresVisualOnly: true } },
+      negative: { ok: false, verdict: 'FAIL', checks: { wiresVisualOnly: false }, failures: [{ check: 'wiresVisualOnly', message: 'landuse.png hash moved between the runs' }] },
+    },
+    {
+      id: 'check/handoff-selfcheck',
+      marker: 'wires-empty',
+      pass: { ok: true, cases: [{ case: 'wires-empty', pass: true }, { case: 'deployIdentity/stale-hash', pass: true }] },
+      negative: { ok: true, cases: [{ case: 'wires-empty', pass: false }, { case: 'deployIdentity/stale-hash', pass: true }] },
+    },
+  ];
+  const rowNegatives = rowNegativeFixtures.map((f) => {
+    const row = ROWS.find((r) => rowId(r) === f.id);
+    const passAccepted = !!row && row.expectJson(f.pass) === true;
+    const negativeRejected = !!row && row.expectJson(f.negative) === false;
+    return { id: f.id, marker: f.marker, passAccepted, negativeRejected, pass: passAccepted && negativeRejected };
+  });
+  // Row-id contract invariants: ids stay unique and the six Phase 22 rows exist.
+  const PHASE22_ROW_IDS = ['check/create-ui', 'check/create-ui-selfcheck', 'check/jobs', 'check/jobs-selfcheck', 'check/handoff', 'check/handoff-selfcheck'];
+  const registry = {
+    unique: new Set(ROWS.map(rowId)).size === ROWS.length,
+    newRowsPresent: PHASE22_ROW_IDS.every((id) => ROWS.some((r) => rowId(r) === id)),
+  };
   const ok = out.every((o, i) => o.gating === cases[i].expect.gating && o.subsetExit === cases[i].expect.subsetExit)
-    && classify.every((c) => c.pass);
-  console.log(JSON.stringify({ ok, cases: out, classify }));
+    && classify.every((c) => c.pass)
+    && rowNegatives.every((n) => n.pass)
+    && registry.unique && registry.newRowsPresent;
+  console.log(JSON.stringify({ ok, cases: out, classify, rowNegatives, registry }));
   return ok ? 0 : 1;
 }
 
