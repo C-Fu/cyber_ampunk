@@ -48,6 +48,23 @@ const SEARCH_ERROR_TEXT = 'Search failed. Check your connection, then retry.';
 const LAT_ERROR_TEXT = 'Latitude must be between -90 and 90.';
 const LON_ERROR_TEXT = 'Longitude must be between -180 and 180.';
 
+// --- World job handoff (Phase 21, plan 21-02) ------------------------------
+// The fixed world name is the deploy identity. Every job URL is built by
+// jobUrl(), which grammar-checks the server-provided id before interpolation
+// (T-21-04). The two launch strings are the locked UI-SPEC copy; the open URL
+// is the only URL literal this page adds and the house check allowlists it.
+const WORLD_NAME = 'putrajaya_test';
+const JOBS_URL = '/__jobs';
+const POLL_INTERVAL_MS = 1000;
+const POLL_BACKOFF_MS = 5000;
+const POLL_FAILURES_BEFORE_BACKOFF = 3;
+const TERMINAL_STATES = new Set(['done', 'failed', 'cancelled']);
+const STATE_WORDS = { queued: 'Queued', running: 'Running', done: 'Done', failed: 'Failed', cancelled: 'Cancelled' };
+const LAUNCH_SERVE = 'node toolkit/index.js serve builds/creation --port 8765';
+const LAUNCH_OPEN = 'http://localhost:8765/?map=putrajaya_test';
+const JOB_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const PIN_RE = /^[\w.-]+$/;
+
 const mapErrorEl = document.getElementById('map-error');
 const mapErrorHeadingEl = document.getElementById('map-error-heading');
 const mapErrorBodyEl = document.getElementById('map-error-body');
@@ -76,6 +93,39 @@ const resultsEl = document.getElementById('results');
 const latErrorEl = document.getElementById('lat-error');
 const lonErrorEl = document.getElementById('lon-error');
 const coordsApplyEl = document.getElementById('coords-apply');
+
+// World section refs (Phase 21): every write below goes through textContent
+// or createElement - no HTML sink exists on this page.
+const sourcePinEl = document.getElementById('source-pin');
+const sourcePinNameEl = document.getElementById('source-pin-name');
+const sourcePinClearEl = document.getElementById('source-pin-clear');
+const createWorldEl = document.getElementById('create-world');
+const createReasonEl = document.getElementById('create-reason');
+const jobBlockEl = document.getElementById('job-block');
+const jobStateEl = document.getElementById('job-state');
+const jobStageEl = document.getElementById('job-stage');
+const pollNoteEl = document.getElementById('poll-note');
+const jobLogEl = document.getElementById('job-log');
+const jobCancelEl = document.getElementById('job-cancel');
+const censusBlockEl = document.getElementById('census-block');
+const censusListEl = document.getElementById('census-list');
+const censusOverlayNoteEl = document.getElementById('census-overlay-note');
+const openViewerEl = document.getElementById('open-viewer');
+const openViewerCaptionEl = document.getElementById('open-viewer-caption');
+const openViewerUnavailableEl = document.getElementById('open-viewer-unavailable');
+const jobErrorEl = document.getElementById('job-error');
+const jobErrorMetaEl = document.getElementById('job-error-meta');
+const jobErrorMessageEl = document.getElementById('job-error-message');
+const jobErrorLogEl = document.getElementById('job-error-log');
+const jobErrorPathEl = document.getElementById('job-error-path');
+const jobRetryEl = document.getElementById('job-retry');
+const deployBlockEl = document.getElementById('deploy-block');
+const deployButtonEl = document.getElementById('deploy-button');
+const deployStatusEl = document.getElementById('deploy-status');
+const launchHintEl = document.getElementById('launch-hint');
+const launchServeEl = document.getElementById('launch-serve');
+const launchOpenEl = document.getElementById('launch-open');
+const launchHeadingEl = document.getElementById('launch-heading');
 
 let map = null;
 let mapReady = false;
@@ -1096,6 +1146,543 @@ function applyCoords() {
   if (map) map.jumpTo({ center: [lon, lat], duration: 0 });
 }
 
+// --- World job controller (Phase 21, plan 21-02) --------------------------
+// One setTimeout chain polls the job, one function renders every state, and
+// the census is a definition list read from the summary payload. The server
+// half of this contract (/summary, /deploy, the list `world` field) is plan
+// 21-03; this page's proof is the static house check and browser proof is
+// Phase 22.
+let sourcePin = null;
+let currentJobId = null;
+let pollTimer = null;
+let pollFailures = 0;
+let lastAnnounced = '';
+let cancelRequested = false;
+let deployInFlight = false;
+let deployed = false;
+let lastSubmittedBody = null;
+
+function jobUrl(id) {
+  if (!JOB_ID_RE.test(String(id))) throw new Error('invalid job id');
+  return `${JOBS_URL}/${id}`;
+}
+
+function formatElapsed(ms) {
+  const seconds = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+  const m = Math.floor(seconds / 60);
+  const ss = String(seconds % 60).padStart(2, '0');
+  return `${m}m ${ss}s`;
+}
+
+function displayCount(value) {
+  if (value === null || value === undefined) return 'not reported';
+  if (typeof value === 'number' && !Number.isFinite(value)) return 'not reported';
+  return String(value);
+}
+
+function shortHash(value) {
+  return typeof value === 'string' && value ? value.slice(0, 8) : 'not reported';
+}
+
+// The fallback share comes from the payload's computed fallbackPct; when it is
+// absent it is recomputed from the histogram - never a literal.
+function fallbackShare(census) {
+  const heights = census.heights || {};
+  const reported = Number(census.fallbackPct);
+  if (census.fallbackPct !== null && census.fallbackPct !== undefined && Number.isFinite(reported)) return reported;
+  const total = Number(heights.total);
+  if (!Number.isFinite(total) || total <= 0) return null;
+  return Math.round((Number(heights.default) || 0) / total * 1000) / 10;
+}
+
+function appendCensusRow(label, value) {
+  if (!censusListEl) return null;
+  const dt = document.createElement('dt');
+  dt.textContent = label;
+  const dd = document.createElement('dd');
+  dd.textContent = value;
+  censusListEl.appendChild(dt);
+  censusListEl.appendChild(dd);
+  return dd;
+}
+
+// Renders the locked census order: Height fallback FIRST (the honesty
+// surface, 20/600 #FBBF24 with the histogram sub-line), then the counts, then
+// the output hashes (8-char display, full hash in title).
+function renderCensus(result) {
+  if (!censusListEl) return;
+  const census = result && result.census ? result.census : (result || {});
+  const heights = census.heights || {};
+  const outputs = census.outputs || {};
+  while (censusListEl.firstChild) censusListEl.removeChild(censusListEl.firstChild);
+  const pct = fallbackShare(census);
+  const fallbackDd = appendCensusRow('Height fallback', pct === null ? 'not reported' : `${pct.toFixed(1)}%`);
+  if (fallbackDd) {
+    fallbackDd.className = 'census-fallback';
+    const sub = document.createElement('span');
+    sub.className = 'census-sub';
+    sub.textContent = `Measured ${displayCount(heights.measured)} · Levels ${displayCount(heights.levels)} · Default ${displayCount(heights.default)} of ${displayCount(heights.total)} buildings`;
+    fallbackDd.appendChild(sub);
+  }
+  appendCensusRow('Buildings', displayCount(census.buildings));
+  appendCensusRow('Roads', displayCount(census.roads));
+  appendCensusRow('Drivable roads', displayCount(census.drivable));
+  appendCensusRow('Water', displayCount(census.water));
+  appendCensusRow('Filler rects', displayCount(census.fillerRects));
+  appendCensusRow('Dropped / clipped', `${displayCount(census.dropped)} / ${displayCount(census.clipped)}`);
+  appendCensusRow('Skipped', displayCount(census.skipped));
+  const hashNames = ['map.json', 'landuse.png', 'minimap.png'];
+  const hashText = hashNames.map((name) => `${name} ${shortHash(outputs[name])}`).join(' · ');
+  const hashDd = appendCensusRow('Output hashes', hashText);
+  if (hashDd) {
+    hashDd.title = hashNames.map((name) => `${name} ${typeof outputs[name] === 'string' ? outputs[name] : 'not reported'}`).join('\n');
+  }
+  if (censusOverlayNoteEl) censusOverlayNoteEl.hidden = !(Number(census.wires) > 0);
+  const pin = result && typeof result.pin === 'string' && result.pin ? result.pin : null;
+  const world = result && typeof result.world === 'string' && result.world ? result.world : null;
+  if (openViewerEl) {
+    if (pin && world) {
+      openViewerEl.href = `/__viewer/?pin=${encodeURIComponent(pin)}&root=creation`;
+      openViewerEl.hidden = false;
+      if (openViewerCaptionEl) openViewerCaptionEl.hidden = false;
+      if (openViewerUnavailableEl) openViewerUnavailableEl.hidden = true;
+    } else {
+      openViewerEl.hidden = true;
+      if (openViewerCaptionEl) openViewerCaptionEl.hidden = true;
+      if (openViewerUnavailableEl) openViewerUnavailableEl.hidden = false;
+    }
+  }
+  if (censusBlockEl) censusBlockEl.hidden = false;
+}
+
+function renderJob(status) {
+  const state = typeof status.state === 'string' && STATE_WORDS[status.state] ? status.state : 'queued';
+  const stage = typeof status.stage === 'string' ? status.stage : '';
+  const terminal = TERMINAL_STATES.has(state);
+  if (jobStateEl) {
+    jobStateEl.dataset.state = state;
+    // The live region announces state or stage CHANGES only - never every tick.
+    const announceKey = `${state}:${stage}`;
+    if (announceKey !== lastAnnounced) {
+      lastAnnounced = announceKey;
+      jobStateEl.textContent = state === 'running'
+        ? `Running: ${stage}`
+        : state === 'failed'
+          ? `Failed at ${stage}`
+          : STATE_WORDS[state];
+    }
+  }
+  if (jobStageEl) jobStageEl.textContent = `Stage: ${stage || 'not reported'} · Elapsed: ${formatElapsed(status.elapsedMs)}`;
+  if (pollNoteEl) pollNoteEl.textContent = state === 'queued' || state === 'running' ? 'Updating every 1 s…' : '';
+  if (jobLogEl) jobLogEl.textContent = typeof status.logTail === 'string' && status.logTail ? status.logTail : 'No log output yet.';
+  if (jobCancelEl) {
+    if (terminal) cancelRequested = false;
+    jobCancelEl.disabled = TERMINAL_STATES.has(state) || cancelRequested;
+    jobCancelEl.textContent = cancelRequested && !terminal ? 'Cancelling…' : 'Cancel job';
+  }
+  if (createWorldEl) {
+    const busy = state === 'queued' || state === 'running';
+    createWorldEl.textContent = 'Create world';
+    createWorldEl.disabled = busy;
+    if (createReasonEl) {
+      if (busy) createReasonEl.textContent = 'A world job is already queued or running.';
+      else if (createReasonEl.textContent === 'A world job is already queued or running.') createReasonEl.textContent = '';
+    }
+  }
+  if (state === 'done') {
+    renderDone(status);
+  } else if (state === 'failed') {
+    renderFailure(status);
+  } else if (state === 'cancelled') {
+    if (censusBlockEl) censusBlockEl.hidden = true;
+    if (jobErrorEl) jobErrorEl.hidden = true;
+    if (deployBlockEl) deployBlockEl.hidden = true;
+  }
+}
+
+// Done: census from the status result, or the summary route when the status
+// predates it; deploy becomes available. No focus move (the live region
+// already announced the state).
+async function renderDone(status) {
+  if (jobErrorEl) jobErrorEl.hidden = true;
+  if (deployBlockEl) deployBlockEl.hidden = false;
+  if (deployButtonEl) {
+    deployButtonEl.disabled = deployed || deployInFlight;
+    deployButtonEl.textContent = deployed ? 'Deployed' : 'Deploy to builds/creation';
+  }
+  let result = status && status.result ? status.result : null;
+  if (!result && currentJobId) {
+    let res = null;
+    try {
+      res = await fetch(jobUrl(currentJobId) + '/summary');
+    } catch {
+      res = null;
+    }
+    if (res && res.ok) {
+      try {
+        result = await res.json();
+      } catch {
+        result = null;
+      }
+    }
+  }
+  if (result) renderCensus(result);
+}
+
+function renderFailure(status) {
+  if (censusBlockEl) censusBlockEl.hidden = true;
+  if (deployBlockEl) deployBlockEl.hidden = true;
+  if (jobErrorEl) jobErrorEl.hidden = false;
+  if (jobErrorMetaEl) {
+    const stage = typeof status.stage === 'string' && status.stage ? status.stage : 'not reported';
+    const code = status.exitCode === null || status.exitCode === undefined ? 'no exit code' : String(status.exitCode);
+    jobErrorMetaEl.textContent = `Stage: ${stage} · Exit code: ${code}`;
+  }
+  if (jobErrorMessageEl) {
+    jobErrorMessageEl.textContent = typeof status.error === 'string' && status.error ? status.error : 'The job did not report an error message.';
+  }
+  if (jobErrorLogEl) {
+    const lines = (typeof status.logTail === 'string' ? status.logTail : '').split('\n');
+    jobErrorLogEl.textContent = lines.slice(-20).join('\n') || 'No log output yet.';
+  }
+  if (jobErrorPathEl) jobErrorPathEl.textContent = `Output kept at ${typeof status.outDir === 'string' ? status.outDir : 'not reported'}`;
+  const active = document.activeElement;
+  const insideJob = (jobBlockEl && jobBlockEl.contains(active)) || (jobErrorEl && jobErrorEl.contains(active));
+  if (jobRetryEl && insideJob) jobRetryEl.focus();
+}
+
+function adoptJob(id) {
+  currentJobId = String(id);
+  lastAnnounced = '';
+  pollFailures = 0;
+  cancelRequested = false;
+  deployed = false;
+  if (jobBlockEl) jobBlockEl.hidden = false;
+  if (censusBlockEl) censusBlockEl.hidden = true;
+  if (jobErrorEl) jobErrorEl.hidden = true;
+  if (deployBlockEl) deployBlockEl.hidden = true;
+  if (launchHintEl) launchHintEl.hidden = true;
+  if (deployStatusEl) {
+    deployStatusEl.textContent = '';
+    deployStatusEl.removeAttribute('data-state');
+  }
+  if (pollNoteEl) pollNoteEl.textContent = '';
+  if (jobStageEl) jobStageEl.textContent = '';
+  if (jobLogEl) jobLogEl.textContent = 'No log output yet.';
+  if (createWorldEl) {
+    createWorldEl.disabled = true;
+    createWorldEl.textContent = 'Create world';
+  }
+  if (createReasonEl) createReasonEl.textContent = 'A world job is already queued or running.';
+  schedulePoll(0);
+}
+
+function schedulePoll(ms) {
+  if (pollTimer) clearTimeout(pollTimer);
+  pollTimer = setTimeout(pollJob, ms);
+}
+
+// The only poll loop: no overlapping requests (the next timer is set after
+// this one settles), the displayed state never advances on a failure, and
+// three consecutive failures switch to the 5 s reconnect cadence.
+async function pollJob() {
+  if (!currentJobId) return;
+  let res = null;
+  try {
+    res = await fetch(jobUrl(currentJobId));
+  } catch {
+    res = null;
+  }
+  if (res && res.ok) {
+    pollFailures = 0;
+    let status = null;
+    try {
+      status = await res.json();
+    } catch {
+      status = null;
+    }
+    if (status) renderJob(status);
+    if (status && TERMINAL_STATES.has(status.state)) return;
+    schedulePoll(POLL_INTERVAL_MS);
+    return;
+  }
+  pollFailures += 1;
+  if (pollFailures >= POLL_FAILURES_BEFORE_BACKOFF) {
+    if (pollNoteEl) pollNoteEl.textContent = 'Reconnecting…';
+    schedulePoll(POLL_BACKOFF_MS);
+    return;
+  }
+  schedulePoll(POLL_INTERVAL_MS);
+}
+
+async function refreshStatusNow() {
+  if (!currentJobId) return;
+  let res = null;
+  try {
+    res = await fetch(jobUrl(currentJobId));
+  } catch {
+    res = null;
+  }
+  if (!res || !res.ok) return;
+  let status = null;
+  try {
+    status = await res.json();
+  } catch {
+    status = null;
+  }
+  if (status) renderJob(status);
+}
+
+function resetCreateButton() {
+  if (!createWorldEl) return;
+  createWorldEl.textContent = 'Create world';
+  const state = jobStateEl ? jobStateEl.dataset.state : '';
+  const busy = (state === 'queued' || state === 'running') && jobBlockEl && !jobBlockEl.hidden;
+  createWorldEl.disabled = Boolean(busy);
+}
+
+function submitBody() {
+  if (sourcePin) return { kind: 'world', world: WORLD_NAME, pin: sourcePin };
+  return {
+    kind: 'world',
+    world: WORLD_NAME,
+    center: [Number(selection.centre.lat.toFixed(6)), Number(selection.centre.lon.toFixed(6))],
+    bbox: [selection.w, selection.h],
+  };
+}
+
+async function postJob(body) {
+  if (createWorldEl) {
+    createWorldEl.disabled = true;
+    createWorldEl.textContent = 'Creating…';
+  }
+  if (createReasonEl) createReasonEl.textContent = '';
+  let res = null;
+  try {
+    res = await fetch(JOBS_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    res = null;
+  }
+  if (res && res.status === 202) {
+    let json = null;
+    try {
+      json = await res.json();
+    } catch {
+      json = null;
+    }
+    if (json && json.id) {
+      lastSubmittedBody = body;
+      adoptJob(json.id);
+      return;
+    }
+    if (createReasonEl) createReasonEl.textContent = 'Could not reach the job server. Check that toolkit serve is running.';
+    resetCreateButton();
+    return;
+  }
+  if (res && (res.status === 400 || res.status === 403 || res.status === 413 || res.status === 415)) {
+    let message = '';
+    try {
+      const json = await res.json();
+      if (json && typeof json.error === 'string') message = json.error;
+    } catch {
+      message = '';
+    }
+    if (createReasonEl) createReasonEl.textContent = message || `The job server refused the request (HTTP ${res.status}).`;
+    resetCreateButton();
+    return;
+  }
+  if (res && res.status === 404) {
+    if (createReasonEl) createReasonEl.textContent = 'The job server is not running. Start it with: node toolkit/index.js serve --jobs --host 127.0.0.1';
+    resetCreateButton();
+    return;
+  }
+  if (createReasonEl) createReasonEl.textContent = 'Could not reach the job server. Check that toolkit serve is running.';
+  resetCreateButton();
+}
+
+function submitWorld() {
+  if (!selection.centre && !sourcePin) {
+    if (createReasonEl) createReasonEl.textContent = 'Pick a location first.';
+    return;
+  }
+  postJob(submitBody());
+}
+
+// Retry is a NEW submission of the same normalized body - never an auto-retry.
+function retryJob() {
+  const body = lastSubmittedBody || ((selection.centre || sourcePin) ? submitBody() : null);
+  if (!body) return;
+  postJob(body);
+}
+
+async function cancelJob() {
+  if (!currentJobId || cancelRequested) return;
+  const state = jobStateEl ? jobStateEl.dataset.state : '';
+  if (TERMINAL_STATES.has(state)) return;
+  cancelRequested = true;
+  if (jobCancelEl) {
+    jobCancelEl.textContent = 'Cancelling…';
+    jobCancelEl.disabled = true;
+  }
+  let res = null;
+  try {
+    res = await fetch(jobUrl(currentJobId) + '/cancel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+  } catch {
+    res = null;
+  }
+  // A 409 means the job already finished: one immediate status refresh settles
+  // the block; anything else leaves the poll chain to report the outcome.
+  if (res && res.status === 409) {
+    await refreshStatusNow();
+    return;
+  }
+  if (!res || !res.ok) {
+    cancelRequested = false;
+    if (jobCancelEl) {
+      jobCancelEl.textContent = 'Cancel job';
+      jobCancelEl.disabled = false;
+    }
+  }
+}
+
+async function deployWorld() {
+  if (!currentJobId || deployed || deployInFlight) return;
+  deployInFlight = true;
+  if (deployButtonEl) {
+    deployButtonEl.disabled = true;
+    deployButtonEl.textContent = 'Deploying…';
+  }
+  if (deployStatusEl) {
+    deployStatusEl.textContent = 'Deploying…';
+    deployStatusEl.dataset.state = 'deploying';
+  }
+  let res = null;
+  try {
+    res = await fetch(jobUrl(currentJobId) + '/deploy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+  } catch {
+    res = null;
+  }
+  deployInFlight = false;
+  if (res && res.ok) {
+    let json = null;
+    try {
+      json = await res.json();
+    } catch {
+      json = null;
+    }
+    if (json && json.ok === true) {
+      deployed = true;
+      if (deployStatusEl) {
+        deployStatusEl.textContent = 'Deployed';
+        deployStatusEl.dataset.state = 'deployed';
+      }
+      if (deployButtonEl) {
+        deployButtonEl.disabled = true;
+        deployButtonEl.textContent = 'Deployed';
+      }
+      if (launchServeEl) launchServeEl.textContent = LAUNCH_SERVE;
+      if (launchOpenEl) launchOpenEl.textContent = LAUNCH_OPEN;
+      if (launchHintEl) launchHintEl.hidden = false;
+      if (launchHeadingEl) launchHeadingEl.focus();
+      return;
+    }
+  }
+  let message = 'unknown error';
+  if (res) {
+    try {
+      const json = await res.json();
+      if (json && typeof json.error === 'string') message = json.error;
+      else message = `HTTP ${res.status}`;
+    } catch {
+      message = `HTTP ${res.status}`;
+    }
+  }
+  if (deployStatusEl) {
+    deployStatusEl.textContent = `Deploy failed: ${message}`;
+    deployStatusEl.dataset.state = 'error';
+  }
+  if (deployButtonEl) {
+    deployButtonEl.disabled = false;
+    deployButtonEl.textContent = 'Deploy to builds/creation';
+  }
+}
+
+function wireCopyButtons() {
+  for (const button of document.querySelectorAll('button.copy')) {
+    button.addEventListener('click', async () => {
+      const row = button.closest('.launch-row');
+      const codeEl = row ? row.querySelector('code') : null;
+      if (!codeEl) return;
+      let copied = false;
+      try {
+        await navigator.clipboard.writeText(codeEl.textContent);
+        copied = true;
+      } catch {
+        copied = false;
+      }
+      if (copied) {
+        button.textContent = 'Copied';
+        setTimeout(() => { button.textContent = 'Copy'; }, 1500);
+      } else {
+        const range = document.createRange();
+        range.selectNodeContents(codeEl);
+        const sel = window.getSelection();
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+        button.textContent = 'Press Ctrl+C to copy';
+      }
+    });
+  }
+}
+
+function initSourcePin() {
+  const raw = new URLSearchParams(location.search).get('pin');
+  if (!raw || !PIN_RE.test(raw) || raw.includes('..')) return;
+  sourcePin = raw;
+  if (sourcePinNameEl) sourcePinNameEl.textContent = sourcePin;
+  if (sourcePinEl) sourcePinEl.hidden = false;
+}
+
+// Reload adoption (backstop): the list is in submission order, so the LAST
+// queued/running entry for this world wins; terminal jobs are never adopted.
+async function adoptExistingJob() {
+  let res = null;
+  try {
+    res = await fetch(JOBS_URL);
+  } catch {
+    return;
+  }
+  if (!res || !res.ok) return; // a jobs-off 404 here is silent
+  let json = null;
+  try {
+    json = await res.json();
+  } catch {
+    return;
+  }
+  const jobs = json && Array.isArray(json.jobs) ? json.jobs : [];
+  let newest = null;
+  for (const job of jobs) {
+    if (!job || job.world !== WORLD_NAME) continue;
+    if (job.state !== 'queued' && job.state !== 'running') continue;
+    newest = job;
+  }
+  if (newest && typeof newest.id === 'string') adoptJob(newest.id);
+}
+
 // Panel wiring is map-independent: listeners, the URL restore and the ODbL
 // attribution must run even when WebGL2 is unavailable or the Map fails to
 // construct, so every control stays usable in the error-card state (UC-14).
@@ -1116,6 +1703,26 @@ function wirePanel() {
     searchRetryEl.addEventListener('click', () => runSearch(true));
   }
   if (coordsApplyEl) coordsApplyEl.addEventListener('click', applyCoords);
+  // World section wiring: submit / cancel / retry / deploy / copy, the
+  // ?pin= source-pin line, and the silent reload adoption.
+  if (createWorldEl) createWorldEl.addEventListener('click', submitWorld);
+  if (jobCancelEl) jobCancelEl.addEventListener('click', cancelJob);
+  if (jobRetryEl) jobRetryEl.addEventListener('click', retryJob);
+  if (deployButtonEl) deployButtonEl.addEventListener('click', deployWorld);
+  if (sourcePinClearEl) {
+    sourcePinClearEl.addEventListener('click', () => {
+      sourcePin = null;
+      if (sourcePinEl) sourcePinEl.hidden = true;
+      if (sourcePinNameEl) sourcePinNameEl.textContent = '';
+      const q = new URLSearchParams(location.search);
+      q.delete('pin');
+      const qs = q.toString();
+      history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
+    });
+  }
+  wireCopyButtons();
+  initSourcePin();
+  adoptExistingJob();
 }
 
 async function main() {

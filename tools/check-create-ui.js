@@ -38,10 +38,12 @@ const projectGeo = require('../toolkit/lib/geo/project.js');
 const MIRROR_LAT = 2.93;
 const MIRROR_LON = 101.68;
 
-// The only two external references the create page may ever carry - each
-// exactly once across the three files (the seam URL and the attribution).
+// The only external references the create page may ever carry - each exactly
+// once across the three files: the geocode seam host, the attribution URL and
+// the one fixed launch URL in the results panel.
 const NOMINATIM_HOST = 'https://nominatim.' + 'openstreetmap.org/';
 const COPYRIGHT_URL = 'https://www.open' + 'streetmap.org/copy' + 'right';
+const LAUNCH_OPEN_URL = 'http://local' + 'host:8765/?map=putrajaya_test';
 const CDN_TOKENS = ['cd' + 'n.', 'unp' + 'kg', 'jsdel' + 'ivr', 'google' + 'apis', 'demoti' + 'les'];
 // Index-aligned with CDN_TOKENS: the real host each token exists to catch.
 // The self-check asserts every sample contains its token, so a dead token
@@ -93,7 +95,7 @@ function scanCreateText(text) {
   for (const tok of ELEVATION_TOKENS) {
     if (lower.includes(tok)) violations.push(`elevation token (${tok})`);
   }
-  const stripped = text.split(NOMINATIM_HOST).join('').split(COPYRIGHT_URL).join('');
+  const stripped = text.split(NOMINATIM_HOST).join('').split(COPYRIGHT_URL).join('').split(LAUNCH_OPEN_URL).join('');
   if (/https?:\/\//i.test(stripped)) violations.push('external URL outside the allowlist');
   if (/\bwss?:\/\//i.test(stripped)) violations.push('websocket URL scheme outside the allowlist');
   if (/(?:url\(\s*['"]?|(?:src|href)\s*=\s*['"]?)\/\//i.test(stripped)) {
@@ -110,7 +112,8 @@ function scanCreateText(text) {
 }
 
 // Allowlist accounting over the three create files: the copyright URL exactly
-// once, the Nominatim host exactly once, and create.html itself URL-free.
+// once, the Nominatim host exactly once, the launch URL exactly once, and
+// create.html itself URL-free.
 function allowlistViolations(htmlText, jsText, cssText) {
   const violations = [];
   const combined = htmlText + '\n' + jsText + '\n' + cssText;
@@ -121,6 +124,10 @@ function allowlistViolations(htmlText, jsText, cssText) {
   const nominatimCount = countOccurrences(combined, NOMINATIM_HOST);
   if (nominatimCount !== 1) {
     violations.push(`Nominatim host must occur exactly once across create files (got ${nominatimCount})`);
+  }
+  const launchCount = countOccurrences(combined, LAUNCH_OPEN_URL);
+  if (launchCount !== 1) {
+    violations.push(`launch URL must occur exactly once across create files (got ${launchCount})`);
   }
   if (/https?:\/\//i.test(htmlText)) {
     violations.push('create.html must carry no external URL of its own');
@@ -166,9 +173,32 @@ function leadingPrefixes(src, expr, seen) {
     if (tpl) return resolveNamePrefixes(src, tpl[1], seen);
     return [inner];
   }
+  // A call to a locally declared function resolves through that function's
+  // return expressions (one more hop, cycle-safe): fetch(jobUrl(id)) follows
+  // jobUrl's returned template to the /__jobs prefix.
+  const call = s.match(/^([A-Za-z_$][\w$]*)\s*\(/);
+  if (call) {
+    const callPrefixes = resolveFunctionPrefixes(src, call[1], seen);
+    if (callPrefixes.length > 0) return callPrefixes;
+  }
   const ident = s.match(/^([A-Za-z_$][\w$]*)/);
   if (ident) return resolveNamePrefixes(src, ident[1], seen);
   return [];
+}
+
+function resolveFunctionPrefixes(src, name, seen) {
+  if (seen.has(name)) return [];
+  seen.add(name);
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp('function\\s+' + escaped + '\\s*\\([^)]*\\)\\s*\\{([\\s\\S]*?)\\n\\}', 'g');
+  const prefixes = [];
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    for (const r of m[1].matchAll(/\breturn\s+([^;\n]+);/g)) {
+      prefixes.push(...leadingPrefixes(src, r[1], seen));
+    }
+  }
+  return prefixes;
 }
 
 function resolveNamePrefixes(src, name, seen) {
@@ -533,15 +563,23 @@ async function main() {
       const sinkFixture = 'el.' + DOM_SINK_TOKENS[0] + ' = value;';
       expect(scanCreateText(sinkFixture).length > 0, 'network-allowlist-self-check',
         'DOM-sink fixture must be detected by the token scan');
-      const singleAllowlistFixture = `const a = '${NOMINATIM_HOST}'; const b = '${COPYRIGHT_URL}';`;
+      const singleAllowlistFixture = `const a = '${NOMINATIM_HOST}'; const b = '${COPYRIGHT_URL}'; const c = '${LAUNCH_OPEN_URL}';`;
       expect(allowlistViolations('', singleAllowlistFixture, '').length === 0, 'network-allowlist-self-check',
         'exactly one of each allowlisted URL must pass the allowlist count');
-      const secondNominatimFixture = `const a = '${NOMINATIM_HOST}'; const b = '${NOMINATIM_HOST}'; const c = '${COPYRIGHT_URL}';`;
+      const secondNominatimFixture = `const a = '${NOMINATIM_HOST}'; const b = '${NOMINATIM_HOST}'; const c = '${COPYRIGHT_URL}'; const d = '${LAUNCH_OPEN_URL}';`;
       expect(allowlistViolations('', secondNominatimFixture, '').length > 0, 'network-allowlist-self-check',
         'second Nominatim host fixture must fail the exact-count rule');
-      const secondCopyrightFixture = `const a = '${NOMINATIM_HOST}'; const b = '${COPYRIGHT_URL}'; const c = '${COPYRIGHT_URL}';`;
+      const secondCopyrightFixture = `const a = '${NOMINATIM_HOST}'; const b = '${COPYRIGHT_URL}'; const c = '${COPYRIGHT_URL}'; const d = '${LAUNCH_OPEN_URL}';`;
       expect(allowlistViolations('', secondCopyrightFixture, '').length > 0, 'network-allowlist-self-check',
         'second copyright URL fixture must fail the exact-count rule');
+      const doubleLaunchFixture = `const a = '${NOMINATIM_HOST}'; const b = '${COPYRIGHT_URL}'; const c = '${LAUNCH_OPEN_URL}'; const d = '${LAUNCH_OPEN_URL}';`;
+      expect(allowlistViolations('', doubleLaunchFixture, '').length > 0, 'network-allowlist-self-check',
+        'a second launch URL fixture must fail the exact-count rule');
+      const wrongPortLaunchFixture = `const a = '${NOMINATIM_HOST}'; const b = '${COPYRIGHT_URL}'; const c = '${LAUNCH_OPEN_URL.replace('8765', '8766')}';`;
+      expect(allowlistViolations('', wrongPortLaunchFixture, '').length > 0, 'network-allowlist-self-check',
+        'a launch URL on the wrong port must fail (not stripped, so it is an external URL and the exact launch count is 0)');
+      expect(scanCreateText(wrongPortLaunchFixture).length > 0, 'network-allowlist-self-check',
+        'a launch URL on the wrong port must be flagged as an external URL by the scan');
       const externalFetchFixture = "fetch('https://example.invalid/data.json');";
       expect(scanCreateText(externalFetchFixture).length > 0, 'network-allowlist-self-check',
         'external fetch URL fixture must be detected by scheme accounting');
@@ -553,6 +591,15 @@ async function main() {
       const externalConstFixture = "const E = 'https://example.invalid/'; fetch(`${E}?q=x`);";
       expect(fetchArgViolations(externalConstFixture).violations.length > 0, 'network-allowlist-self-check',
         'leading-const external fetch fixture must be detected by fetch-argument resolution');
+      // Function-return resolution is not a weakening: a helper returning a
+      // same-origin path passes while the same shape returning an external URL
+      // is caught.
+      const helperOkFixture = "function okUrl() {\n  return '/__extract/active.json';\n}\nfetch(okUrl());";
+      expect(fetchArgViolations(helperOkFixture).violations.length === 0, 'network-allowlist-self-check',
+        'helper returning a same-origin path must pass fetch-argument resolution');
+      const helperExternalFixture = "function evilUrl() {\n  return 'https://example.invalid/';\n}\nfetch(evilUrl());";
+      expect(fetchArgViolations(helperExternalFixture).violations.length > 0, 'network-allowlist-self-check',
+        'helper returning an external URL must be caught by fetch-argument resolution');
       mark('network-allowlist-self-check', before);
 
       // bbox-math-self-check: the SAME bboxMathFailures helper must detect one
