@@ -16,6 +16,9 @@
 //   node tools/run-verify-gate.js --skip-perf     diagnostics only → "PARTIAL"
 //   node tools/run-verify-gate.js --list-rows     print the row-id contract
 //   node tools/run-verify-gate.js --out gate.json also write the JSON document
+//   node tools/run-verify-gate.js --e2e           also run the opt-in
+//                                                network-dependent end-to-end
+//                                                row (creation/e2e)
 //   node tools/run-verify-gate.js --self-check    prove the gating rule (no browser)
 //
 // A missing build is exit 2 with the deploy command that rebuilds it: a gate
@@ -122,6 +125,12 @@ const ROWS = [
   // the row even if the exit code is 0. The id is creation/browser-smoke (not
   // check/...): it is the creation-surface group and the --only match string.
   { id: 'creation/browser-smoke', kind: 'check', cmd: ['tools/check-creation-smoke.js'], expectJson: (j) => j.ok === true && j.markers.createPageLoaded === true && j.markers.createMapPaneHeightPositive === true && j.markers.heightProbeLive === true && j.markers.nominatimAttempted === true && j.markers.createNetworkOnlyNominatim === true && j.markers.interceptionLive === true && j.markers.viewerLoaded === true && j.markers.viewerMapPaneHeightPositive === true && j.markers.viewerCompareOn === true && j.markers.viewerComparePaneHeightPositive === true && j.markers.viewerCompareOff === true, timeoutMs: 300000 },
+  // Phase 22 (PROOF-03/04): the full end-to-end proof is OPT-IN -- it bakes two
+  // worlds over the network, drives a browser and deploys, so it never runs by
+  // default. --e2e includes it; --list-rows always lists it (the row-id
+  // contract includes opt-in rows), and --only creation/e2e without --e2e
+  // reaches the ordinary "matched no row" harness error.
+  { id: 'creation/e2e', kind: 'check', cmd: ['tools/check-creation-e2e.js'], expectJson: (j) => j.ok === true && j.markers.drivePass === true && j.markers.putrajayaUntouched === true, timeoutMs: 2400000, e2e: true },
 ];
 
 // The stable row id: the audit contract and the --only match string. Check
@@ -407,7 +416,10 @@ function runCheckRow(row) {
   const only = argValue('--only');
   const outPath = argValue('--out');
   const skipPerf = process.argv.includes('--skip-perf');
+  const e2e = process.argv.includes('--e2e');
   const rows = (only ? ROWS.filter((r) => rowId(r).includes(only)) : ROWS)
+    // Opt-in rows (the network-dependent end-to-end proof) run only under --e2e.
+    .filter((r) => !(r.e2e === true && !e2e))
     .filter((r) => !(skipPerf && r.opts && r.opts.scenario === 'perf'))
     // WR-09: --skip-perf must also skip check rows that CONSUME a perf artifact
     // (check/perf-mechanism reads builds/18-gate/perf-putrajaya.json, a
