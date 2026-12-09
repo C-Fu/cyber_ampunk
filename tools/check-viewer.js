@@ -34,6 +34,13 @@
 // WIDTH_TABLE_VIEWER mirror deep-equal to widths.js, and no hard-coded
 // census literals). query-state — mode read, replaceState hash-preserving
 // sync, aria-pressed flip, and the paint-property swap tokens.
+// pin-root (Phase 21) — the ?pin=&root= handoff: the shared validPin grammar
+// guarding both the URL pin and the active pointer, the unchanged literal
+// /__extract/${pin}/features.geojson template plus the single base-swap
+// expression, the active fetch before the features fetch, and read-only
+// fetches (no method). picker (Phase 21) — INDEX_URL declared once and
+// fetched, aria-current rows with roving tabindex and arrow keys, and the
+// single location.assign reload path preserving the whole query.
 // zero-network-scan — first-party viewer files only (vendor hash-pinned):
 // no external URLs except the single attribution allowlist entry located in
 // the customAttribution string, no hosted-CDN or elevation tokens, no key
@@ -607,6 +614,42 @@ async function main() {
           `honestyPct(5,10) must be 50 (got ${vHalf})`);
       }
       mark('honesty-pct-self-check', before);
+
+      // Pin grammar (Phase 21): the validPin predicate extracted from app.js
+      // must accept ordinary pin names and reject traversal spellings, and a
+      // mutant with the dot-dot clause dropped must be caught by the fixture.
+      before = failures.length;
+      let appSrcForPin = '';
+      try { appSrcForPin = fs.readFileSync(path.join(REPO, 'toolkit', 'viewer', 'app.js'), 'utf8'); } catch { appSrcForPin = ''; }
+      const pinMatch = appSrcForPin.match(/function\s+validPin\s*\([^)]*\)\s*\{[\s\S]*?\n\}/);
+      expect(pinMatch !== null, 'pin-grammar-self-check',
+        'validPin function source must be extractable from app.js');
+      let validPinFn = null;
+      if (pinMatch !== null) {
+        try { validPinFn = new Function(`${pinMatch[0]}\nreturn validPin;`)(); } catch { validPinFn = null; }
+      }
+      expect(typeof validPinFn === 'function', 'pin-grammar-self-check',
+        'extracted validPin source must eval to a function');
+      if (pinMatch !== null && typeof validPinFn === 'function') {
+        const pinCases = [['valid-pin', true], ['A.b_c-1', true], ['../x', false], ['a/b', false], ['', false], [null, false],
+          // The slash cases above already fail the character grammar, so this
+          // regex-valid dot-dot name is the case that isolates the dot-dot
+          // clause (and the mutant below).
+          ['a..b', false]];
+        for (const [input, want] of pinCases) {
+          const got = validPinFn(input);
+          expect(got === want, 'pin-grammar-self-check',
+            `validPin(${JSON.stringify(input)}) must be ${want} (got ${got})`);
+        }
+        const mutantSrc = pinMatch[0].replace("&& !p.includes('..')", '');
+        expect(mutantSrc !== pinMatch[0], 'pin-grammar-self-check',
+          'the dot-dot mutation must change the predicate source');
+        let mutantFn = null;
+        try { mutantFn = new Function(`${mutantSrc}\nreturn validPin;`)(); } catch { mutantFn = null; }
+        expect(typeof mutantFn === 'function' && mutantFn('a..b') === true, 'pin-grammar-self-check',
+          'the dot-dot-less mutant must accept a..b (so the fixture discriminates)');
+      }
+      mark('pin-grammar-self-check', before);
     } else {
       // fresh-pin-parity: active pin vs historical pin, road name masked.
       let before = failures.length;
@@ -1057,6 +1100,71 @@ async function main() {
       expect(honestyIdx !== -1 && labelsIdx > honestyIdx, 'query-state',
         'Road labels checkbox must sit after the honesty caption in the panel');
       mark('query-state', before);
+
+      // pin-root (Phase 21): the ?pin=&root= handoff. The URL pin is guarded by
+      // the same grammar as the active pointer, root=creation swaps only the
+      // mount prefix over the unchanged literal template, and the pointer is
+      // only ever read (no fetch carries a method).
+      before = failures.length;
+      expect(appText.includes("params.get('pin')"), 'pin-root', 'pin param read token missing');
+      expect(appText.includes("params.get('root')"), 'pin-root', 'root param read token missing');
+      expect(appText.includes("params.get('root') === 'creation'"), 'pin-root',
+        "the exact root === 'creation' branch token missing");
+      expect(appText.includes('`/__extract/${pin}/features.geojson`'), 'pin-root',
+        'the literal /__extract/${pin}/features.geojson template must remain in the source');
+      const baseSwap = "FEATURES_URL.replace('/__extract/', '/__creation/')";
+      expect(countOccurrences(appText, baseSwap) === 1, 'pin-root',
+        `the base-swap expression must occur exactly once (got ${countOccurrences(appText, baseSwap)})`);
+      const templateIdx = appText.indexOf('`/__extract/${pin}/features.geojson`');
+      const swapIdx = appText.indexOf(baseSwap);
+      expect(templateIdx !== -1 && swapIdx > templateIdx, 'pin-root',
+        'the base swap must follow the features template assignment (scoped to that branch)');
+      expect(/function\s+validPin\s*\(/.test(appText), 'pin-root', 'validPin predicate missing');
+      expect(appText.includes('validPin(pinParam)'), 'pin-root', 'validPin must guard the URL pin');
+      expect(appText.includes('validPin(activePin)'), 'pin-root', 'validPin must guard the active pointer pin');
+      expect(!/method\s*:/.test(appText), 'pin-root', 'no fetch may carry a method (the pointer is read-only)');
+      expect(/const ACTIVE_URL = '\/__extract\/active\.json';/.test(appText), 'pin-root',
+        "ACTIVE_URL must stay '/__extract/active.json'");
+      const activeFetchIdx = appText.indexOf('fetch(ACTIVE_URL)');
+      const featuresFetchIdx = appText.indexOf('fetch(FEATURES_URL)');
+      expect(activeFetchIdx !== -1 && featuresFetchIdx !== -1 && activeFetchIdx < featuresFetchIdx, 'pin-root',
+        'the active pointer fetch must precede the features fetch in the source');
+      const pinRootScan = fetchArgViolations(appText);
+      expect(pinRootScan.count >= 2, 'pin-root', `expected at least two fetch calls (got ${pinRootScan.count})`);
+      expect(pinRootScan.violations.length === 0, 'pin-root',
+        `fetch-argument violations: ${pinRootScan.violations.join('; ')}`);
+      mark('pin-root', before);
+
+      // picker (Phase 21): the map picker over /__creation/index.json. The
+      // served order is rendered, the selected row is aria-current, roving
+      // tabindex with arrows, and one reload path preserving the rest of the
+      // query (root only for creation pins).
+      before = failures.length;
+      expect(countOccurrences(appText, "INDEX_URL = '/__creation/index.json'") === 1, 'picker',
+        'INDEX_URL must be declared exactly once');
+      expect(appText.includes('fetch(INDEX_URL)'), 'picker', 'the picker must fetch the index');
+      expect(appText.includes("getElementById('pin-list')"), 'picker', '#pin-list lookup missing');
+      expect(htmlText.includes('id="pin-list"') && htmlText.includes('#pin-list'), 'picker',
+        '#pin-list markup/styles missing');
+      expect(appText.includes("'pin-row'") && htmlText.includes('pin-row'), 'picker', 'pin-row wiring missing');
+      expect(appText.includes('aria-current') && htmlText.includes('aria-current'), 'picker',
+        'aria-current token missing');
+      expect(appText.includes('tabIndex'), 'picker', 'roving tabIndex token missing');
+      expect(appText.includes('ArrowDown') && appText.includes('ArrowUp'), 'picker', 'arrow key tokens missing');
+      expect(appText.includes('location.assign'), 'picker', 'the reload path must be location.assign');
+      expect(appText.includes('new URLSearchParams(location.search)'), 'picker',
+        'the choose path must preserve the whole query');
+      expect(appText.includes("q.set('pin'"), 'picker', 'choose must set pin');
+      expect(appText.includes("q.set('root'") && appText.includes("q.delete('root'"), 'picker',
+        'choose must set root for creation pins and delete it otherwise');
+      for (const field of ['index.active', 'index.pins', 'entry.createdAt', 'entry.counts', 'entry.root']) {
+        expect(appText.includes(field), 'picker', `index field not consumed: ${field}`);
+      }
+      expect(!/\/__extract\/[^`$'"]+features\.geojson/.test(appText), 'picker',
+        'no hardcoded pin may appear in the extract features path');
+      expect(!/\/__creation\/[^`$'"]+features\.geojson/.test(appText), 'picker',
+        'no hardcoded pin may appear in the creation features path');
+      mark('picker', before);
 
       // zero-network-scan: first-party files only (vendor dist is pinned by
       // hash instead). One attribution-URL allowlist entry, inside the
