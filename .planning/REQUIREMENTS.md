@@ -36,6 +36,7 @@ Requirements for this milestone (user-scoped 2026-12-09 from the reconciled rese
 - [ ] **RESULT-04**: User can compare the new world against the pinned Putrajaya extract side by side (counts/extents and a visual view)
 - [ ] **RESULT-05**: The title shell exposes a MAP VIEWER link that opens the viewer, without regressing title-first zero-preload, the exactly-three-card contract, or the roving-focus/Enter behaviour
 - [ ] **RESULT-06**: The viewer lets the user pick which map to view from the available pins (default = active pin), driven by a served index rather than a hardcoded single pin
+- [ ] **RESULT-07**: The generated world can draw a smooth neon centerline overlay along drivable roads using engine `wires`: polylines are Chaikin-smoothed for the visual layer only (the gameplay graph, spawn and colliders stay byte-identical), the overlay is opt-in per world and adds no colliders or gate changes (evidence: `.planning/research/VECTOR-ROADS-SPIKE.md`)
 
 ### Checks & Proof
 
@@ -91,14 +92,15 @@ Deferred. Tracked but outside this roadmap.
 | RESULT-04 | Phase 21 | Pending |
 | RESULT-05 | Phase 21 | Pending |
 | RESULT-06 | Phase 21 | Pending |
+| RESULT-07 | Phase 21 | Pending |
 | PROOF-01 | Phase 22 | Pending |
 | PROOF-02 | Phase 22 | Pending |
 | PROOF-03 | Phase 22 | Pending |
 | PROOF-04 | Phase 22 | Pending |
 
 **Coverage:**
-- v2.2 requirements: 21 enumerated IDs — LOC ×3, PICK ×4, JOBS ×4, RESULT ×6, PROOF ×4 (RESULT-05/06 added 2026-12-09 at user request: title-page viewer link + viewer map picker)
-- Mapped to phases: 21
+- v2.2 requirements: 22 enumerated IDs - LOC x3, PICK x4, JOBS x4, RESULT x7, PROOF x4 (RESULT-05/06 added 2026-12-09; RESULT-07 vector-road overlay adopted 2026-12-09)
+- Mapped to phases: 22
 - Unmapped: 0 ✓
 
 ---
