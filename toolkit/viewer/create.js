@@ -910,7 +910,8 @@ async function geocode(query) {
 
 // Session cache with no expiry: memory first, sessionStorage second (storage
 // may be unavailable in private contexts - the memory map still holds).
-const memoryCache = new Map();
+// globalThis.Map: the maplibre import shadows the global Map with the Map class.
+const memoryCache = new globalThis.Map();
 
 function readCache(key) {
   if (memoryCache.has(key)) return memoryCache.get(key);
