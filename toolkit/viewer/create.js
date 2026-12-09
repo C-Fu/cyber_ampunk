@@ -1328,6 +1328,16 @@ async function renderDone(status) {
   if (result) renderCensus(result);
 }
 
+// The server sends `error` as an object { verb, stage, message } (see
+// jobs.js jobFailure); legacy payloads carried a plain string. Both shapes
+// render the message - the generic fallback only when neither exists (WR-01).
+function jobErrorMessage(status) {
+  const err = status ? status.error : undefined;
+  if (typeof err === 'string' && err) return err;
+  if (err && typeof err.message === 'string' && err.message) return err.message;
+  return 'The job did not report an error message.';
+}
+
 function renderFailure(status) {
   if (censusBlockEl) censusBlockEl.hidden = true;
   if (deployBlockEl) deployBlockEl.hidden = true;
@@ -1338,7 +1348,7 @@ function renderFailure(status) {
     jobErrorMetaEl.textContent = `Stage: ${stage} · Exit code: ${code}`;
   }
   if (jobErrorMessageEl) {
-    jobErrorMessageEl.textContent = typeof status.error === 'string' && status.error ? status.error : 'The job did not report an error message.';
+    jobErrorMessageEl.textContent = jobErrorMessage(status);
   }
   if (jobErrorLogEl) {
     const lines = (typeof status.logTail === 'string' ? status.logTail : '').split('\n');

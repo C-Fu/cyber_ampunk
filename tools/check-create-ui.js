@@ -538,6 +538,15 @@ function resultsPanelFailures(html, js, css) {
     if (!syncCreateSrc.includes('Pick a location first.')) add('syncCreateButton must own the no-selection reason');
   }
 
+  // WR-01: the failure panel must render the object error message (the
+  // server's { verb, stage, message } shape) with a legacy string fallback.
+  const failMessageSrc = extractFunction(js, 'jobErrorMessage');
+  if (!failMessageSrc) add('jobErrorMessage must exist (the failure panel renders the verb error)');
+  else {
+    if (!/typeof err === 'string'/.test(failMessageSrc)) add('jobErrorMessage must keep the legacy string branch');
+    if (!/err\.message/.test(failMessageSrc)) add('jobErrorMessage must read the object error message');
+  }
+
   // WR-11: Retry is disabled for the POST's duration and the duplicate-world
   // (409) / queue-full (429) answers are handled explicitly.
   const postJobSrc = extractFunction(js, 'postJob');
@@ -859,6 +868,7 @@ async function main() {
           { name: 'jobs-off hint without the loopback host', file: 'js', from: 'node toolkit/index.js serve --jobs --host 127.0.0.1', to: 'node toolkit/index.js serve --jobs' },
           { name: 'open viewer without rel', file: 'html', from: ' target="_blank" rel="noopener"', to: ' target="_blank"' },
           { name: 'census fallback downgraded to 12px', file: 'css', from: 'font-size: 20px; font-weight: 600; color: #FBBF24;', to: 'font-size: 12px; font-weight: 600; color: #FBBF24;' },
+          { name: 'failure panel drops the object error message', file: 'js', from: "if (err && typeof err.message === 'string' && err.message) return err.message;", to: "if (false) return '';" },
         ];
         for (const mutation of mutations) {
           const textsCopy = { html: originals.html, js: originals.js, css: originals.css };
