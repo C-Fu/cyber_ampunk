@@ -17,7 +17,22 @@
 //                        bare mount to the slash form.
 //   putrajayaUntouched - the locked Putrajaya pointer, the three world
 //                        outputs and the active pin tree are byte-identical
-//                        before/after the job.
+//                        before/after the whole run (printed last).
+//   guards             - unit rows for checkRequestGuards: loopback
+//                        remoteAddress, loopback Host on the serving port,
+//                        exact-match Origin (null/foreign/wrong port/missing
+//                        on POST), Sec-Fetch-Site and JSON content type.
+//   httpNegatives      - the hostile request matrix over real HTTP against the
+//                        jobs server: 403 (Host/Origin classes), 415, 413
+//                        (17 KiB with and without Content-Length) and 400 for
+//                        every schema/path/arity/type violation; every row
+//                        leaves GET /__jobs and mods/creation unchanged, every
+//                        response is JSON + no-store with no CORS header, and
+//                        a valid POST still returns 202.
+//   templateAssertions - buildArgv deep-equals the frozen bake/pin-only/
+//                        center templates, no request key leaks in as a flag,
+//                        and the job module source has no shell:true, no
+//                        exec(/execSync( and no Object.entries(body).
 //
 // Lifecycle fixtures (in-process manager, scripted spawn, fake req/res; no
 // network, no osmium), each recorded as its own section:
@@ -58,8 +73,8 @@ const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
 const { spawn: realSpawn, execFileSync } = require('node:child_process');
 const { serve } = require('../toolkit/lib/serve.js');
-const { freePort } = require('../toolkit/lib/serve-contract.js');
-const { createJobManager, buildArgv, constants: JOBS } = require('../toolkit/lib/jobs.js');
+const { freePort, stripComments } = require('../toolkit/lib/serve-contract.js');
+const { createJobManager, buildArgv, validateSubmission, resolveSubmission, checkRequestGuards, constants: JOBS } = require('../toolkit/lib/jobs.js');
 
 const REPO = path.join(__dirname, '..');
 const BUILD_DIR = path.join(REPO, 'builds', 'ampang');
@@ -84,9 +99,11 @@ function sha256File(abs) {
 }
 
 // One HTTP request; resolves (never rejects) with {status, headers, body}.
+// agent:false: one fresh connection per request, so a server-side socket
+// destroy (the 413 path) can never fail the NEXT request with ECONNRESET.
 function request(port, method, rawPath, { headers = {}, body } = {}) {
   return new Promise((resolve) => {
-    const req = http.request({ host: '127.0.0.1', port, path: rawPath, method, headers }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port, path: rawPath, method, headers, agent: false }, (res) => {
       let text = '';
       res.setEncoding('utf8');
       res.on('data', (d) => (text += d));
@@ -111,6 +128,226 @@ async function startServer({ jobs }) {
       setTimeout(r, 2000).unref?.();
     }),
   };
+}
+
+// ---- shared hostile fixtures (HTTP matrix + --self-check controls) --------
+const validBody = () => JSON.stringify({ kind: 'world', pin: FIXTURE_PIN, world: TEST_WORLD });
+
+// Every body the closed schema must refuse, as exact wire text (the
+// __proto__/constructor rows must arrive as JSON keys, not object literals).
+function hostileJsonBodies() {
+  const base = { kind: 'world', pin: FIXTURE_PIN, world: TEST_WORLD };
+  const sized = (patch) => ({ kind: 'world', world: TEST_WORLD, center: [2.9, 101.6], bbox: [800, 800], ...patch });
+  return [
+    { label: 'malformed JSON', raw: '{not json' },
+    { label: 'top-level array', raw: '[]' },
+    { label: 'unknown key', raw: JSON.stringify({ ...base, extra: 1 }) },
+    { label: '__proto__ key', raw: `{"kind":"world","pin":"${FIXTURE_PIN}","world":"${TEST_WORLD}","__proto__":{"x":1}}` },
+    { label: 'constructor key', raw: `{"kind":"world","pin":"${FIXTURE_PIN}","world":"${TEST_WORLD}","constructor":{"x":1}}` },
+    { label: "kind 'deploy'", raw: JSON.stringify({ kind: 'deploy', pin: FIXTURE_PIN, world: TEST_WORLD }) },
+    { label: 'world traversal ../x', raw: JSON.stringify({ ...base, world: '../x' }) },
+    { label: 'world reserved con', raw: JSON.stringify({ ...base, world: 'con' }) },
+    { label: 'world outside allowlist new_world', raw: JSON.stringify({ ...base, world: 'new_world' }) },
+    { label: 'world case Metro', raw: JSON.stringify({ ...base, world: 'Metro' }) },
+    { label: 'world too short a', raw: JSON.stringify({ ...base, world: 'a' }) },
+    { label: 'pin traversal ../x', raw: JSON.stringify({ ...base, pin: '../x' }) },
+    { label: 'pin slash a/b', raw: JSON.stringify({ ...base, pin: 'a/b' }) },
+    { label: 'pin nonexistent', raw: JSON.stringify({ ...base, pin: 'no-such-pin-phase19' }) },
+    { label: 'pin and center together', raw: JSON.stringify({ ...base, center: [2.9, 101.6] }) },
+    { label: 'neither pin nor center/bbox', raw: JSON.stringify({ kind: 'world', world: TEST_WORLD }) },
+    { label: 'center lat 91', raw: JSON.stringify(sized({ center: [91, 0] })) },
+    { label: 'center lon 181', raw: JSON.stringify(sized({ center: [0, 181] })) },
+    { label: 'center strings', raw: JSON.stringify(sized({ center: ['2.9', '101.6'] })) },
+    { label: 'center arity 1', raw: JSON.stringify(sized({ center: [2.9] })) },
+    { label: 'center arity 3', raw: JSON.stringify(sized({ center: [2.9, 101.6, 0] })) },
+    { label: 'bbox zero side', raw: JSON.stringify(sized({ bbox: [0, 800] })) },
+    { label: 'bbox float side', raw: JSON.stringify(sized({ bbox: [800.5, 800] })) },
+    { label: 'bbox string side', raw: JSON.stringify(sized({ bbox: ['800x800'] })) },
+    { label: 'bbox oversize', raw: JSON.stringify(sized({ bbox: [4001, 800] })) },
+    { label: 'bbox undersize', raw: JSON.stringify(sized({ bbox: [399, 800] })) },
+    { label: 'bbox arity 1', raw: JSON.stringify(sized({ bbox: [800] })) },
+  ];
+}
+
+// ---- guards ---------------------------------------------------------------
+// Fake req objects shaped exactly as checkRequestGuards reads them.
+function guardReq(port, opts = {}) {
+  const headers = {
+    host: `127.0.0.1:${port}`,
+    origin: `http://127.0.0.1:${port}`,
+    'content-type': 'application/json',
+    'sec-fetch-site': 'same-origin',
+    ...(opts.headers || {}),
+  };
+  for (const k of Object.keys(headers)) if (headers[k] === undefined) delete headers[k];
+  return {
+    method: opts.method || 'POST',
+    headers,
+    socket: { remoteAddress: opts.remoteAddress || '127.0.0.1' },
+  };
+}
+
+function guardRows(port) {
+  return [
+    { label: 'valid POST', req: guardReq(port), expect: (r) => r.ok === true },
+    { label: 'non-loopback remoteAddress', req: guardReq(port, { remoteAddress: '10.0.0.5' }), expect: (r) => r.ok === false && r.status === 403 },
+    { label: 'foreign Host', req: guardReq(port, { headers: { host: `evil.example:${port}` } }), expect: (r) => r.ok === false && r.status === 403 },
+    { label: 'wrong-port Host', req: guardReq(port, { headers: { host: `127.0.0.1:${port + 1}` } }), expect: (r) => r.ok === false && r.status === 403 },
+    { label: 'foreign Origin', req: guardReq(port, { headers: { origin: 'http://evil.example' } }), expect: (r) => r.ok === false && r.status === 403 },
+    { label: 'Origin null', req: guardReq(port, { headers: { origin: 'null' } }), expect: (r) => r.ok === false && r.status === 403 },
+    { label: 'cross-site Sec-Fetch-Site', req: guardReq(port, { headers: { 'sec-fetch-site': 'cross-site' } }), expect: (r) => r.ok === false && r.status === 403 },
+    { label: 'POST without Origin', req: guardReq(port, { headers: { origin: undefined } }), expect: (r) => r.ok === false && r.status === 403 },
+    { label: 'GET without Origin', req: guardReq(port, { method: 'GET', headers: { origin: undefined, 'content-type': undefined } }), expect: (r) => r.ok === true },
+    { label: 'POST text/plain', req: guardReq(port, { headers: { 'content-type': 'text/plain' } }), expect: (r) => r.ok === false && r.status === 415 },
+  ];
+}
+
+function guardsSection() {
+  const rows = guardRows(LIFECYCLE_PORT);
+  const problems = [];
+  for (const row of rows) {
+    const result = checkRequestGuards(row.req, { port: LIFECYCLE_PORT });
+    if (!row.expect(result)) problems.push(`${row.label}: ${JSON.stringify(result)}`);
+  }
+  return section('guards', problems.length === 0,
+    problems.length ? problems.join('; ')
+      : `${rows.length} guard rows (remoteAddress, Host, Origin, Sec-Fetch-Site, content-type) behave as pinned`);
+}
+
+// ---- httpNegatives --------------------------------------------------------
+// Recursive listing of a tree as sorted "rel size" lines ('' when absent).
+function listTree(root) {
+  const rows = [];
+  const walk = (dir) => {
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const e of entries) {
+      const abs = path.join(dir, e.name);
+      const rel = path.relative(REPO, abs).split(path.sep).join('/');
+      if (e.isDirectory()) { rows.push(`${rel}/`); walk(abs); } else {
+        let size = '?';
+        try { size = fs.statSync(abs).size; } catch { /* raced */ }
+        rows.push(`${rel} ${size}`);
+      }
+    }
+  };
+  walk(root);
+  return rows.join('\n');
+}
+
+async function httpNegativesSection(srv) {
+  const port = srv.port;
+  const origin = `http://127.0.0.1:${port}`;
+  const problems = [];
+  const rows = [
+    { label: 'foreign Host', expect: 403, headers: { host: `evil.example:${port}` }, raw: validBody() },
+    { label: 'foreign Origin', expect: 403, headers: { origin: 'http://evil.example' }, raw: validBody() },
+    { label: 'Origin null', expect: 403, headers: { origin: 'null' }, raw: validBody() },
+    { label: 'wrong-port Origin', expect: 403, headers: { origin: `http://127.0.0.1:${port + 1}` }, raw: validBody() },
+    { label: 'missing Origin on POST', expect: 403, headers: { origin: undefined }, raw: validBody() },
+    { label: 'text/plain', expect: 415, headers: { 'content-type': 'text/plain' }, raw: validBody() },
+    { label: '17 KiB body', expect: 413, headers: { 'content-length': String(17 * 1024) }, raw: 'x'.repeat(17 * 1024) },
+    { label: '17 KiB chunked (no Content-Length)', expect: 413, headers: { 'content-length': undefined }, raw: 'x'.repeat(17 * 1024) },
+    ...hostileJsonBodies().map((r) => ({ label: r.label, expect: 400, raw: r.raw })),
+  ];
+  for (const row of rows) {
+    const listBefore = await request(port, 'GET', '/__jobs');
+    const treeBefore = listTree(CREATION);
+    // Header names are canonicalised to lowercase so a row override replaces
+    // the default instead of being sent as a second, differently-cased header.
+    const headers = {};
+    for (const [k, v] of Object.entries({ 'content-type': 'application/json', origin, ...(row.headers || {}) })) {
+      if (v !== undefined) headers[k] = v;
+    }
+    const res = await request(port, 'POST', '/__jobs', { headers, body: row.raw });
+    const listAfter = await request(port, 'GET', '/__jobs');
+    const treeAfter = listTree(CREATION);
+    if (res.status !== row.expect) problems.push(`${row.label}: status ${res.status} (expected ${row.expect})`);
+    if (listAfter.body !== listBefore.body) problems.push(`${row.label}: GET /__jobs changed (${listBefore.body.slice(0, 60)} → ${listAfter.body.slice(0, 60)})`);
+    if (treeAfter !== treeBefore) problems.push(`${row.label}: mods/creation changed`);
+    const ct = String(res.headers['content-type'] || '');
+    if (!ct.startsWith('application/json')) problems.push(`${row.label}: Content-Type ${ct || '(none)'}`);
+    if (String(res.headers['cache-control'] || '') !== 'no-store') problems.push(`${row.label}: Cache-Control ${res.headers['cache-control'] || '(none)'}`);
+    if (res.headers['access-control-allow-origin'] !== undefined) problems.push(`${row.label}: Access-Control-Allow-Origin present`);
+  }
+  // The matrix did not accidentally validate everything: a valid POST is 202.
+  // It is cancelled and settled so no world dir leaks into later sections.
+  const valid = await request(port, 'POST', '/__jobs', {
+    headers: { 'Content-Type': 'application/json', Origin: origin },
+    body: JSON.stringify({ kind: 'world', pin: FIXTURE_PIN, world: 'metro' }),
+  });
+  let validId = null;
+  try { validId = JSON.parse(valid.body).id; } catch { validId = null; }
+  if (valid.status !== 202 || !UUID_RE.test(String(validId))) {
+    problems.push(`valid POST → ${valid.status} ${valid.body.slice(0, 120)} (expected 202 with a uuid id)`);
+  } else {
+    await request(port, 'POST', `/__jobs/${validId}/cancel`, {
+      headers: { 'Content-Type': 'application/json', Origin: origin },
+      body: '{}',
+    });
+    const deadline = Date.now() + 15000;
+    let st = null;
+    while (Date.now() < deadline) {
+      const s = await request(port, 'GET', `/__jobs/${validId}`);
+      try { st = JSON.parse(s.body); } catch { st = null; }
+      if (st && ['done', 'failed', 'cancelled'].includes(st.state)) break;
+      await sleep(100);
+    }
+    if (!st || !['done', 'failed', 'cancelled'].includes(st.state)) problems.push(`valid job did not settle after cancel: ${st && st.state}`);
+  }
+  return section('httpNegatives', problems.length === 0,
+    problems.length ? problems.join('; ')
+      : `${rows.length} hostile rows pinned (403/415/413/400), no job id and no directory created, every response JSON + no-store without CORS; valid POST still 202`);
+}
+
+// ---- templateAssertions ---------------------------------------------------
+function templateAssertionsSection() {
+  const problems = [];
+  const center = [1.2345678, 103.4567891];
+  const pinOnly = buildArgv({ kind: 'world', world: 'ampang', pin: 'p1' }, 'p1', REPO).argv;
+  const centerWithPin = buildArgv({ kind: 'world', world: 'ampang', center, bbox: [800, 600] }, 'p1', REPO).argv;
+  const bake = buildArgv({ kind: 'world', world: 'ampang', center, bbox: [800, 600] }, null, REPO).argv;
+  const eq = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+  const expected = {
+    pinOnly: ['generate-world', '--from-pin', '--pin', 'mods/creation/extract/p1', '--out', 'mods/creation/overlay/maps/ampang'],
+    centerWithPin: ['generate-world', '--pin', 'mods/creation/extract/p1', '--center', '1.234568,103.456789', '--bbox', '800x600', '--out', 'mods/creation/overlay/maps/ampang'],
+    bake: ['bake-extract', '--center', '1.234568,103.456789', '--bbox', '800x600', '--out', 'mods/creation/extract'],
+  };
+  if (!eq(pinOnly, expected.pinOnly)) problems.push(`pin-only argv ${JSON.stringify(pinOnly)}`);
+  if (!eq(centerWithPin, expected.centerWithPin)) problems.push(`center+pin argv ${JSON.stringify(centerWithPin)}`);
+  if (!eq(bake, expected.bake)) problems.push(`bake argv ${JSON.stringify(bake)}`);
+
+  // A request key must never become a flag the template does not own.
+  const templates = [
+    { name: 'bake', body: { kind: 'world', world: 'ampang', center, bbox: [800, 600] }, argv: bake, owned: new Set(['--center', '--bbox', '--out']) },
+    { name: 'pin-only', body: { kind: 'world', world: 'ampang', pin: 'p1' }, argv: pinOnly, owned: new Set(['--from-pin', '--pin', '--out']) },
+    { name: 'center', body: { kind: 'world', world: 'ampang', center, bbox: [800, 600] }, argv: centerWithPin, owned: new Set(['--pin', '--center', '--bbox', '--out']) },
+  ];
+  for (const t of templates) {
+    for (const token of t.argv) {
+      if (token.startsWith('--') && !t.owned.has(token)) problems.push(`${t.name}: unexpected flag ${token}`);
+    }
+    for (const key of Object.keys(t.body)) {
+      if (!t.owned.has('--' + key) && t.argv.includes('--' + key)) problems.push(`${t.name}: request key ${key} leaked as --${key}`);
+    }
+  }
+
+  // Source-level: no shell, no exec, no body forwarding in the job module.
+  let jobsSrc = '';
+  try { jobsSrc = stripComments(fs.readFileSync(path.join(REPO, 'toolkit', 'lib', 'jobs.js'), 'utf8')); } catch { jobsSrc = ''; }
+  if (!jobsSrc) problems.push('toolkit/lib/jobs.js unreadable');
+  else {
+    if (!/shell\s*:\s*false/.test(jobsSrc)) problems.push('control: shell:false not found (the source scan may be blind)');
+    if (/shell\s*:\s*true/.test(jobsSrc)) problems.push('jobs.js contains shell: true');
+    // (?<![\w.]) excludes RegExp.prototype.exec calls ('.exec(') - only a
+    // standalone exec(/execSync( (child_process) is the forbidden shape.
+    if (/(?<![\w.])exec(Sync)?\s*\(/.test(jobsSrc)) problems.push('jobs.js contains exec()/execSync()');
+    if (/Object\.entries\(\s*body\s*\)/.test(jobsSrc)) problems.push('jobs.js forwards Object.entries(body)');
+  }
+  return section('templateAssertions', problems.length === 0,
+    problems.length ? problems.join('; ')
+      : 'argv deep-equals the frozen templates; no request key leaks as a flag; jobs.js has shell:false, no exec, no body forwarding');
 }
 
 // ---- jobsOff --------------------------------------------------------------
@@ -201,6 +438,7 @@ async function jobSections() {
 
     const srv = await startServer({ jobs: true });
     try {
+      await httpNegativesSection(srv);
       await happyPathSection(srv);
       await creationMountSection(srv);
     } finally {
@@ -974,6 +1212,8 @@ async function lifecycleSections() {
   try {
     await jobsOffSection();
     await bindRefusalSection();
+    await guardsSection();
+    await templateAssertionsSection();
     await jobSections();
     await lifecycleSections();
   } catch (e) {
