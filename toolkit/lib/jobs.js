@@ -20,9 +20,26 @@
 //     JSON content type), and every response goes through ONE sendJson helper
 //     (application/json + Cache-Control: no-store, never CORS headers).
 //
+// Job lifecycle (JOBS-02..04): ONE running job plus a FIFO queue of waiting
+// jobs (MAX_QUEUE=4); a duplicate world name is refused while any job with it
+// is queued or running; terminal records are pruned to the last FINISHED_KEEP.
+// The queue advances only when the running job reaches a terminal state.
+//
+// Buffers are display-only and bounded: stdout keeps the tail (MAX_STDOUT_BYTES)
+// and is parsed once on close; stderr goes through a line ring (LOG_TAIL_LINES /
+// LOG_TAIL_BYTES) fed by a chunk-safe, control-stripped line parser. The process
+// exit (plus the verb's JSON verdict) decides job state - never the parser.
+//
+// Startup sweep: at manager creation, scratch entries (basenames containing
+// `.tmp-` or `.old-`) under the creation root whose mtime predates this manager
+// are removed. Single-server assumption: two concurrent `toolkit serve --jobs`
+// instances could sweep each other's stale scratch dirs; the sweep removes only
+// pre-existing debris - never a live pin or world created by this process.
+//
 // No side effects at require time.
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
 const { WORLDS_SET } = require('./worlds.js');
 
@@ -41,6 +58,8 @@ const LOG_TAIL_BYTES = 8192;
 const MAX_LINE_CHARS = 500;
 const MAX_STDOUT_BYTES = 4 * 1024 * 1024;
 const FINISHED_KEEP = 20;
+// Waiting jobs only: the running job does not count against this cap.
+const MAX_QUEUE = 4;
 
 // The world name is the deploy identity: one grammar, applied at submit time
 // (after URL decoding - the body is already a parsed JSON string).
@@ -68,6 +87,7 @@ const constants = {
   MAX_LINE_CHARS,
   MAX_STDOUT_BYTES,
   FINISHED_KEEP,
+  MAX_QUEUE,
   WORLD_RE,
   PIN_RE,
   RESERVED_WINDOWS_NAMES,
@@ -304,7 +324,11 @@ function sendJson(res, status, obj, extraHeaders) {
 
 // ---------------------------------------------------------------------------
 // Log tail: stderr ring (last LOG_TAIL_LINES lines / LOG_TAIL_BYTES bytes,
-// MAX_LINE_CHARS-char lines, ANSI + C0 controls stripped except tab/newline).
+// MAX_LINE_CHARS-char lines, ANSI + C0 controls stripped except tab). The
+// parser is chunk-safe: a line may arrive in arbitrary pieces (the caller
+// feeds decoded utf8, so multibyte characters are already whole) and is only
+// committed on '\n'; an over-long line is truncated once with '…'. flush()
+// commits a trailing unterminated line on child close.
 // Display-only: it never decides job state.
 // ---------------------------------------------------------------------------
 function sanitizeLogText(s) {
@@ -315,18 +339,45 @@ function sanitizeLogText(s) {
 }
 
 function makeLogRing() {
-  let raw = '';
+  const lines = [];
+  let cur = '';
+  let overflow = false;
+  const pushLine = (raw) => {
+    let l = sanitizeLogText(raw).replace(/\r/g, '');
+    if (l.length > MAX_LINE_CHARS) l = l.slice(0, MAX_LINE_CHARS - 1) + '…';
+    lines.push(l);
+    if (lines.length > LOG_TAIL_LINES) lines.shift();
+    // Keep at most LOG_TAIL_BYTES of joined text as well: drop the oldest.
+    let total = 0;
+    for (const x of lines) total += Buffer.byteLength(x, 'utf8') + 1;
+    while (total > LOG_TAIL_BYTES && lines.length > 1) {
+      total -= Buffer.byteLength(lines[0], 'utf8') + 1;
+      lines.shift();
+    }
+  };
   return {
-    append(chunk) {
-      raw += sanitizeLogText(chunk.toString('utf8'));
-      // Bounded memory: the tail only ever needs the last few KiB.
-      if (raw.length > LOG_TAIL_BYTES * 4) raw = raw.slice(-LOG_TAIL_BYTES * 2);
+    append(text) {
+      for (const ch of String(text)) {
+        if (ch === '\n') {
+          pushLine(overflow ? cur + '…' : cur);
+          cur = '';
+          overflow = false;
+          continue;
+        }
+        if (overflow) continue;
+        if (cur.length >= MAX_LINE_CHARS - 1) { overflow = true; continue; }
+        cur += ch;
+      }
+    },
+    flush() {
+      if (cur !== '' || overflow) {
+        pushLine(overflow ? cur + '…' : cur);
+        cur = '';
+        overflow = false;
+      }
     },
     text() {
-      const lines = raw.split(/\r?\n/).map((l) => (l.length > MAX_LINE_CHARS ? l.slice(0, MAX_LINE_CHARS) : l));
-      let t = lines.slice(-LOG_TAIL_LINES).join('\n');
-      if (t.length > LOG_TAIL_BYTES) t = t.slice(-LOG_TAIL_BYTES);
-      return t;
+      return lines.join('\n');
     },
   };
 }
@@ -352,18 +403,52 @@ const TERMINAL_STATES = new Set(['done', 'failed', 'cancelled']);
 const STAGE_RE = /^(queued|validate|bake|generate|census|done|(bake|generate):[a-z]+)$/;
 
 // ---------------------------------------------------------------------------
-// Job runtime: ONE manager per serve process (dev-only). At most one job runs
-// in this plan - the FIFO queue lands in 19-02; a second submission while a job
-// is active is refused 409. The registry is in-memory only (serve restart =
-// nothing to reconcile).
+// Startup sweep: remove scratch debris (`.tmp-`/`.old-` entries) left by a
+// PREVIOUS process under the creation root. Only entries older than this
+// manager's start are removed, so nothing this process creates can be swept;
+// nothing outside the creation root is ever touched.
+// ---------------------------------------------------------------------------
+function sweepStaleScratch(creationRoot, startedAtMs) {
+  if (!fs.existsSync(creationRoot)) return [];
+  const removed = [];
+  const walk = (dir) => {
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const abs = path.join(dir, e.name);
+      if (e.name.includes('.tmp-') || e.name.includes('.old-')) {
+        let st;
+        try { st = fs.lstatSync(abs); } catch { continue; }
+        if (st.mtimeMs < startedAtMs) {
+          try {
+            fs.rmSync(abs, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+            removed.push(path.relative(creationRoot, abs));
+          } catch { /* locked by another process: leave it */ }
+          continue;
+        }
+      }
+      if (e.isDirectory()) walk(abs);
+    }
+  };
+  walk(creationRoot);
+  return removed;
+}
+
+// ---------------------------------------------------------------------------
+// Job runtime: ONE manager per serve process (dev-only). One running job plus
+// a FIFO queue; the registry is in-memory only (serve restart = nothing to
+// reconcile).
 // ---------------------------------------------------------------------------
 function createJobManager({ spawn = require('node:child_process').spawn, repoRoot } = {}) {
   if (typeof spawn !== 'function') throw new Error('createJobManager: spawn must be a function');
   if (!repoRoot) throw new Error('createJobManager: repoRoot is required');
+  const startedAtMs = Date.now();
   const creationRoot = path.join(repoRoot, 'mods', 'creation');
   const toolkitEntry = path.join(repoRoot, 'toolkit', 'index.js');
+  sweepStaleScratch(creationRoot, startedAtMs);
   const jobs = new Map();
-  let activeId = null;
+  const queue = [];
+  let activeJobId = null;
   let shuttingDown = false;
 
   const nowIso = () => new Date().toISOString();
@@ -408,9 +493,11 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
   function failureFromResult(result, phase) {
     const payload = result.payload;
     const verbStage = payload && typeof payload.stage === 'string' ? payload.stage : null;
-    const message = payload && typeof payload.error === 'string'
-      ? payload.error
-      : (result.spawnError || `child exited with ${result.exitCode === null ? 'no exit code' : result.exitCode}`);
+    let message;
+    if (payload && typeof payload.error === 'string') message = payload.error;
+    else if (result.spawnError) message = result.spawnError;
+    else if (result.exitCode === 0) message = 'unparseable verb output (exit 0)';
+    else message = `child exited with ${result.exitCode === null ? 'no exit code' : result.exitCode}`;
     return jobFailure(phase, verbStage, message);
   }
 
@@ -440,6 +527,8 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
         if (stdoutBuf.length > MAX_STDOUT_BYTES) stdoutBuf = stdoutBuf.subarray(stdoutBuf.length - MAX_STDOUT_BYTES);
       };
       const onStderr = (chunk) => job.logRing.append(chunk);
+      // Decode utf8 across chunk boundaries (a multibyte character may split).
+      try { child.stderr.setEncoding('utf8'); } catch { /* not a stream */ }
       child.stdout.on('data', onStdout);
       child.stderr.on('data', onStderr);
       const finish = (code, signal) => {
@@ -449,6 +538,7 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
         try { child.stderr.removeListener('data', onStderr); } catch { /* gone */ }
         try { child.stdout.destroy(); } catch { /* gone */ }
         try { child.stderr.destroy(); } catch { /* gone */ }
+        job.logRing.flush();
         job.child = null;
         job.exitCode = code === null || code === undefined ? null : code;
         const payload = parsePayload(stdoutBuf.toString('utf8'));
@@ -520,15 +610,41 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
       }
     } finally {
       job.endedAt = Date.now();
-      if (activeId === job.id) activeId = null;
-      // Keep the last FINISHED_KEEP finished records; active ones are never pruned.
-      const finished = [...jobs.values()].filter((j) => j.endedAt);
-      while (finished.length > FINISHED_KEEP) jobs.delete(finished.shift().id);
+      if (activeJobId === job.id) activeJobId = null;
+      pruneHistory();
+      kick();
+    }
+  }
+
+  // Oldest terminal records go first; a live job is never terminal.
+  function pruneHistory() {
+    const finished = [...jobs.values()].filter((j) => TERMINAL_STATES.has(j.state));
+    while (finished.length > FINISHED_KEEP) jobs.delete(finished.shift().id);
+  }
+
+  // Start the next queued job when nothing is running.
+  function kick() {
+    if (shuttingDown || activeJobId) return;
+    while (queue.length) {
+      const id = queue.shift();
+      const job = jobs.get(id);
+      if (!job || job.state !== 'queued') continue;
+      activeJobId = id;
+      runJob(job).catch(() => { /* runJob settles its own record */ });
+      return;
     }
   }
 
   function submit(value, dirs) {
-    if (activeId) return { ok: false, status: 409, error: 'a job is already running' };
+    if (shuttingDown) return { ok: false, status: 503, error: 'server is shutting down' };
+    for (const j of jobs.values()) {
+      if ((j.state === 'queued' || j.state === 'running') && j.world === value.world) {
+        return { ok: false, status: 409, error: `world "${value.world}" is already queued or running` };
+      }
+    }
+    if (queue.length >= MAX_QUEUE) {
+      return { ok: false, status: 429, error: `job queue is full (${MAX_QUEUE})` };
+    }
     const job = {
       id: crypto.randomUUID(),
       kind: 'world',
@@ -547,8 +663,8 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
       child: null,
     };
     jobs.set(job.id, job);
-    activeId = job.id;
-    runJob(job).catch(() => { /* runJob settles its own record */ });
+    queue.push(job.id);
+    kick();
     return { ok: true, job };
   }
 
