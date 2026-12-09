@@ -504,6 +504,7 @@ async function run() {
     if (!(await waitForCdp(cdpPort, 30000))) throw Object.assign(new Error(`Chrome CDP endpoint did not come up on port ${cdpPort}`), { harness: true });
     browser = await chromium.connectOverCDP(`http://localhost:${cdpPort}`);
     const ctx = browser.contexts()[0] || (await browser.newContext());
+    fs.mkdirSync(SHOT_DIR, { recursive: true });
 
     const page = await ctx.newPage();
     page.setDefaultTimeout(60000);
