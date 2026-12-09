@@ -922,7 +922,6 @@ async function fetchSerialized(query, bypassCache) {
 // The form submit (button or Enter in the input) is the only trigger; no
 // keystroke listener exists. One request in flight at a time.
 let inFlight = false;
-let bypassCacheOnce = false;
 let cooldownTimer = null;
 
 function hideSearchError() {
@@ -1030,7 +1029,10 @@ function handleOutcome(outcome) {
   results.forEach((result, index) => appendResultRow(result, index));
 }
 
-async function runSearch() {
+// bypassCache is the manual-retry path only: as a call argument it can never
+// leak into a later unrelated search (a Retry during the cooldown is dropped
+// with the early return).
+async function runSearch(bypassCache = false) {
   if (inFlight || cooldownTimer) return;
   const raw = searchInputEl ? searchInputEl.value : '';
   if (!normalizeQuery(raw)) return; // no request for an empty query
@@ -1040,9 +1042,7 @@ async function runSearch() {
     searchSubmitEl.textContent = 'Searching…';
   }
   hideSearchError();
-  const bypass = bypassCacheOnce;
-  bypassCacheOnce = false;
-  const outcome = await fetchSerialized(raw, bypass);
+  const outcome = await fetchSerialized(raw, bypassCache);
   inFlight = false;
   if (searchSubmitEl) {
     searchSubmitEl.disabled = false;
@@ -1113,10 +1113,7 @@ function wirePanel() {
     });
   }
   if (searchRetryEl) {
-    searchRetryEl.addEventListener('click', () => {
-      bypassCacheOnce = true;
-      runSearch();
-    });
+    searchRetryEl.addEventListener('click', () => runSearch(true));
   }
   if (coordsApplyEl) coordsApplyEl.addEventListener('click', applyCoords);
 }
