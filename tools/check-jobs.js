@@ -54,6 +54,8 @@
 //   cancelQueued       - a queued cancel does not disturb the running job.
 //   cancelTerminal     - finished job → 409, unknown id → 404.
 //   failedKeepsDirs    - a failed verb keeps its world dir, stage and exit code.
+//   spawnErrorSurfaced - an async spawn 'error' (no close, no exit code) is
+//                        reported in the job error, not as "no exit code".
 //   logRingCap         - 200 long stderr lines stay within 50 lines / 8192 bytes.
 //   crossChunkLines    - lines split across chunks (incl. a multibyte char and
 //                        CRLF) are complete, without \r or U+FFFD.
@@ -1059,6 +1061,32 @@ async function failedKeepsDirsSection() {
   });
 }
 
+// ---- fixture: async spawn error is surfaced ------------------------------
+// A child whose spawn fails asynchronously (ENOENT/EACCES/EMFILE) emits
+// 'error' and never closes: the job error must name that cause (IN-02).
+async function spawnErrorSection() {
+  return withSandbox(async (sandbox) => {
+    const spawnFn = makeSpawn(() => {
+      const child = new EventEmitter();
+      child.pid = undefined;
+      child.exitCode = null;
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      child.kill = () => {};
+      setImmediate(() => child.emit('error', new Error('spawn EACCES')));
+      return child;
+    });
+    return withManager(sandbox, spawnFn, async (mgr) => {
+      const sub = await call(mgr, submitBody('metro', SANDBOX_PIN));
+      const st = await waitForState(mgr, sub.json.id, ['done', 'failed', 'cancelled'], 10000);
+      const msg = st && st.error && st.error.message;
+      const ok = !!st && st.state === 'failed' && /spawn EACCES/.test(String(msg));
+      return section('spawnErrorSurfaced', ok,
+        ok ? 'job error carries the async spawn error message' : `state ${st && st.state}, error ${JSON.stringify(st && st.error)}`);
+    });
+  });
+}
+
 // ---- fixture: log ring bounds -------------------------------------------
 async function logRingCapSection() {
   return withSandbox(async (sandbox) => {
@@ -1196,6 +1224,7 @@ async function lifecycleSections() {
     ['cancelQueued', cancelQueuedSection],
     ['cancelTerminal', cancelTerminalSection],
     ['failedKeepsDirs', failedKeepsDirsSection],
+    ['spawnErrorSurfaced', spawnErrorSection],
     ['logRingCap', logRingCapSection],
     ['crossChunkLines', crossChunkLinesSection],
     ['shutdownKills', shutdownKillsSection],

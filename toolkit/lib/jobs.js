@@ -641,7 +641,7 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
       try { child.stderr.setEncoding('utf8'); } catch { /* not a stream */ }
       child.stdout.on('data', onStdout);
       child.stderr.on('data', onStderr);
-      const finish = (code, signal) => {
+      const finish = (code, signal, spawnError) => {
         if (settled) return;
         settled = true;
         try { child.stdout.removeListener('data', onStdout); } catch { /* gone */ }
@@ -652,9 +652,12 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
         job.child = null;
         job.exitCode = code === null || code === undefined ? null : code;
         const payload = parsePayload(stdoutBuf.toString('utf8'));
-        resolve({ ok: code === 0 && payload !== null && payload.ok === true, exitCode: job.exitCode, signal: signal || null, payload, verb: template.verb });
+        resolve({ ok: code === 0 && payload !== null && payload.ok === true, exitCode: job.exitCode, signal: signal || null, payload, spawnError, verb: template.verb });
       };
-      child.once('error', () => finish(null, null));
+      // An async spawn failure (ENOENT/EACCES/EMFILE) arrives as 'error', not a
+      // close with an exit code: keep its message so the job error names the
+      // real cause instead of "child exited with no exit code".
+      child.once('error', (e) => finish(null, null, String(e && e.message ? e.message : e)));
       child.once('close', (code, signal) => finish(code, signal));
     });
   }
