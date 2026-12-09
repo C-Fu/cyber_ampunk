@@ -1096,7 +1096,7 @@ function staticContract(html, build, entry) {
           }).catch(() => null);
           rec.recover.resized = resized;
           mark(`${key}.recover.canvasRefitsOnResize`, !!resized && resized.cw >= resized.vw * 0.9 && resized.ch >= resized.vh * 0.9, JSON.stringify(resized));
-          await page.setViewportSize({ width: rec.viewportW || 1280, height: rec.viewportH || 720 }).catch(() => {});
+          await page.setViewportSize({ width: vp.w, height: vp.h }).catch(() => {});
         }
       } finally {
         rec.pageErrors = pageErrors;

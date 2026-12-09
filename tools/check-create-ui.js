@@ -23,7 +23,8 @@
 //   launch URL on another port, an external fetch URL, a leading-const
 //   external fetch that must resolve as a violation while the same-origin
 //   proxy fetch and a same-origin helper pass, plus one mutated bbox mirror
-//   per marker and seven mutated results-panel copies) must be detected.
+//   per marker and a set of mutated results-panel copies - one per pinned
+//   contract, each of which must be detected).
 // Exit codes: 0 pass, 1 a check failed, 2 harness error.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -429,7 +430,7 @@ function graticuleLabelFailures(impl) {
 // --- results panel contract (Phase 21, plan 21-02) -------------------------
 // The World section's inventory ids, copy, poll chain, POST shapes, UUID
 // guard, computed census and region roles are pinned from the real files.
-// --self-check runs this SAME predicate over seven mutated copies and requires
+// --self-check runs this SAME predicate over mutated copies and requires
 // each mutation to be caught while the control passes.
 const RESULT_PANEL_IDS = [
   'world-section', 'world-heading', 'source-pin', 'source-pin-name', 'source-pin-clear',
@@ -562,8 +563,34 @@ function resultsPanelFailures(html, js, css) {
   }
 
   if (!js.includes('JOB_ID_RE')) add('create.js must grammar-check job ids (JOB_ID_RE)');
-  const jobUrlFetches = js.match(/fetch\(\s*jobUrl\(/g) || [];
-  if (jobUrlFetches.length < 3) add(`every poll/cancel/deploy fetch must build its URL through jobUrl (found ${jobUrlFetches.length})`);
+  // IN-04: every fetch call in the job controller (from the jobUrl helper to
+  // the end of the file) must build through jobUrl() or the single JOBS_URL
+  // literal - a count threshold would miss a newly added raw
+  // fetch('/__jobs/' + id).
+  const controllerAt = js.indexOf('function jobUrl(');
+  if (controllerAt === -1) add('the job controller region (from jobUrl) must exist');
+  else {
+    const controllerSrc = js.slice(controllerAt);
+    const fetchArgs = [];
+    for (const m of controllerSrc.matchAll(/\bfetch\s*\(\s*/g)) {
+      let i = m.index + m[0].length;
+      let depth = 1; // the call's own paren is open
+      const start = i;
+      while (i < controllerSrc.length && depth > 0) {
+        const c = controllerSrc[i];
+        if (c === '(') depth += 1;
+        else if (c === ')') depth -= 1;
+        i += 1;
+      }
+      fetchArgs.push(controllerSrc.slice(start, i - 1).split(',')[0].trim());
+    }
+    if (fetchArgs.length < 3) add(`the job controller must fetch at least three times (found ${fetchArgs.length})`);
+    for (const arg of fetchArgs) {
+      if (!(arg.startsWith('jobUrl(') || arg === 'JOBS_URL')) {
+        add(`job-controller fetch must target jobUrl() or JOBS_URL (got ${arg})`);
+      }
+    }
+  }
 
   if (!js.includes('fallbackPct')) add('the fallback share must be computed (fallbackPct), never a literal');
   for (const literal of ['95.7', '464']) {
@@ -850,7 +877,7 @@ async function main() {
       mark('graticule-labels-self-check', before);
 
       // results-panel-self-check: the SAME predicate over the real file text
-      // must pass as control, and each of the seven mutations must be caught.
+      // must pass as control, and each mutation must be caught.
       before = failures.length;
       {
         const originals = { html: '', js: '', css: '' };
@@ -873,6 +900,7 @@ async function main() {
           { name: 'open viewer without rel', file: 'html', from: ' target="_blank" rel="noopener"', to: ' target="_blank"' },
           { name: 'census fallback downgraded to 12px', file: 'css', from: 'font-size: 20px; font-weight: 600; color: #FBBF24;', to: 'font-size: 12px; font-weight: 600; color: #FBBF24;' },
           { name: 'failure panel drops the object error message', file: 'js', from: "if (err && typeof err.message === 'string' && err.message) return err.message;", to: "if (false) return '';" },
+          { name: 'raw job fetch bypassing jobUrl', file: 'js', from: 'res = await fetch(jobUrl(currentJobId));', to: "res = await fetch('/__jobs/' + currentJobId);" },
         ];
         for (const mutation of mutations) {
           const textsCopy = { html: originals.html, js: originals.js, css: originals.css };
