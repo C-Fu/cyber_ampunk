@@ -30,6 +30,17 @@
 // LOG_TAIL_BYTES) fed by a chunk-safe, control-stripped line parser. The process
 // exit (plus the verb's JSON verdict) decides job state - never the parser.
 //
+// Cancel (POST /__jobs/<id>/cancel): a queued job is removed directly; a
+// running job gets killTree(child) (taskkill /T /F on Windows, so a bake's
+// osmium grandchild dies too) and settles `cancelled` only in the child's
+// close handler; a terminal job is 409. Cleanup: the world output dir and the
+// generator's `.<world>.tmp-*` / `<world>.old-*` siblings are always removed.
+// The extract tree is reconciled ONLY when the bake stage actually ran: the
+// job-start snapshot (entry listing + exact active.json bytes) restores the
+// pointer when it now names a pin the job created (tmp+rename), then removes
+// every entry the snapshot did not contain. Pre-existing pins and the
+// pre-existing pointer are kept; a pin-only job never touches extract/.
+//
 // Startup sweep: at manager creation, scratch entries (basenames containing
 // `.tmp-` or `.old-`) under the creation root whose mtime predates this manager
 // are removed. Single-server assumption: two concurrent `toolkit serve --jobs`
@@ -42,6 +53,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const { WORLDS_SET } = require('./worlds.js');
+const { killTree } = require('./proc.js');
 
 // ---------------------------------------------------------------------------
 // Creation-root constants: every job path is derived from these, never from a
@@ -452,6 +464,78 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
   let shuttingDown = false;
 
   const nowIso = () => new Date().toISOString();
+  const rmrf = (p) => {
+    try { fs.rmSync(p, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* locked: leave evidence */ }
+  };
+
+  // ---- cancel reconciliation (T-19-10) ------------------------------------
+  // Snapshot taken at JOB START, before any stage: the extract entry listing
+  // and the exact pointer bytes. A later cancel restores the pointer and
+  // removes only entries this job added.
+  function snapshotExtract(extractDir) {
+    let names = [];
+    try { names = fs.readdirSync(extractDir); } catch { names = []; }
+    let activeBytes = null;
+    try { activeBytes = fs.readFileSync(path.join(extractDir, 'active.json')); } catch { activeBytes = null; }
+    return { names: new Set(names), activeBytes };
+  }
+
+  function restorePointerIfDangling(extractDir, before) {
+    const activePath = path.join(extractDir, 'active.json');
+    let currentPin = null;
+    try {
+      const v = JSON.parse(fs.readFileSync(activePath, 'utf8'));
+      if (v && typeof v.pin === 'string') currentPin = v.pin;
+    } catch { currentPin = null; }
+    // Only a pointer naming a pin the job created is dangling; a pointer to a
+    // pre-existing pin (or an unreadable/absent one) is left as it was.
+    if (currentPin === null || before.names.has(currentPin)) return;
+    if (before.activeBytes === null) {
+      try { fs.rmSync(activePath, { force: true }); } catch { /* locked */ }
+      return;
+    }
+    const tmp = `${activePath}.tmp-${process.pid}`;
+    try {
+      fs.writeFileSync(tmp, before.activeBytes);
+      fs.renameSync(tmp, activePath);
+    } catch {
+      try { fs.rmSync(tmp, { force: true }); } catch { /* locked */ }
+    }
+  }
+
+  function removeExtractEntriesNotIn(extractDir, before) {
+    let names = [];
+    try { names = fs.readdirSync(extractDir); } catch { return; }
+    for (const name of names) {
+      if (!before.names.has(name)) rmrf(path.join(extractDir, name));
+    }
+  }
+
+  function removeWorldArtifacts(job) {
+    const parent = path.dirname(job.dirs.worldDir);
+    const base = job.world;
+    rmrf(job.dirs.worldDir);
+    let names = [];
+    try { names = fs.readdirSync(parent); } catch { return; }
+    for (const name of names) {
+      if (name.startsWith(`.${base}.tmp-`) || name.startsWith(`${base}.old-`)) rmrf(path.join(parent, name));
+    }
+  }
+
+  // A cancelled job always loses its world output. The extract tree is touched
+  // only when a bake ran: pre-existing pins/pointer are restored, the job's own
+  // pin and scratch entries removed. Called synchronously from the close
+  // handler path (settle), so the pointer is never left dangling afterwards.
+  function settleCancelled(job) {
+    job.state = 'cancelled';
+    job.endedAt = job.endedAt || Date.now();
+    removeWorldArtifacts(job);
+    if (job.bakeRan && job.extractBefore) {
+      restorePointerIfDangling(job.dirs.extractRoot, job.extractBefore);
+      removeExtractEntriesNotIn(job.dirs.extractRoot, job.extractBefore);
+    }
+    pruneHistory();
+  }
 
   function setStage(job, stage) {
     job.stage = STAGE_RE.test(stage) ? stage : String(stage).split(':')[0];
@@ -553,7 +637,12 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
   async function runJob(job) {
     job.state = 'running';
     job.startedAt = Date.now();
+    // Cancel snapshot BEFORE any stage: pointer bytes + extract entry listing.
+    job.extractBefore = snapshotExtract(job.dirs.extractRoot);
+    job.bakeRan = false;
     setStage(job, 'validate');
+    const cancelError = () => { const e = new Error('job cancelled'); e.cancelled = true; return e; };
+    const throwIfCancelled = () => { if (job.cancelRequested) throw cancelError(); };
     try {
       // Re-check containment before any filesystem write.
       for (const dir of Object.values(job.dirs)) {
@@ -561,13 +650,17 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
           throw jobFailure('validate', 'containment', `derived dir escapes the creation root: ${dir}`);
         }
       }
+      throwIfCancelled();
       fs.mkdirSync(job.dirs.worldDir, { recursive: true });
       if (!job.pin) fs.mkdirSync(job.dirs.extractRoot, { recursive: true });
 
       let pin = job.pin;
       if (!pin) {
         setStage(job, 'bake');
+        throwIfCancelled();
+        job.bakeRan = true; // from here on, cancel must reconcile the extract tree
         const baked = await runChild(job, buildArgv(job.value, null, repoRoot));
+        if (job.cancelRequested) throw cancelError();
         if (!baked.ok) throw failureFromResult(baked, 'bake');
         const outPin = baked.payload && baked.payload.pin;
         if (typeof outPin !== 'string' || !PIN_RE.test(outPin) || outPin.includes('..')) {
@@ -585,7 +678,9 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
       }
 
       setStage(job, 'generate');
+      throwIfCancelled();
       const generated = await runChild(job, buildArgv(job.value, pin, repoRoot));
+      if (job.cancelRequested) throw cancelError();
       if (!generated.ok) throw failureFromResult(generated, 'generate');
 
       setStage(job, 'census');
@@ -600,13 +695,17 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
       if (!map || map.name !== job.world) {
         throw jobFailure('census', 'name', `map.json name ${map && map.name} does not match ${job.world}`);
       }
+      throwIfCancelled();
       setStage(job, 'done');
       job.state = 'done';
     } catch (e) {
-      if (job.state !== 'cancelled') {
+      if (job.cancelRequested || (e && e.cancelled)) {
+        // Settled here, on the child close path - never from the HTTP handler.
+        settleCancelled(job);
+      } else {
         job.state = 'failed';
         job.error = e && e.jobError ? e.jobError : { verb: 'job', stage: 'unknown', message: String(e && e.message ? e.message : e) };
-        if (e && e.jobStage) job.stage = e.jobStage;
+        if (e && e.jobStage) job.stage = STAGE_RE.test(e.jobStage) ? e.jobStage : String(e.jobStage).split(':')[0];
       }
     } finally {
       job.endedAt = Date.now();
@@ -677,17 +776,45 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
     return job ? statusOf(job) : null;
   }
 
+  // Cancel: queued -> removed directly; running -> tree-kill, settled on close
+  // (never here); terminal -> 409. Returns {status, body} for sendJson.
+  function cancel(id) {
+    const job = jobs.get(id);
+    if (!job) return { status: 404, body: { ok: false, error: 'unknown job' } };
+    if (TERMINAL_STATES.has(job.state)) return { status: 409, body: { ok: false, error: 'job already finished' } };
+    if (job.state === 'queued') {
+      const i = queue.indexOf(id);
+      if (i >= 0) queue.splice(i, 1);
+      job.state = 'cancelled';
+      job.endedAt = job.endedAt || Date.now();
+      pruneHistory();
+      return { status: 202, body: { ok: true, id, state: 'cancelled' } };
+    }
+    // Running: request the kill once; a second cancel is a no-op 202.
+    if (!job.cancelRequested) {
+      job.cancelRequested = true;
+      if (job.child && job.child.exitCode === null) killTree(job.child);
+    }
+    return { status: 202, body: { ok: true, id, cancelRequested: true } };
+  }
+
+  // Idempotent. Queued jobs are cancelled and the queue cleared; a running
+  // child is tree-killed (its close handler settles the record). This manager
+  // keeps no timers, so nothing can outlive shutdown.
   function shutdown() {
     if (shuttingDown) return;
     shuttingDown = true;
+    for (const id of queue.splice(0)) {
+      const job = jobs.get(id);
+      if (job && job.state === 'queued') {
+        job.state = 'cancelled';
+        job.endedAt = job.endedAt || Date.now();
+      }
+    }
     for (const job of jobs.values()) {
-      if (job.state === 'queued') {
-        job.state = 'cancelled';
-        job.endedAt = Date.now();
-      } else if (job.state === 'running') {
-        job.state = 'cancelled';
-        job.endedAt = Date.now();
-        killTree(job.child);
+      if (job.state === 'running') {
+        job.cancelRequested = true;
+        if (job.child && job.child.exitCode === null) killTree(job.child);
       }
     }
   }
@@ -739,6 +866,13 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
       if (req.method === 'POST') { handleSubmit(req, res).catch(() => sendJson(res, 500, { ok: false, error: 'internal error' })); return; }
       if (req.method === 'GET') { sendJson(res, 200, { ok: true, jobs: list() }); return; }
       sendJson(res, 405, { ok: false, error: 'method not allowed' }, { Allow: 'GET, POST' });
+      return;
+    }
+    const cancelMatch = /^\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/cancel$/.exec(rest);
+    if (cancelMatch) {
+      if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'method not allowed' }, { Allow: 'POST' }); return; }
+      const result = cancel(cancelMatch[1]);
+      sendJson(res, result.status, result.body);
       return;
     }
     const m = /^\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(rest);
