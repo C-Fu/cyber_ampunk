@@ -38,9 +38,52 @@ function request(port, rawPath) {
   });
 }
 
-async function startServer(dir, host = '127.0.0.1') {
+// One POST, same shape as request() plus the response headers (the Phase 19
+// control-plane probes need the status and, for the list route, the body).
+function requestPost(port, rawPath, bodyText, headers) {
+  const body = bodyText === undefined ? '' : String(bodyText);
+  return new Promise((resolve) => {
+    const req = http.request({
+      host: '127.0.0.1',
+      port,
+      path: rawPath,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), ...(headers || {}) },
+    }, (res) => {
+      let text = '';
+      res.setEncoding('utf8');
+      res.on('data', (d) => { if (text.length < 4 * 1024 * 1024) text += d; });
+      res.on('end', () => resolve({ status: res.statusCode, body: text, headers: res.headers }));
+    });
+    req.on('error', (e) => resolve({ status: 0, body: '', headers: {}, error: String(e && e.message ? e.message : e) }));
+    req.end(body);
+  });
+}
+
+// Byte-exact comparison of two request matrices ([{status, body}] arrays).
+function sameMatrix(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].status !== b[i].status || a[i].body !== b[i].body) return false;
+  }
+  return true;
+}
+
+// jobsOnList marker predicate: 200 and exactly {ok:true, jobs:[]}. Shared with
+// the self-check case that runs it against a server without the route.
+function jobsOnListPredicate(r) {
+  if (!r || r.status !== 200) return false;
+  try {
+    const v = JSON.parse(r.body);
+    return !!v && v.ok === true && Array.isArray(v.jobs) && v.jobs.length === 0;
+  } catch {
+    return false;
+  }
+}
+
+async function startServer(dir, host = '127.0.0.1', jobs = false) {
   const port = await freePort();
-  const started = await serve(dir, String(port), host);
+  const started = await serve(dir, String(port), host, undefined, jobs || undefined);
   if (!started.ok) return { ok: false, error: started.error, port };
   // serve.js hands back its http.Server on a non-enumerable property so CLI
   // startup JSON is unchanged; fall back to a local re-listen only if absent.
@@ -387,6 +430,9 @@ async function serveContract(dir, opts = {}) {
   if (!srv.ok) return { ok: false, verb: 'serve-contract', dir, verdict: 'FAIL', markers: {}, requests: [], errors: [`serve failed to start: ${srv.error}`], durationMs: Date.now() - started };
 
   let result;
+  const jobsMarkers = {};
+  const matrixPaths = [];
+  let offMatrix = null;
   try {
     result = await probe(srv.port, {
       requireBothWorlds: opts.requireBothWorlds !== false,
@@ -396,8 +442,39 @@ async function serveContract(dir, opts = {}) {
       sourceCheck: sourceCheck(),
       fixture: !!opts.fixture,
     });
+    // Dev-only control plane reconciliation (Phase 19): with --jobs off,
+    // POST /__jobs is an ordinary 404 document miss -- never a control route.
+    const offPost = await requestPost(srv.port, '/__jobs', JSON.stringify({ kind: 'world', pin: 'probe', world: presentWorlds[0] || WORLDS[0] }), { Origin: `http://127.0.0.1:${srv.port}` });
+    jobsMarkers.jobsOff404 = offPost.status === 404;
+    // The document/asset matrix, captured on the jobs-off server first.
+    const firstWorld = presentWorlds[0] || WORLDS[0];
+    matrixPaths.push('/', '/index.html', `/maps/${firstWorld}/map.json`, '/__viewer/app.js', '/__extract/active.json');
+    offMatrix = [];
+    for (const p of matrixPaths) { const r = await request(srv.port, p); offMatrix.push({ status: r.status, body: r.body }); }
   } finally {
     await srv.close();
+  }
+
+  // Second real server, same dir, jobs enabled: the list route answers and the
+  // matrix must be byte-identical -- the control plane never affects mapping.
+  const jobsSrv = await startServer(root, '127.0.0.1', true);
+  if (!jobsSrv.ok) {
+    jobsMarkers.jobsOnList = false;
+    jobsMarkers.jobsOnIdentity = false;
+    errors.push(`jobs-on server failed to start: ${jobsSrv.error}`);
+  } else {
+    try {
+      jobsMarkers.jobsOnList = jobsOnListPredicate(await request(jobsSrv.port, '/__jobs'));
+      const onMatrix = [];
+      for (const p of matrixPaths) { const r = await request(jobsSrv.port, p); onMatrix.push({ status: r.status, body: r.body }); }
+      jobsMarkers.jobsOnIdentity = sameMatrix(offMatrix, onMatrix);
+    } finally {
+      await jobsSrv.close();
+    }
+  }
+  for (const [name, pass] of Object.entries(jobsMarkers)) {
+    result.markers[name] = pass;
+    if (!pass) errors.push(`marker failed: ${name}`);
   }
 
   errors.push(...result.errors);
@@ -513,7 +590,7 @@ async function selfCheck() {
 
   const CASES = [
     { name: 'real-serve', markers: null },
-    { name: 'pre-phase10-activeMap-server', markers: ['badWorldRejected', 'controlEndpointGone', 'unknownMapPath404', 'worldPathIsolation'] },
+    { name: 'pre-phase10-activeMap-server', markers: ['badWorldRejected', 'controlEndpointGone', 'unknownMapPath404', 'worldPathIsolation', 'jobsOff404', 'jobsOnList'] },
     { name: 'literal-only-whitelist', markers: ['badWorldRejected'] },
     { name: 'traversal-leak', markers: ['traversalRefused'] },
   ];
@@ -548,7 +625,16 @@ async function selfCheck() {
             : makeTraversalServer(root);
         const srv = await throwawayServer(handler);
         let result;
-        try { result = await probe(srv.port, { hasShell: false, hasAmpangTree: true, fixture: true }); } finally { await srv.close(); }
+        try {
+          result = await probe(srv.port, { hasShell: false, hasAmpangTree: true, fixture: true });
+          if (c.name === 'pre-phase10-activeMap-server') {
+            // This server 200s every path: the jobs-off 404 predicate must go
+            // FALSE, and the list predicate must not be fooled by a 200 shell.
+            const offPost = await requestPost(srv.port, '/__jobs', '{}', { Origin: `http://127.0.0.1:${srv.port}` });
+            result.markers.jobsOff404 = offPost.status === 404;
+            result.markers.jobsOnList = jobsOnListPredicate(await request(srv.port, '/__jobs'));
+          }
+        } finally { await srv.close(); }
         verdict = { verdict: result.errors.length ? 'FAIL' : 'PASS', markers: result.markers, errors: result.errors };
       }
       const expectPass = c.name === 'real-serve';
@@ -563,6 +649,14 @@ async function selfCheck() {
       if (!caseOk) ok = false;
       cases.push({ case: c.name, verdict: verdict.verdict, expected: expectPass ? 'PASS' : 'markers FALSE', pass: caseOk, markers: rows, errors: caseOk ? [] : verdict.errors.slice(0, 4) });
     }
+    // sameMatrix unit case: a mutated body must be detected, an equal copy must pass.
+    {
+      const a = [{ status: 200, body: 'abc' }, { status: 404, body: 'nf' }];
+      const mutated = [{ status: 200, body: 'abc' }, { status: 404, body: 'other' }];
+      const pass = sameMatrix(a, mutated) === false && sameMatrix(a, a.map((r) => ({ ...r }))) === true;
+      if (!pass) ok = false;
+      cases.push({ case: 'sameMatrix-mutation', verdict: pass ? 'PASS' : 'FAIL', expected: 'mutated body detected, equal copy passes', pass, markers: [], errors: [] });
+    }
   } finally {
     try { fs.rmSync(path.join(path.dirname(root), 'serve-contract-secret.txt'), { force: true }); } catch {}
     try { fs.rmSync(root, { recursive: true, force: true }); } catch {}
@@ -571,4 +665,4 @@ async function selfCheck() {
   process.exit(ok ? 0 : 1);
 }
 
-module.exports = { serveContract, probe, sourceCheck, stripComments, selfCheck, DOCUMENT_SPELLINGS, NON_DOCUMENT_MISREADS, freePort, request };
+module.exports = { serveContract, probe, sourceCheck, stripComments, selfCheck, DOCUMENT_SPELLINGS, NON_DOCUMENT_MISREADS, freePort, request, requestPost, sameMatrix };
