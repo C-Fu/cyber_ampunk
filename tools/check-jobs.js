@@ -19,9 +19,11 @@
 //                        outputs and the active pin tree are byte-identical
 //                        before/after the whole run (printed last).
 //   guards             - unit rows for checkRequestGuards: loopback
-//                        remoteAddress, loopback Host on the serving port,
-//                        exact-match Origin (null/foreign/wrong port/missing
-//                        on POST), Sec-Fetch-Site and JSON content type.
+//                        remoteAddress, loopback Host on the serving port
+//                        (default http port 80 normalised), exact-match Origin
+//                        (null/foreign/wrong port/missing on POST, the
+//                        bracketed IPv6 loopback form), Sec-Fetch-Site and JSON
+//                        content type.
 //   httpNegatives      - the hostile request matrix over real HTTP against the
 //                        jobs server: 403 (Host/Origin classes), 415, 413
 //                        (17 KiB with and without Content-Length) and 400 for
@@ -200,6 +202,12 @@ function guardRows(port) {
     { label: 'non-loopback remoteAddress', req: guardReq(port, { remoteAddress: '10.0.0.5' }), expect: (r) => r.ok === false && r.status === 403 },
     { label: 'foreign Host', req: guardReq(port, { headers: { host: `evil.example:${port}` } }), expect: (r) => r.ok === false && r.status === 403 },
     { label: 'wrong-port Host', req: guardReq(port, { headers: { host: `127.0.0.1:${port + 1}` } }), expect: (r) => r.ok === false && r.status === 403 },
+    // WR-01: the default http port is omitted by browsers in Host AND Origin.
+    { label: 'default-port Host/Origin (80)', port: 80, req: guardReq(80, { headers: { host: 'localhost', origin: 'http://localhost' } }), expect: (r) => r.ok === true },
+    { label: 'default-port explicit :80', port: 80, req: guardReq(80, { headers: { host: 'localhost:80', origin: 'http://localhost:80' } }), expect: (r) => r.ok === true },
+    // WR-02: a page served at [::1] sends the bracketed IPv6 Origin.
+    { label: 'IPv6 Host+Origin', req: guardReq(port, { headers: { host: `[::1]:${port}`, origin: `http://[::1]:${port}` } }), expect: (r) => r.ok === true },
+    { label: 'IPv6 Origin missing port', req: guardReq(port, { headers: { origin: 'http://[::1]' } }), expect: (r) => r.ok === false && r.status === 403 },
     { label: 'foreign Origin', req: guardReq(port, { headers: { origin: 'http://evil.example' } }), expect: (r) => r.ok === false && r.status === 403 },
     { label: 'Origin null', req: guardReq(port, { headers: { origin: 'null' } }), expect: (r) => r.ok === false && r.status === 403 },
     { label: 'cross-site Sec-Fetch-Site', req: guardReq(port, { headers: { 'sec-fetch-site': 'cross-site' } }), expect: (r) => r.ok === false && r.status === 403 },
@@ -213,12 +221,12 @@ function guardsSection() {
   const rows = guardRows(LIFECYCLE_PORT);
   const problems = [];
   for (const row of rows) {
-    const result = checkRequestGuards(row.req, { port: LIFECYCLE_PORT });
+    const result = checkRequestGuards(row.req, { port: row.port || LIFECYCLE_PORT });
     if (!row.expect(result)) problems.push(`${row.label}: ${JSON.stringify(result)}`);
   }
   return section('guards', problems.length === 0,
     problems.length ? problems.join('; ')
-      : `${rows.length} guard rows (remoteAddress, Host, Origin, Sec-Fetch-Site, content-type) behave as pinned`);
+      : `${rows.length} guard rows (remoteAddress, Host, Origin incl. default-port 80 and IPv6, Sec-Fetch-Site, content-type) behave as pinned`);
 }
 
 // ---- httpNegatives --------------------------------------------------------
@@ -1287,7 +1295,7 @@ async function selfCheck() {
     fs.rmSync(sb, { recursive: true, force: true });
   }
 
-  const guardControl = guardRows(LIFECYCLE_PORT).every((row) => row.expect(checkRequestGuards(row.req, { port: LIFECYCLE_PORT })));
+  const guardControl = guardRows(LIFECYCLE_PORT).every((row) => row.expect(checkRequestGuards(row.req, { port: row.port || LIFECYCLE_PORT })));
   addCase('control-guards', 'every guard row behaves as pinned', guardControl ? 'all rows behave' : 'a row drifted', guardControl);
 
   const ringBounded = await ringControl();

@@ -295,14 +295,26 @@ function checkRequestGuards(req, { port }) {
     return { ok: false, status: 403, error: 'Host header is not a valid authority' };
   }
   const hostname = hostUrl.hostname.replace(/^\[|\]$/g, '');
-  if (!LOOPBACK_HOSTS.has(hostname) || Number(hostUrl.port) !== Number(port)) {
+  // The WHATWG parser normalises the default http port (80) away on BOTH
+  // sides, so `--port 80` must compare as 80, never Number('') === 0: browsers
+  // omit `:80` from Host and Origin (WR-01).
+  const hostPort = hostUrl.port === '' ? 80 : Number(hostUrl.port);
+  if (!LOOPBACK_HOSTS.has(hostname) || hostPort !== Number(port)) {
     return { ok: false, status: 403, error: `Host must be a loopback name on port ${port}: ${hostHeader}` };
   }
   const origin = req.headers.origin;
   if (req.method === 'POST' || origin !== undefined) {
-    const allowed = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
+    // Every loopback spelling a browser can send: the three loopback host
+    // forms (the bracketed IPv6 form is what a page at [::1] sends, WR-02),
+    // the port omitted on the default http port, and `:80` accepted as the
+    // same origin.
+    const originPorts = Number(port) === 80 ? ['', ':80'] : [`:${port}`];
+    const allowed = [];
+    for (const name of ['127.0.0.1', 'localhost', '[::1]']) {
+      for (const suffix of originPorts) allowed.push(`http://${name}${suffix}`);
+    }
     if (typeof origin !== 'string' || !allowed.includes(origin)) {
-      return { ok: false, status: 403, error: `Origin must be exactly http://127.0.0.1:${port} or http://localhost:${port}` };
+      return { ok: false, status: 403, error: `Origin must be exactly one of ${allowed.join(', ')}` };
     }
   }
   const site = req.headers['sec-fetch-site'];
