@@ -538,6 +538,16 @@ function resultsPanelFailures(html, js, css) {
     if (!syncCreateSrc.includes('Pick a location first.')) add('syncCreateButton must own the no-selection reason');
   }
 
+  // WR-11: Retry is disabled for the POST's duration and the duplicate-world
+  // (409) / queue-full (429) answers are handled explicitly.
+  const postJobSrc = extractFunction(js, 'postJob');
+  if (!postJobSrc) add('postJob must exist');
+  else {
+    if (!/jobRetryEl\.disabled\s*=\s*true/.test(postJobSrc)) add('postJob must disable Retry while the POST is in flight');
+    if (!postJobSrc.includes('409')) add('postJob must handle 409 (duplicate world)');
+    if (!postJobSrc.includes('429')) add('postJob must handle 429 (queue full)');
+  }
+
   for (const token of ["kind: 'world'", 'world: WORLD_NAME', 'pin: sourcePin', 'center:', 'bbox:']) {
     if (!js.includes(token)) add(`missing submit body token ${token}`);
   }

@@ -1495,52 +1495,81 @@ async function postJob(body) {
     createWorldEl.disabled = true;
     createWorldEl.textContent = 'Creating…';
   }
+  // Retry re-submits the same body: disabling it for the POST's duration is
+  // what stops a fast double click from sending two requests (the second
+  // would hit the duplicate-world 409) (WR-11).
+  if (jobRetryEl) jobRetryEl.disabled = true;
   if (createReasonEl) createReasonEl.textContent = '';
-  let res = null;
   try {
-    res = await fetch(JOBS_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-  } catch {
-    res = null;
-  }
-  if (res && res.status === 202) {
-    let json = null;
+    let res = null;
     try {
-      json = await res.json();
+      res = await fetch(JOBS_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
     } catch {
-      json = null;
+      res = null;
     }
-    if (json && json.id) {
-      lastSubmittedBody = body;
-      adoptJob(json.id);
+    if (res && res.status === 202) {
+      let json = null;
+      try {
+        json = await res.json();
+      } catch {
+        json = null;
+      }
+      if (json && json.id) {
+        lastSubmittedBody = body;
+        adoptJob(json.id);
+        return;
+      }
+      if (createReasonEl) createReasonEl.textContent = 'Could not reach the job server. Check that toolkit serve is running.';
+      resetCreateButton();
+      return;
+    }
+    if (res && (res.status === 400 || res.status === 403 || res.status === 413 || res.status === 415)) {
+      let message = '';
+      try {
+        const json = await res.json();
+        if (json && typeof json.error === 'string') message = json.error;
+      } catch {
+        message = '';
+      }
+      if (createReasonEl) createReasonEl.textContent = message || `The job server refused the request (HTTP ${res.status}).`;
+      resetCreateButton();
+      return;
+    }
+    if (res && res.status === 409) {
+      // Duplicate world: a job for this world is already queued/running. Adopt
+      // it when the list knows it so polling resumes on the live job instead
+      // of leaving the page on a stale terminal state.
+      resetCreateButton();
+      if (createReasonEl) createReasonEl.textContent = 'A world job is already queued or running.';
+      adoptExistingJob();
+      return;
+    }
+    if (res && res.status === 429) {
+      let message = '';
+      try {
+        const json = await res.json();
+        if (json && typeof json.error === 'string') message = json.error;
+      } catch {
+        message = '';
+      }
+      resetCreateButton();
+      if (createReasonEl) createReasonEl.textContent = message || 'The job queue is full. Try again when a job finishes.';
+      return;
+    }
+    if (res && res.status === 404) {
+      if (createReasonEl) createReasonEl.textContent = 'The job server is not running. Start it with: node toolkit/index.js serve --jobs --host 127.0.0.1';
+      resetCreateButton();
       return;
     }
     if (createReasonEl) createReasonEl.textContent = 'Could not reach the job server. Check that toolkit serve is running.';
     resetCreateButton();
-    return;
+  } finally {
+    if (jobRetryEl) jobRetryEl.disabled = false;
   }
-  if (res && (res.status === 400 || res.status === 403 || res.status === 413 || res.status === 415)) {
-    let message = '';
-    try {
-      const json = await res.json();
-      if (json && typeof json.error === 'string') message = json.error;
-    } catch {
-      message = '';
-    }
-    if (createReasonEl) createReasonEl.textContent = message || `The job server refused the request (HTTP ${res.status}).`;
-    resetCreateButton();
-    return;
-  }
-  if (res && res.status === 404) {
-    if (createReasonEl) createReasonEl.textContent = 'The job server is not running. Start it with: node toolkit/index.js serve --jobs --host 127.0.0.1';
-    resetCreateButton();
-    return;
-  }
-  if (createReasonEl) createReasonEl.textContent = 'Could not reach the job server. Check that toolkit serve is running.';
-  resetCreateButton();
 }
 
 function submitWorld() {
