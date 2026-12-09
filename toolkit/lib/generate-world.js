@@ -15,6 +15,13 @@ const { resolveHeight } = require('./geo/heights.js');
 const { decomposeFootprint, clearancePieces, unionCoverageGrid, fnv1a32 } = require('./geo/rectify.js');
 
 const SNAP_TOL = 2.0;
+// Neon centerline overlay (RESULT-07): engine wire rows are stride 7
+// [x0, y0, z0, x1, y1, z1, sag], y is a yOff over the ground and glow is
+// row-index derived, so the layer is purely visual (no colliders). The
+// smoothing count is the measured spike decision (VECTOR-ROADS-SPIKE.md).
+const CHAIKIN_ITERATIONS = 2;
+const WIRE_Y_OFF = 0.3;
+const WIRE_SAG = 0.1;
 const REPO = path.join(__dirname, '..', '..');
 const ACTIVE_JSON_REL = 'mods/putrajaya_test/extract/active.json';
 // Coverage-raster work budget for one buildBuildings run (cells x ring
@@ -118,6 +125,59 @@ function polylineLength(points) {
     len += Math.hypot(points[i + 1][0] - points[i][0], points[i + 1][1] - points[i][1]);
   }
   return len;
+}
+
+// Chaikin corner-cutting on a 2D [x, z] polyline: each iteration replaces
+// every segment with its 1/4 and 3/4 points. A closed polyline (first ===
+// last) drops the duplicate before smoothing and is re-closed after; an open
+// polyline keeps both endpoints fixed. Returns fresh arrays - the input is
+// never mutated. Fewer than 3 points or no iterations: a copy, unchanged.
+function chaikin(points, iterations) {
+  if (!Array.isArray(points)) return [];
+  let pts = points.map((p) => [p[0], p[1]]);
+  if (pts.length < 3 || !(iterations > 0)) return pts;
+  const closed = pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1];
+  if (closed) pts = pts.slice(0, -1);
+  for (let it = 0; it < iterations; it++) {
+    const out = [];
+    if (!closed) out.push([pts[0][0], pts[0][1]]);
+    const segments = closed ? pts.length : pts.length - 1;
+    for (let i = 0; i < segments; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      out.push([0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]]);
+      out.push([0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]]);
+    }
+    if (!closed) out.push([pts[pts.length - 1][0], pts[pts.length - 1][1]]);
+    pts = out;
+  }
+  if (closed) pts.push([pts[0][0], pts[0][1]]);
+  return pts;
+}
+
+// Drivable-road polylines -> engine wire rows. Each edge is Chaikin-smoothed
+// (CHAIKIN_ITERATIONS) on a 2D copy, then every consecutive pair becomes one
+// stride-7 row [x0, WIRE_Y_OFF, z0, x1, WIRE_Y_OFF, z1, WIRE_SAG] with r2
+// coordinates. Rows are skipped when a rounded segment collapses or a
+// coordinate is non-finite (T-21-01: bounded by the already-capped graph).
+// Emission order follows the input edge order (deterministic).
+function buildWires(edges) {
+  const rows = [];
+  if (!Array.isArray(edges)) return rows;
+  for (const e of edges) {
+    if (!e || !Array.isArray(e.points) || e.points.length < 2) continue;
+    const pts = chaikin(e.points, CHAIKIN_ITERATIONS);
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const x0 = r2(pts[i][0]);
+      const z0 = r2(pts[i][1]);
+      const x1 = r2(pts[i + 1][0]);
+      const z1 = r2(pts[i + 1][1]);
+      if (![x0, z0, x1, z1].every(Number.isFinite)) continue;
+      if (x0 === x1 && z0 === z1) continue;
+      rows.push(x0, WIRE_Y_OFF, z0, x1, WIRE_Y_OFF, z1, WIRE_SAG);
+    }
+  }
+  return rows;
 }
 
 function buildGraph(features, originOpt) {
@@ -1101,6 +1161,11 @@ async function generateWorld(flags, pos) {
     screens: [],
     landmarks: { assets: [], placements: [] },
   };
+
+  // Visual-only overlay (RESULT-07): opt-in --wires fills the engine wire
+  // layer from the same drivable edges the roads[] array carries. Placed
+  // before mapSchema.parse so the emitted rows are validated by the schema.
+  if (f.wires === true) map.wires = buildWires(graph.edges);
 
   let mapSchema;
   // Buildings stage: stride-7 fillers from the pin's building footprints
