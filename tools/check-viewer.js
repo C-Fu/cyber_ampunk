@@ -1227,6 +1227,15 @@ async function main() {
       // and mode sync must flip both blocks' hidden properties.
       expect(htmlText.includes('.legend[hidden] { display: none; }'), 'query-state',
         'index.html must carry the .legend[hidden] display:none rule (WR-01)');
+      // Panel scroll contract (WR-04): the base panel is capped to the
+      // viewport with its own scroll; compare mode lifts the cap so the
+      // docked column stays full height.
+      const panelRule = (htmlText.match(/(?:^|\n)\s*\.panel\s*\{([^}]*)\}/) || [])[1] || '';
+      expect(/max-height:\s*calc\(100vh - 32px\)/.test(panelRule) && /overflow-y:\s*auto/.test(panelRule),
+        'query-state', '.panel must carry max-height: calc(100vh - 32px) with its own scroll (WR-04)');
+      const comparePanelRule = (htmlText.match(/body\.compare \.panel\s*\{([^}]*)\}/) || [])[1] || '';
+      expect(/max-height:\s*none/.test(comparePanelRule), 'query-state',
+        'body.compare .panel must override the base max-height (docked column stays full height)');
       expect(appText.includes('legendRampEl.hidden') && appText.includes('legendSourceEl.hidden'), 'query-state',
         'mode sync must flip both legend blocks via the hidden property');
       // Post-fetch failure surfacing (WR-04): catch-all shows the overlay,
