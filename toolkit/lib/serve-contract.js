@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
+const net = require('node:net');
 const { serve } = require('./serve.js');
 
 const { WORLDS } = require('./worlds.js');
@@ -57,6 +58,29 @@ function requestPost(port, rawPath, bodyText, headers) {
     });
     req.on('error', (e) => resolve({ status: 0, body: '', headers: {}, error: String(e && e.message ? e.message : e) }));
     req.end(body);
+  });
+}
+
+// One raw HTTP/1.1 request over a plain socket: the only way to send a Host
+// header the WHATWG parser rejects (`Host: :::`) - node:http's client would
+// normalise or refuse it. Resolves (never rejects) with the raw response text.
+function rawRequest(port, text) {
+  return new Promise((resolve) => {
+    const sock = net.connect(port, '127.0.0.1');
+    let data = '';
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      sock.destroy();
+      resolve(data);
+    };
+    sock.setEncoding('utf8');
+    sock.on('data', (d) => { data += d; });
+    sock.on('close', done);
+    sock.on('error', done);
+    sock.setTimeout(5000, done);
+    sock.write(text);
   });
 }
 
@@ -433,6 +457,7 @@ async function serveContract(dir, opts = {}) {
   const jobsMarkers = {};
   const matrixPaths = [];
   let offMatrix = null;
+  let hostProbe = [];
   try {
     result = await probe(srv.port, {
       requireBothWorlds: opts.requireBothWorlds !== false,
@@ -451,6 +476,16 @@ async function serveContract(dir, opts = {}) {
     matrixPaths.push('/', '/index.html', `/maps/${firstWorld}/map.json`, '/__viewer/app.js', '/__extract/active.json');
     offMatrix = [];
     for (const p of matrixPaths) { const r = await request(srv.port, p); offMatrix.push({ status: r.status, body: r.body }); }
+    // CR-01: a hostile Host header must be a 400, never a process crash. Each
+    // probe is followed by an ordinary request, so the row also proves the
+    // server is still answering afterwards.
+    for (const h of [':::', '[::1', 'foo:bar:baz']) {
+      const raw = await rawRequest(srv.port, `GET / HTTP/1.1\r\nHost: ${h}\r\nConnection: close\r\n\r\n`);
+      const status = Number((/^HTTP\/1\.[01] (\d{3})/.exec(raw) || [])[1] || 0);
+      const alive = (await request(srv.port, '/')).status === 200;
+      hostProbe.push({ host: h, status, alive });
+    }
+    jobsMarkers.hostileHost400 = hostProbe.every((r) => r.status === 400 && r.alive);
   } finally {
     await srv.close();
   }
@@ -476,6 +511,7 @@ async function serveContract(dir, opts = {}) {
     result.markers[name] = pass;
     if (!pass) errors.push(`marker failed: ${name}`);
   }
+  if (jobsMarkers.hostileHost400 === false) errors.push(`hostile Host probe: ${JSON.stringify(hostProbe)}`);
 
   errors.push(...result.errors);
   warnings.push(...result.warnings);

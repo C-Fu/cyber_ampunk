@@ -294,7 +294,18 @@ function serve(dirArg, portArg, hostArg, probeArg, jobsArg) {
   const jobs = jobsOn ? createJobManager({ repoRoot: REPO_ROOT }) : null;
 
   const server = http.createServer((req, res) => {
-    const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    // A hostile Host header (`Host: :::`, `Host: [::1`) makes the WHATWG URL
+    // parser throw synchronously in this listener; uncaught, that kills the
+    // whole process (and, with --jobs, a running job via the exit handler).
+    // It is a client error: answer 400 and keep serving (CR-01).
+    let urlObj;
+    try {
+      urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok: false, error: 'bad Host header' }));
+      return;
+    }
     let p;
     try {
       p = decodeURIComponent(urlObj.pathname);
