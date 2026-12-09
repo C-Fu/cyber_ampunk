@@ -1032,21 +1032,33 @@ function applyCoords() {
   if (map) map.jumpTo({ center: [lon, lat], duration: 0 });
 }
 
-async function main() {
-  // WebGL2 gate: never construct a Map when WebGL2 is unavailable.
-  let gl = null;
-  try {
-    gl = document.createElement('canvas').getContext('webgl2');
-  } catch {
-    gl = null;
+// Panel wiring is map-independent: listeners, the URL restore and the ODbL
+// attribution must run even when WebGL2 is unavailable or the Map fails to
+// construct, so every control stays usable in the error-card state (UC-14).
+function wirePanel() {
+  if (preset800El) preset800El.addEventListener('click', () => applyPreset(800, 800));
+  if (preset2400El) preset2400El.addEventListener('click', () => applyPreset(2400, 2000));
+  if (sizeApplyEl) sizeApplyEl.addEventListener('click', applyCustomSize);
+  if (clearWindowEl) clearWindowEl.addEventListener('click', clearWindow);
+  // Search wiring: the form submit is the single trigger (button + Enter);
+  // Retry is the only bypass of the cache, and it is manual.
+  if (searchFormEl) {
+    searchFormEl.addEventListener('submit', (event) => {
+      event.preventDefault();
+      runSearch();
+    });
   }
-  if (!gl) {
-    showMapError('WebGL is unavailable', 'Open this page in a WebGL2-capable browser with hardware acceleration enabled, then reload.');
-    return;
+  if (searchRetryEl) {
+    searchRetryEl.addEventListener('click', () => {
+      bypassCacheOnce = true;
+      runSearch();
+    });
   }
+  if (coordsApplyEl) coordsApplyEl.addEventListener('click', applyCoords);
+}
 
-  // Attribution must work even when the map fails to construct, so the
-  // ODbL anchor is wired before any Map work.
+async function main() {
+  // Attribution must work even when the map fails to construct (IN-01).
   const odblLink = document.getElementById('odbl-link');
   if (odblLink) {
     odblLink.href = COPYRIGHT_URL;
@@ -1057,6 +1069,20 @@ async function main() {
   // applied to the camera after load (fitBounds below) instead of the
   // opening camera.
   const restoredCentre = loadFromUrl();
+  wirePanel();
+
+  // WebGL2 gate: never construct a Map when WebGL2 is unavailable. The panel
+  // is already wired above, so search/coordinate/size controls stay usable.
+  let gl = null;
+  try {
+    gl = document.createElement('canvas').getContext('webgl2');
+  } catch {
+    gl = null;
+  }
+  if (!gl) {
+    showMapError('WebGL is unavailable', 'Open this page in a WebGL2-capable browser with hardware acceleration enabled, then reload.');
+    return;
+  }
 
   const style = {
     version: 8,
@@ -1171,27 +1197,6 @@ async function main() {
   window.addEventListener('mouseup', () => {
     if (activeGesture && activeGesture.kind !== 'resize') endGesture();
   });
-
-  if (preset800El) preset800El.addEventListener('click', () => applyPreset(800, 800));
-  if (preset2400El) preset2400El.addEventListener('click', () => applyPreset(2400, 2000));
-  if (sizeApplyEl) sizeApplyEl.addEventListener('click', applyCustomSize);
-  if (clearWindowEl) clearWindowEl.addEventListener('click', clearWindow);
-
-  // Search wiring: the form submit is the single trigger (button + Enter);
-  // Retry is the only bypass of the cache, and it is manual.
-  if (searchFormEl) {
-    searchFormEl.addEventListener('submit', (event) => {
-      event.preventDefault();
-      runSearch();
-    });
-  }
-  if (searchRetryEl) {
-    searchRetryEl.addEventListener('click', () => {
-      bypassCacheOnce = true;
-      runSearch();
-    });
-  }
-  if (coordsApplyEl) coordsApplyEl.addEventListener('click', applyCoords);
 
   // A style/source failure before load would leave a blank surface forever:
   // show the card once. Post-load errors stay console-only so glyph or label

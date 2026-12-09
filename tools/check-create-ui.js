@@ -809,6 +809,27 @@ async function main() {
       }
       mark('selection-tokens', before);
 
+      // panel-resilience (WR-01/IN-01): the panel wiring, URL restore and
+      // attribution must run before the WebGL gate so the controls stay
+      // usable when the map cannot be constructed (UC-14).
+      before = failures.length;
+      {
+        const mainAt = createJsText.indexOf('async function main()');
+        expect(mainAt >= 0, 'panel-resilience', 'create.js must define main()');
+        const mainBody = mainAt >= 0 ? createJsText.slice(mainAt) : '';
+        const gateAt = mainBody.indexOf('if (!gl)');
+        expect(gateAt > 0, 'panel-resilience', 'main() must carry the WebGL2 gate');
+        for (const call of ['loadFromUrl();', 'wirePanel();']) {
+          const at = mainBody.indexOf(call);
+          expect(at > 0 && gateAt > 0 && at < gateAt, 'panel-resilience',
+            `${call} must run before the WebGL gate`);
+        }
+        const odblAt = mainBody.indexOf('odblLink.href = COPYRIGHT_URL');
+        expect(odblAt > 0 && gateAt > 0 && odblAt < gateAt, 'panel-resilience',
+          'the ODbL anchor must be wired before the WebGL gate');
+      }
+      mark('panel-resilience', before);
+
       // geocode-seam: one seam, one host, exact params and queue constants;
       // the proxy route stays a recorded behaviour switch (no serve change).
       before = failures.length;
