@@ -1011,8 +1011,12 @@ function selectResult(result, rowEl) {
 // Raw lat/lon entry runs the same commit pipeline as a result click; the
 // inputs are mirrored from the committed selection at 6 dp (syncInputs).
 function applyCoords() {
-  const lat = latInputEl ? Number(latInputEl.value) : NaN;
-  const lon = lonInputEl ? Number(lonInputEl.value) : NaN;
+  // Number('') is 0: reject empty/whitespace fields explicitly instead of
+  // silently selecting (0, 0) (the initial state of both inputs).
+  const rawLat = latInputEl ? latInputEl.value.trim() : '';
+  const rawLon = lonInputEl ? lonInputEl.value.trim() : '';
+  const lat = rawLat === '' ? NaN : Number(rawLat);
+  const lon = rawLon === '' ? NaN : Number(rawLon);
   const latOk = Number.isFinite(lat) && lat >= -90 && lat <= 90;
   const lonOk = Number.isFinite(lon) && lon >= -180 && lon <= 180;
   if (latErrorEl) {
