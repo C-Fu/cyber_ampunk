@@ -170,6 +170,12 @@ const startMode = params.get('mode') === 'source' ? 'source' : 'ramp';
 // ?labels= read once at load: '0' hides, anything else (incl. invalid or
 // absent) defaults to visible, silently.
 const startLabels = params.get('labels') !== '0';
+// ?pin=&root= handoff (Phase 21): the URL pin wins over the active pointer,
+// and root=creation swaps only the mount prefix. Any other root value is the
+// default extract root. The opening BBOX fit is the default pin's alone.
+const rootParam = params.get('root') === 'creation' ? 'creation' : 'extract';
+const pinParam = params.get('pin');
+const defaultPin = pinParam === null && rootParam === 'extract';
 let currentLabels = startLabels;
 let currentMode = startMode;
 let map = null;
@@ -210,6 +216,145 @@ labelsEl.addEventListener('change', () => {
   applyLabels(labelsEl.checked);
 });
 
+// --- Phase 21: pin handoff and the map picker --------------------------------
+// The pin grammar is shared by the active pointer and the ?pin= URL value
+// (T-21-09): word chars, dot and dash only, and never a dot-dot segment.
+function validPin(p) {
+  return typeof p === 'string' && /^[\w.-]+$/.test(p) && !p.includes('..');
+}
+
+// Union bbox of every coordinate in the loaded features, for opening the
+// camera on a pin whose extent is not the locked Putrajaya display bbox.
+// Non-finite values are skipped; no usable coordinate yields null.
+function featuresBounds(features) {
+  let west = Infinity;
+  let south = Infinity;
+  let east = -Infinity;
+  let north = -Infinity;
+  const walk = (coords) => {
+    if (!Array.isArray(coords)) return;
+    if (typeof coords[0] === 'number') {
+      const x = coords[0];
+      const y = coords[1];
+      if (Number.isFinite(x) && Number.isFinite(y)) {
+        if (x < west) west = x;
+        if (x > east) east = x;
+        if (y < south) south = y;
+        if (y > north) north = y;
+      }
+      return;
+    }
+    for (const c of coords) walk(c);
+  };
+  for (const f of features || []) {
+    if (f && f.geometry) walk(f.geometry.coordinates);
+  }
+  return Number.isFinite(west) ? [[west, south], [east, north]] : null;
+}
+
+// The picker reads the served index (the Putrajaya active pin first, then the
+// creation pins newest-first) and switches maps by reloading this same page
+// with ?pin= - root=creation only for creation pins. The Putrajaya pointer is
+// never written: a reload only ever reads it.
+const INDEX_URL = '/__creation/index.json';
+const pinListEl = document.getElementById('pin-list');
+const pinErrorEl = document.getElementById('pin-error');
+const pinRetryEl = document.getElementById('pin-retry');
+
+function pinCaption(entry) {
+  const root = entry && entry.root === 'creation' ? 'Creation' : 'Putrajaya';
+  const createdAt = entry && typeof entry.createdAt === 'string' ? entry.createdAt : '';
+  const date = createdAt.length >= 10 ? createdAt.slice(0, 10) : 'not reported';
+  const buildings = entry && entry.counts && Number.isFinite(entry.counts.buildings)
+    ? String(entry.counts.buildings)
+    : 'not reported';
+  return `${root} · ${date} · ${buildings} buildings`;
+}
+
+function choosePin(entry) {
+  const q = new URLSearchParams(location.search);
+  q.set('pin', entry.name);
+  if (entry.root === 'creation') q.set('root', 'creation');
+  else q.delete('root');
+  location.assign(`${location.pathname}?${q}${location.hash}`);
+}
+
+function setRoving(rows) {
+  if (!rows.length) return;
+  let active = rows.findIndex((r) => r.getAttribute('aria-current') === 'true');
+  if (active === -1) active = 0;
+  rows.forEach((r, i) => { r.tabIndex = i === active ? 0 : -1; });
+}
+
+function renderIndex(index) {
+  if (!pinListEl) return;
+  pinListEl.textContent = '';
+  const pins = index && Array.isArray(index.pins) ? index.pins : [];
+  const activePin = index && index.active && typeof index.active.pin === 'string' ? index.active.pin : null;
+  // Default selected: ?pin= when present, else the Putrajaya active pin.
+  const wantedName = pinParam !== null ? pinParam : activePin;
+  const wantedRoot = pinParam !== null ? rootParam : 'putrajaya';
+  const rows = [];
+  for (const entry of pins) {
+    if (!entry || typeof entry.name !== 'string') continue;
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pin-row';
+    btn.setAttribute('aria-current',
+      entry.name === wantedName && (entry.root === 'creation') === (wantedRoot === 'creation') ? 'true' : 'false');
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'pin-name';
+    nameSpan.textContent = entry.name;
+    const caption = document.createElement('span');
+    caption.className = 'pin-caption';
+    caption.textContent = pinCaption(entry);
+    btn.append(nameSpan, caption);
+    btn.addEventListener('click', () => choosePin(entry));
+    li.appendChild(btn);
+    pinListEl.appendChild(li);
+    rows.push(btn);
+  }
+  if (!rows.length) {
+    const li = document.createElement('li');
+    li.className = 'pin-empty';
+    li.textContent = 'No maps available. Bake an extract first.';
+    pinListEl.appendChild(li);
+  }
+  setRoving(rows);
+}
+
+async function loadIndex() {
+  if (!pinListEl) return;
+  if (pinErrorEl) pinErrorEl.hidden = true;
+  try {
+    const res = await fetch(INDEX_URL);
+    if (!res.ok) throw new Error(`index HTTP ${res.status}`);
+    renderIndex(await res.json());
+  } catch {
+    pinListEl.textContent = '';
+    if (pinErrorEl) pinErrorEl.hidden = false;
+  }
+}
+
+// Roving tabindex over the picker rows: one row tabbable, ArrowUp/ArrowDown
+// move focus without wrapping; Enter/Space activate the button natively.
+if (pinListEl) {
+  pinListEl.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
+    const rows = [...pinListEl.querySelectorAll('button.pin-row')];
+    const idx = rows.indexOf(document.activeElement);
+    if (idx === -1) return;
+    ev.preventDefault();
+    const next = ev.key === 'ArrowDown' ? idx + 1 : idx - 1;
+    if (next < 0 || next >= rows.length) return;
+    rows[idx].tabIndex = -1;
+    rows[next].tabIndex = 0;
+    rows[next].focus();
+  });
+}
+if (pinRetryEl) pinRetryEl.addEventListener('click', () => { loadIndex(); });
+
 async function main() {
   // WebGL2 gate: never construct a Map when WebGL2 is unavailable.
   let gl = null;
@@ -233,12 +378,23 @@ async function main() {
     return;
   }
 
-  const pin = active && typeof active.pin === 'string' ? active.pin : '';
-  if (!/^[\w.-]+$/.test(pin) || pin.includes('..')) {
+  const activePin = active && typeof active.pin === 'string' ? active.pin : '';
+  // Pin source: the URL pin when present, else the active pointer. Both pass
+  // the same grammar; the pointer is only ever read (T-21-09).
+  const pin = pinParam !== null ? pinParam : activePin;
+  if (pinParam !== null && !validPin(pinParam)) {
+    showOverlay('No pinned extract found', `The pin name in the URL is not valid: ${pinParam}.`);
+    return;
+  }
+  if (!validPin(activePin)) {
     showOverlay('No pinned extract found', `The viewer could not load the pin pointer at ${ACTIVE_URL}. Run the bake verb to create a pin, then reload.`);
     return;
   }
   FEATURES_URL = `/__extract/${pin}/features.geojson`;
+  // root=creation swaps only the mount prefix; the /${pin}/features.geojson
+  // suffix is identical by construction and the pointer fetch above stays
+  // first (the pointer is read, never written).
+  if (rootParam === 'creation') FEATURES_URL = FEATURES_URL.replace('/__extract/', '/__creation/');
 
   let data;
   try {
@@ -256,6 +412,10 @@ async function main() {
     showOverlay('Extract data could not be read', `The active pin's features.geojson is missing or malformed at ${FEATURES_URL}. Re-bake the pin, then reload.`);
     return;
   }
+
+  // The picker loads alongside the map and never blocks it: a failed index
+  // only shows #pin-error and the viewer keeps working on the current pin.
+  loadIndex();
 
   // Split once by frozen kind; tag each road with its display width metres
   // (class stays verbatim, _w is a viewer-only display property).
@@ -410,7 +570,14 @@ async function main() {
   map.on('load', () => {
     mapReady = true;
     if (!hadHash && !hashMovedDuringLoad) {
-      map.fitBounds([[BBOX_WEST, BBOX_SOUTH], [BBOX_EAST, BBOX_NORTH]], { padding: 48, duration: 0 });
+      if (defaultPin) {
+        map.fitBounds([[BBOX_WEST, BBOX_SOUTH], [BBOX_EAST, BBOX_NORTH]], { padding: 48, duration: 0 });
+      } else {
+        // A non-default pin opens on its own extent; the locked BBOX_*
+        // constants describe only the Putrajaya display pin.
+        const bounds = featuresBounds(allFeatures);
+        if (bounds) map.fitBounds(bounds, { padding: 48, duration: 0 });
+      }
       map.jumpTo({ pitch: 50, bearing: -20 });
     }
     applyMode(currentMode);
