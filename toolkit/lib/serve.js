@@ -256,7 +256,8 @@ function latestBuild() {
   return entries.length ? path.join(builds, entries[0].n) : null;
 }
 
-function serve(dirArg, portArg, hostArg, probeArg, jobsArg) {
+function serve(dirArg, portArg, hostArg, probeArg, jobsArg, optsArg) {
+  const opts = optsArg && typeof optsArg === 'object' ? optsArg : {};
   const dir = dirArg || latestBuild();
   if (!dir || !fs.existsSync(dir)) {
     return { ok: false, error: dir ? `directory not found: ${dir}` : 'no directory given and no builds/ found' };
@@ -291,7 +292,7 @@ function serve(dirArg, portArg, hostArg, probeArg, jobsArg) {
 
   // The dev-only job registry (null unless --jobs). It is handed to the /__jobs
   // branch only - the static path→file code below never sees it.
-  const jobs = jobsOn ? createJobManager({ repoRoot: REPO_ROOT }) : null;
+  const jobs = jobsOn ? createJobManager({ repoRoot: REPO_ROOT, sweep: opts.sweep !== false }) : null;
 
   const server = http.createServer((req, res) => {
     // A hostile Host header (`Host: :::`, `Host: [::1`) makes the WHATWG URL

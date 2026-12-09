@@ -477,13 +477,15 @@ function sweepStaleScratch(creationRoot, startedAtMs) {
 // a FIFO queue; the registry is in-memory only (serve restart = nothing to
 // reconcile).
 // ---------------------------------------------------------------------------
-function createJobManager({ spawn = require('node:child_process').spawn, repoRoot } = {}) {
+function createJobManager({ spawn = require('node:child_process').spawn, repoRoot, sweep = true } = {}) {
   if (typeof spawn !== 'function') throw new Error('createJobManager: spawn must be a function');
   if (!repoRoot) throw new Error('createJobManager: repoRoot is required');
   const startedAtMs = Date.now();
   const creationRoot = path.join(repoRoot, 'mods', 'creation');
   const toolkitEntry = path.join(repoRoot, 'toolkit', 'index.js');
-  sweepStaleScratch(creationRoot, startedAtMs);
+  // `sweep:false` is for throwaway managers (serve-contract's jobs-on identity
+  // server): they must never mutate the real creation root they are pointed at.
+  if (sweep) sweepStaleScratch(creationRoot, startedAtMs);
   const jobs = new Map();
   const queue = [];
   let activeJobId = null;

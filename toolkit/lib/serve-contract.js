@@ -107,7 +107,9 @@ function jobsOnListPredicate(r) {
 
 async function startServer(dir, host = '127.0.0.1', jobs = false) {
   const port = await freePort();
-  const started = await serve(dir, String(port), host, undefined, jobs || undefined);
+  // sweep:false: this jobs-on server exists only to prove the list route and
+  // mapping identity - it must never mutate the real mods/creation root (IN-06).
+  const started = await serve(dir, String(port), host, undefined, jobs || undefined, { sweep: false });
   if (!started.ok) return { ok: false, error: started.error, port };
   // serve.js hands back its http.Server on a non-enumerable property so CLI
   // startup JSON is unchanged; fall back to a local re-listen only if absent.
