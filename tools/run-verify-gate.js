@@ -116,6 +116,12 @@ const ROWS = [
   { id: 'check/jobs-selfcheck', kind: 'check', cmd: ['tools/check-jobs.js', '--self-check'], expectJson: (j) => j.ok === true && j.cases.some((c) => c.case === 'validator-accepts-traversal' && c.pass === true) && j.cases.some((c) => c.case === 'guard-ignores-origin' && c.pass === true), timeoutMs: 600000 },
   { id: 'check/handoff', kind: 'check', cmd: ['tools/check-handoff.js'], expectJson: (j) => j.ok === true, timeoutMs: 600000 },
   { id: 'check/handoff-selfcheck', kind: 'check', cmd: ['tools/check-handoff.js', '--self-check'], expectJson: (j) => j.ok === true && j.cases.some((c) => c.case === 'wires-empty' && c.pass === true) && j.cases.some((c) => c.case === 'deployIdentity/stale-hash' && c.pass === true), timeoutMs: 300000 },
+  // Phase 22 (PROOF-03): the one measured browser row for the creation
+  // surfaces. Every liveness marker is named, so a document with ok:false or a
+  // dead probe (nominatimAttempted/interceptionLive false) can never satisfy
+  // the row even if the exit code is 0. The id is creation/browser-smoke (not
+  // check/...): it is the creation-surface group and the --only match string.
+  { id: 'creation/browser-smoke', kind: 'check', cmd: ['tools/check-creation-smoke.js'], expectJson: (j) => j.ok === true && j.markers.createPageLoaded === true && j.markers.createMapPaneHeightPositive === true && j.markers.heightProbeLive === true && j.markers.nominatimAttempted === true && j.markers.createNetworkOnlyNominatim === true && j.markers.interceptionLive === true && j.markers.viewerLoaded === true && j.markers.viewerMapPaneHeightPositive === true && j.markers.viewerCompareOn === true && j.markers.viewerComparePaneHeightPositive === true && j.markers.viewerCompareOff === true, timeoutMs: 300000 },
 ];
 
 // The stable row id: the audit contract and the --only match string. Check
