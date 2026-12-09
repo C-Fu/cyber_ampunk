@@ -42,7 +42,18 @@ const MIRROR_LON = 101.68;
 // exactly once across the three files (the seam URL and the attribution).
 const NOMINATIM_HOST = 'https://nominatim.' + 'openstreetmap.org/';
 const COPYRIGHT_URL = 'https://www.open' + 'streetmap.org/copy' + 'right';
-const CDN_TOKENS = ['cd' + 'n.', 'unp' + 'g', 'jsdel' + 'ivr', 'google' + 'apis', 'demoti' + 'les'];
+const CDN_TOKENS = ['cd' + 'n.', 'unp' + 'kg', 'jsdel' + 'ivr', 'google' + 'apis', 'demoti' + 'les'];
+// Index-aligned with CDN_TOKENS: the real host each token exists to catch.
+// The self-check asserts every sample contains its token, so a dead token
+// (the reviewed 'unp'+'g' = 'unpg') fails even though the generic scheme
+// rule would still flag the URL.
+const CDN_SAMPLES = [
+  'https://cdn.example.invalid/x.js',
+  'https://unpkg.com/three/build/three.module.js',
+  'https://cdn.jsdelivr.net/npm/x@1/x.js',
+  'https://fonts.googleapis.com/css2?family=X',
+  'https://demotiles.maplibre.org/style.json',
+];
 const KEY_TOKENS = ['ke' + 'y=', 'api' + 'key', 'access' + 'token'];
 const ELEVATION_TOKENS = ['cont' + 'our', 'raster' + '-dem', 'terr' + 'ain'];
 const DOM_SINK_TOKENS = ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write'];
@@ -83,10 +94,10 @@ function scanCreateText(text) {
     if (lower.includes(tok)) violations.push(`elevation token (${tok})`);
   }
   const stripped = text.split(NOMINATIM_HOST).join('').split(COPYRIGHT_URL).join('');
-  if (/https?:\/\//.test(stripped)) violations.push('external URL outside the allowlist');
+  if (/https?:\/\//i.test(stripped)) violations.push('external URL outside the allowlist');
   if (/\bwss?:\/\//i.test(stripped)) violations.push('websocket URL scheme outside the allowlist');
-  if (/(?:src|href)\s*=\s*['"]\/\//i.test(stripped) || /(?:src|href)\s*=\s*\/\//i.test(stripped)) {
-    violations.push('protocol-relative URL in src/href attribute');
+  if (/(?:url\(\s*['"]?|(?:src|href)\s*=\s*['"]?)\/\//i.test(stripped)) {
+    violations.push('protocol-relative URL in src/href attribute or CSS url()');
   }
   if (/['"`]\/\//.test(stripped)) violations.push('protocol-relative URL literal');
   if (/\bWebSocket\s*\(/.test(text) || /\bXMLHttpRequest\b/.test(text)) {
@@ -111,7 +122,7 @@ function allowlistViolations(htmlText, jsText, cssText) {
   if (nominatimCount !== 1) {
     violations.push(`Nominatim host must occur exactly once across create files (got ${nominatimCount})`);
   }
-  if (/https?:\/\//.test(htmlText)) {
+  if (/https?:\/\//i.test(htmlText)) {
     violations.push('create.html must carry no external URL of its own');
   }
   return violations;
@@ -497,9 +508,13 @@ async function main() {
       const cleanViolations = scanCreateText(cleanFixture);
       expect(cleanViolations.length === 0, 'network-allowlist-self-check',
         `clean scan fixture must pass (got: ${cleanViolations.join('; ')})`);
-      const cdnFixture = `const s = 'https://${CDN_TOKENS[0]}example.invalid/x.js';`;
-      expect(scanCreateText(cdnFixture).length > 0, 'network-allowlist-self-check',
-        'CDN-URL injection fixture must be detected by the token scan');
+      CDN_TOKENS.forEach((token, i) => {
+        const sample = CDN_SAMPLES[i];
+        expect(Boolean(sample) && sample.toLowerCase().includes(token), 'network-allowlist-self-check',
+          `CDN token ${token} must match its host sample ${sample} (dead token)`);
+        expect(scanCreateText(`const s = '${sample}';`).length > 0, 'network-allowlist-self-check',
+          `CDN host sample ${sample} must be flagged by the scan`);
+      });
       const keyFixture = `const s = 'https://tiles.example.invalid/?${KEY_TOKENS[0]}SECRET';`;
       expect(scanCreateText(keyFixture).length > 0, 'network-allowlist-self-check',
         'key-token injection fixture must be detected by the token scan');
@@ -509,6 +524,12 @@ async function main() {
       const protoRelFixture = '<script src="//evil.example.invalid/x.js"></script>';
       expect(scanCreateText(protoRelFixture).length > 0, 'network-allowlist-self-check',
         'protocol-relative script-src fixture must be detected by the token scan');
+      const upperSchemeFixture = "const s = 'HTTPS://example.invalid/x.js';";
+      expect(scanCreateText(upperSchemeFixture).length > 0, 'network-allowlist-self-check',
+        'uppercase-scheme fixture must be detected by scheme accounting');
+      const cssUrlFixture = 'body { background: url(//evil.example.invalid/x.png); }';
+      expect(scanCreateText(cssUrlFixture).length > 0, 'network-allowlist-self-check',
+        'CSS url(//host) fixture must be detected as protocol-relative');
       const sinkFixture = 'el.' + DOM_SINK_TOKENS[0] + ' = value;';
       expect(scanCreateText(sinkFixture).length > 0, 'network-allowlist-self-check',
         'DOM-sink fixture must be detected by the token scan');
@@ -566,6 +587,10 @@ async function main() {
           {
             name: 'no-wrap wrapLon',
             impl: { ...baseImpl, wrapLon: (lon) => lon },
+          },
+          {
+            name: 'unclamped displayBbox',
+            impl: { ...baseImpl, displayBbox: (b) => ({ ...b }) },
           },
           {
             name: 'metresPerDegree perturbed by 1e-8 relative',
