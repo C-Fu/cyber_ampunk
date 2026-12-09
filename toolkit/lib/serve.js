@@ -233,6 +233,78 @@ const VIEWER_MOUNTS = [
   ['/__creation/', path.join(REPO_ROOT, 'mods', 'creation', 'extract')],
 ];
 
+// ---------------------------------------------------------------------------
+// GET /__creation/index.json (Phase 21): the viewer picker's data - the
+// Putrajaya active pin plus every creation pin. Entry names are validated by
+// the pin grammar and resolved as DIRECT children of their extract root; only
+// manifest counts/timestamps are echoed (T-21-07). A missing root is an empty
+// list, never an error.
+// ---------------------------------------------------------------------------
+const INDEX_PIN_RE = /^[\w.-]+$/;
+
+function pinNameOk(name) {
+  return typeof name === 'string' && INDEX_PIN_RE.test(name) && !name.includes('..') && name !== '.';
+}
+
+function readJsonOrNull(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+}
+
+function indexCounts(manifest) {
+  const c = manifest && manifest.counts && typeof manifest.counts === 'object' ? manifest.counts : null;
+  if (!c) return null;
+  const pick = (v) => (Number.isFinite(v) ? v : null);
+  return { buildings: pick(c.buildings), roads: pick(c.roads), water: pick(c.water) };
+}
+
+function indexCreatedAt(manifest) {
+  return manifest && typeof manifest.fetchedAt === 'string' ? manifest.fetchedAt : null;
+}
+
+// Pure ordering: Putrajaya first, then createdAt descending (null last), then
+// name ascending (the UI-SPEC list order).
+function compareIndexPins(a, b) {
+  const rank = (e) => (e && e.root === 'putrajaya' ? 0 : 1);
+  if (rank(a) !== rank(b)) return rank(a) - rank(b);
+  const ca = a && typeof a.createdAt === 'string' ? a.createdAt : null;
+  const cb = b && typeof b.createdAt === 'string' ? b.createdAt : null;
+  if (ca !== cb) {
+    if (ca === null) return 1;
+    if (cb === null) return -1;
+    return ca < cb ? 1 : -1;
+  }
+  const na = a && typeof a.name === 'string' ? a.name : '';
+  const nb = b && typeof b.name === 'string' ? b.name : '';
+  return na < nb ? -1 : na > nb ? 1 : 0;
+}
+
+function orderIndexPins(pins) {
+  return [...(Array.isArray(pins) ? pins : [])].sort(compareIndexPins);
+}
+
+function creationIndex() {
+  const putrajayaExtract = path.join(REPO_ROOT, 'mods', 'putrajaya_test', 'extract');
+  const creationExtract = path.join(REPO_ROOT, 'mods', 'creation', 'extract');
+  const pointer = readJsonOrNull(path.join(putrajayaExtract, 'active.json'));
+  const activePin = pointer && pinNameOk(pointer.pin) ? pointer.pin : null;
+  const pins = [];
+  if (activePin) {
+    const manifest = readJsonOrNull(path.join(putrajayaExtract, activePin, 'manifest.json'));
+    pins.push({ name: activePin, root: 'putrajaya', createdAt: indexCreatedAt(manifest), counts: indexCounts(manifest) });
+  }
+  let entries = [];
+  try { entries = fs.readdirSync(creationExtract, { withFileTypes: true }); } catch { entries = []; }
+  for (const e of entries) {
+    // Direct child directories only (a symlink is not isDirectory), grammar-validated.
+    if (!e.isDirectory() || !pinNameOk(e.name)) continue;
+    const dir = path.join(creationExtract, e.name);
+    if (!fs.existsSync(path.join(dir, 'manifest.json')) || !fs.existsSync(path.join(dir, 'features.geojson'))) continue;
+    const manifest = readJsonOrNull(path.join(dir, 'manifest.json'));
+    pins.push({ name: e.name, root: 'creation', createdAt: indexCreatedAt(manifest), counts: indexCounts(manifest) });
+  }
+  return { ok: true, active: activePin ? { pin: activePin } : null, pins: orderIndexPins(pins) };
+}
+
 const { WORLDS_SET } = require('./worlds.js');
 const { createJobManager } = require('./jobs.js');
 
@@ -334,6 +406,16 @@ function serve(dirArg, portArg, hostArg, probeArg, jobsArg, optsArg) {
     // extension test below is what decides "this request is a document".
     const dirSpelling = p === '/' || p.endsWith('/');
     if (dirSpelling) p += 'index.html';
+
+    // Picker index (Phase 21): intercepted BEFORE the viewer mounts - the
+    // /__creation/ mount allowlist serves only active.json and
+    // <pin>/features.geojson, so it would 404 this path otherwise. Read-only,
+    // no-store, never CORS; works with or without --jobs.
+    if (p === '/__creation/index.json') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(creationIndex()));
+      return;
+    }
 
     // Viewer mounts (VIEW-05): two immutable static prefixes resolved
     // per-request from the normalized path. No pin state is kept here; the
@@ -482,4 +564,4 @@ function serve(dirArg, portArg, hostArg, probeArg, jobsArg, optsArg) {
   });
 }
 
-module.exports = { serve, latestBuild, isDocumentPath };
+module.exports = { serve, latestBuild, isDocumentPath, creationIndex, orderIndexPins, compareIndexPins };

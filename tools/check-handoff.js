@@ -33,20 +33,26 @@
 //                      the job's own world (metro pristine, ampang overlay, the
 //                      world just written) and refuses a second deploy, a deploy
 //                      while another job runs, a non-empty body and an unknown id.
+//   creationIndex    - (21-03) GET /__creation/index.json with --jobs OFF: the
+//                      Putrajaya active pin first, creation pins newest-first,
+//                      a hostile $ name never listed, counts numbers-or-null,
+//                      JSON + no-store, and the /__creation/ mount allowlist
+//                      unchanged. Synthetic pin dirs are removed in a finally.
 // Usage: node tools/check-handoff.js [--self-check]
 //   --self-check feeds captured fixtures (in memory, no generation) to the SAME
 //   predicates the run sections use: wiresProblems (control clean; five
 //   mutations - road-moved, wires-empty, wire-y, sidecar-count, png-hash - each
-//   caught), treeProblems (control clean; a mutated metro hash caught) and
-//   buildCensus (control clean; a +1 default bucket caught by the expected-value
-//   comparator). A predicate that always returned [] would fail every mutation.
+//   caught), treeProblems (control clean; a mutated metro hash caught),
+//   buildCensus (control clean; a +1 default bucket caught) and the picker
+//   comparator (control ordered; a shuffled list caught). A predicate that
+//   always returned [] would fail every mutation.
 // Exit codes: 0 pass, 1 a check failed, 2 harness error.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const cp = require('node:child_process');
 const http = require('node:http');
-const { serve } = require('../toolkit/lib/serve.js');
+const { serve, orderIndexPins, compareIndexPins } = require('../toolkit/lib/serve.js');
 const { freePort } = require('../toolkit/lib/serve-contract.js');
 const { buildCensus } = require('../toolkit/lib/jobs.js');
 
@@ -383,6 +389,40 @@ function selfCheckSection() {
     observed: mutatedProblems.length > 0 ? `caught: ${mutatedProblems[0]}` : 'not caught',
     pass: censusMutated.census.fallbackPct !== censusControl.census.fallbackPct && mutatedProblems.length > 0,
   });
+
+  // indexOrder: the pure picker sorter/comparator. The control must return
+  // putrajaya-first then createdAt desc (name asc tiebreak); a shuffled list
+  // must fail the adjacent-pair comparator.
+  const indexFixture = () => [
+    { name: 'zeta', root: 'creation', createdAt: null },
+    { name: 'alpha', root: 'creation', createdAt: '2099-01-01T00:00:00Z' },
+    { name: 'active-pin', root: 'putrajaya', createdAt: '2026-12-06T15:04:00.949Z' },
+    { name: 'bravo', root: 'creation', createdAt: '2099-01-02T00:00:00Z' },
+  ];
+  const orderProblems = (pins) => {
+    const problems = [];
+    for (let i = 1; i < pins.length; i++) {
+      if (compareIndexPins(pins[i - 1], pins[i]) > 0) problems.push(`out of order: ${pins[i - 1].name} before ${pins[i].name}`);
+    }
+    return problems;
+  };
+  const ordered = orderIndexPins(indexFixture());
+  const expectedOrder = ['active-pin', 'bravo', 'alpha', 'zeta'];
+  const orderedProblems = orderProblems(ordered);
+  const orderControlOk = ordered.map((p) => p.name).join(',') === expectedOrder.join(',') && orderedProblems.length === 0;
+  cases.push({
+    case: 'indexOrder/control',
+    expected: 'pass',
+    observed: orderControlOk ? 'clean' : `flagged: ${ordered.map((p) => p.name).join(',')} ${orderedProblems[0] || ''}`,
+    pass: orderControlOk,
+  });
+  const shuffledProblems = orderProblems(indexFixture());
+  cases.push({
+    case: 'indexOrder/shuffled',
+    expected: 'caught',
+    observed: shuffledProblems.length ? `caught: ${shuffledProblems[0]}` : 'not caught',
+    pass: shuffledProblems.length > 0,
+  });
   const ok = cases.every((c) => c.pass);
   const failed = cases.filter((c) => !c.pass).map((c) => ({ check: 'selfCheck', message: `${c.case} (expected ${c.expected}): ${c.observed}` }));
   console.log(JSON.stringify({ ok, verdict: ok ? 'PASS' : 'FAIL', mode: 'self-check', cases, failures: failed, durationMs: Date.now() - START_MS }));
@@ -636,6 +676,61 @@ async function censusAndDeploySection() {
   }
 }
 
+// ---- section: the creation index -----------------------------------------
+async function creationIndexSection() {
+  const creationExtract = path.join(REPO, 'mods', 'creation', 'extract');
+  const putrajayaExtract = path.join(REPO, 'mods', 'putrajaya_test', 'extract');
+  const activePin = readJson(path.join(putrajayaExtract, 'active.json')).pin;
+  const pinA = '2099-01-01T000000Z__test-a';
+  const pinB = '2099-01-02T000000Z__test-b';
+  const hostile = 'bad$pin';
+  const synthetic = [pinA, pinB, hostile];
+  const writePin = (name, fetchedAt) => {
+    const dir = path.join(creationExtract, name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ fetchedAt, counts: { buildings: 2, roads: 1, water: 0 } }) + '\n');
+    fs.writeFileSync(path.join(dir, 'features.geojson'), JSON.stringify({ type: 'FeatureCollection', features: [] }) + '\n');
+  };
+  writePin(pinA, '2099-01-01T00:00:00.000Z');
+  writePin(pinB, '2099-01-02T00:00:00.000Z');
+  writePin(hostile, '2099-01-03T00:00:00.000Z'); // fails the pin grammar: must never be listed
+
+  const srv = await startServe({ jobs: false });
+  try {
+    const r = await request(srv.port, 'GET', '/__creation/index.json');
+    let body = null;
+    try { body = JSON.parse(r.body); } catch { body = null; }
+    expect(r.status === 200, 'creationIndex', `GET /__creation/index.json → ${r.status}`);
+    expect(!!body && body.ok === true, 'creationIndex', `index ok ${body && body.ok}`);
+    expect(!!body && !!body.active && body.active.pin === activePin, 'creationIndex', `active.pin ${body && body.active && body.active.pin} != ${activePin}`);
+    expect(!!body && Array.isArray(body.pins) && body.pins.length > 0 && body.pins[0].name === activePin && body.pins[0].root === 'putrajaya',
+      'creationIndex', `pins[0] ${body && body.pins && JSON.stringify(body.pins[0])} (expected the Putrajaya active pin)`);
+    const names = body && Array.isArray(body.pins) ? body.pins.map((p) => p.name) : [];
+    const ia = names.indexOf(pinA);
+    const ib = names.indexOf(pinB);
+    expect(ia >= 0 && ib >= 0 && ib < ia, 'creationIndex', `creation order: ${pinB} at ${ib} must precede ${pinA} at ${ia}`);
+    expect(!names.includes(hostile), 'creationIndex', `hostile pin ${hostile} was listed`);
+    for (const p of (body && body.pins) || []) {
+      expect(p.root === 'putrajaya' || p.root === 'creation', 'creationIndex', `entry root ${JSON.stringify(p.root)}`);
+      const c = p.counts;
+      expect(c === null || (typeof c === 'object' && ['buildings', 'roads', 'water'].every((k) => c[k] === null || typeof c[k] === 'number')),
+        'creationIndex', `entry counts ${JSON.stringify(c)} (numbers or null)`);
+    }
+    expect(String(r.headers['content-type'] || '').startsWith('application/json'), 'creationIndex', `content-type ${r.headers['content-type']}`);
+    expect(r.headers['cache-control'] === 'no-store', 'creationIndex', `cache-control ${r.headers['cache-control']}`);
+
+    // The existing mount allowlist is unchanged: a pin's features serve, its
+    // manifest does not.
+    const features = await request(srv.port, 'GET', `/__creation/${pinA}/features.geojson`);
+    expect(features.status === 200, 'creationIndex', `/__creation/${pinA}/features.geojson → ${features.status} (mount changed?)`);
+    const manifest = await request(srv.port, 'GET', `/__creation/${pinA}/manifest.json`);
+    expect(manifest.status === 404, 'creationIndex', `/__creation/${pinA}/manifest.json → ${manifest.status} (allowlist changed?)`);
+  } finally {
+    await srv.close();
+    for (const n of synthetic) fs.rmSync(path.join(creationExtract, n), { recursive: true, force: true });
+  }
+}
+
 // Run one section, recording it even when it throws, and mark it in `checks`.
 async function runSection(name, fn) {
   const before = failures.length;
@@ -656,6 +751,7 @@ async function main() {
     await runSection('wiresVisualOnly', () => wiresVisualOnlySection(scratch));
     await runSection('deployFromWorld', () => deployFromWorldSection(scratch));
     await runSection('censusAndDeploy', () => censusAndDeploySection());
+    await runSection('creationIndex', () => creationIndexSection());
   } finally {
     if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
   }
