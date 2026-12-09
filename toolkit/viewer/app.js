@@ -355,73 +355,32 @@ if (pinListEl) {
 }
 if (pinRetryEl) pinRetryEl.addEventListener('click', () => { loadIndex(); });
 
-async function main() {
-  // WebGL2 gate: never construct a Map when WebGL2 is unavailable.
-  let gl = null;
-  try {
-    gl = document.createElement('canvas').getContext('webgl2');
-  } catch {
-    gl = null;
-  }
-  if (!gl) {
-    showOverlay('WebGL is unavailable', 'Open this viewer in a WebGL2-capable browser with hardware acceleration enabled, then reload.');
-    return;
-  }
+// --- Phase 21 plan 05: compare view -----------------------------------------
+// The viewer cannot import the CommonJS projection module, so the metre math
+// is mirrored here; tools/check-viewer.js asserts it numerically against
+// toolkit/lib/geo/project.js at the pinned latitude (relative 1e-9).
+const EARTH_R = 6371008.8;
 
-  let active;
-  try {
-    const activeRes = await fetch(ACTIVE_URL);
-    if (!activeRes.ok) throw new Error(`pin pointer HTTP ${activeRes.status}`);
-    active = await activeRes.json();
-  } catch {
-    showOverlay('No pinned extract found', `The viewer could not load the pin pointer at ${ACTIVE_URL}. Run the bake verb to create a pin, then reload.`);
-    return;
-  }
+function metresPerDegree(lat0) {
+  const lat = EARTH_R * Math.PI / 180;
+  return { lat, lon: lat * Math.cos(lat0 * Math.PI / 180) };
+}
 
-  const activePin = active && typeof active.pin === 'string' ? active.pin : '';
-  // Pin source: the URL pin when present, else the active pointer. Both pass
-  // the same grammar; the pointer is only ever read (T-21-09).
-  const pin = pinParam !== null ? pinParam : activePin;
-  if (pinParam !== null && !validPin(pinParam)) {
-    showOverlay('No pinned extract found', `The pin name in the URL is not valid: ${pinParam}.`);
-    return;
-  }
-  if (!validPin(activePin)) {
-    showOverlay('No pinned extract found', `The viewer could not load the pin pointer at ${ACTIVE_URL}. Run the bake verb to create a pin, then reload.`);
-    return;
-  }
-  FEATURES_URL = `/__extract/${pin}/features.geojson`;
-  // root=creation swaps only the mount prefix; the /${pin}/features.geojson
-  // suffix is identical by construction and the pointer fetch above stays
-  // first (the pointer is read, never written).
-  if (rootParam === 'creation') FEATURES_URL = FEATURES_URL.replace('/__extract/', '/__creation/');
+// Union bbox width x height in km^2 at the bbox centre latitude. A "bbox
+// span" has no single delta, an area does, so the table compares areas.
+function bboxAreaKm2(features) {
+  const bounds = featuresBounds(features);
+  if (!bounds) return null;
+  const [[west, south], [east, north]] = bounds;
+  const m = metresPerDegree((south + north) / 2);
+  return ((east - west) * m.lon * (north - south) * m.lat) / 1e6;
+}
 
-  let data;
-  try {
-    const featuresRes = await fetch(FEATURES_URL);
-    if (!featuresRes.ok) throw new Error(`features HTTP ${featuresRes.status}`);
-    data = await featuresRes.json();
-  } catch {
-    showOverlay('Extract data could not be read', `The active pin's features.geojson is missing or malformed at ${FEATURES_URL}. Re-bake the pin, then reload.`);
-    return;
-  }
-
-  // A valid-JSON but shape-malformed payload (missing or non-array
-  // features) is an unreadable extract, not an empty pin (WR-03).
-  if (!data || !Array.isArray(data.features)) {
-    showOverlay('Extract data could not be read', `The active pin's features.geojson is missing or malformed at ${FEATURES_URL}. Re-bake the pin, then reload.`);
-    return;
-  }
-
-  // The picker loads alongside the map and never blocks it: a failed index
-  // only shows #pin-error and the viewer keeps working on the current pin.
-  loadIndex();
-
-  // Split once by frozen kind; tag each road with its display width metres
-  // (class stays verbatim, _w is a viewer-only display property).
+// One by-kind split for every feature collection (selected and reference);
+// road widths are tagged here so both maps share the same display rule.
+function splitByKind(features) {
   const byKind = { building: [], road: [], water: [] };
-  const allFeatures = data.features;
-  for (const f of allFeatures) {
+  for (const f of features || []) {
     const kind = f && f.properties ? f.properties.kind : undefined;
     if (Object.prototype.hasOwnProperty.call(byKind, kind)) byKind[kind].push(f);
   }
@@ -432,32 +391,15 @@ async function main() {
       : WIDTH_TABLE_VIEWER.minor;
     f.properties._w = entry.width;
   }
+  return byKind;
+}
 
-  // Runtime legend counts and the honesty caption, from the fetched features.
-  const sourceCounts = { measured: 0, levels: 0, default: 0 };
-  for (const f of byKind.building) sourceCounts[sourceBucket(f.properties)] += 1;
-  const roadCounts = { expressway: 0, arterial: 0, collector: 0, service: 0 };
-  for (const f of byKind.road) {
-    const family = roadFamily(f.properties.class);
-    if (family) roadCounts[family] += 1;
-  }
-  const setCount = (id, value) => {
-    const el = document.getElementById(id);
-    if (el) el.textContent = value;
-  };
-  setCount('count-measured', `(${sourceCounts.measured})`);
-  setCount('count-levels', `(${sourceCounts.levels})`);
-  setCount('count-default', `(${sourceCounts.default})`);
-  setCount('count-road-expressway', `(${roadCounts.expressway})`);
-  setCount('count-road-arterial', `(${roadCounts.arterial})`);
-  setCount('count-road-collector', `(${roadCounts.collector})`);
-  setCount('count-road-service', `(${roadCounts.service})`);
-  if (honestyEl) {
-    honestyEl.textContent = `${honestyPct(sourceCounts.default, byKind.building.length).toFixed(1)}% of buildings in this pin use the 5 m default — the skyline is mostly assumed, not measured.`;
-  }
-
+// The single inline style for both maps. It reads the live currentMode /
+// currentLabels variables so a second Map is born in the same display state
+// as the first.
+function buildStyle(byKind) {
   const roadFilter = ['in', ['get', 'class'], ['literal', DRIVABLE]];
-  const style = {
+  return {
     version: 8,
     glyphs: 'glyphs/{fontstack}/{range}.pbf',
     sources: {
@@ -515,6 +457,308 @@ async function main() {
       },
     ],
   };
+}
+
+const compareToggleEl = document.getElementById('compare-toggle');
+const syncToggleEl = document.getElementById('sync-toggle');
+const compareTableEl = document.getElementById('compare-table');
+const compareNoteEl = document.getElementById('compare-note');
+const mapPaneBEl = document.getElementById('map-pane-b');
+const captionAEl = document.getElementById('map-caption-a');
+const captionBEl = document.getElementById('map-caption-b');
+const compareErrorEl = document.getElementById('compare-error');
+const compareErrorBodyEl = document.getElementById('compare-error-body');
+const compareRows = compareTableEl ? [...compareTableEl.querySelectorAll('tbody tr')] : [];
+let compareMap = null;
+let putrajayaPin = null;
+let selectedByKind = null;
+let selectedFeatures = null;
+let syncing = false;
+let syncHandlers = null;
+// The reference features are fetched once on the first compare enable and
+// cached for the page; a failure is cached too, so stale numbers can never
+// be shown after a failed load.
+const reference = { pin: null, url: null, features: null, failed: false };
+
+function setCaption(el, prefix, pin) {
+  if (!el) return;
+  el.textContent = prefix;
+  const pinSpan = document.createElement('span');
+  pinSpan.className = 'caption-pin';
+  pinSpan.textContent = pin || 'not reported';
+  el.appendChild(pinSpan);
+}
+
+function writeCell(cell, text, sign) {
+  if (!cell) return;
+  cell.textContent = text;
+  if (sign) cell.dataset.sign = sign;
+  else cell.removeAttribute('data-sign');
+}
+
+function signedCount(n) {
+  if (n === 0) return { text: '0', sign: 'zero' };
+  return n > 0 ? { text: `+${n}`, sign: 'pos' } : { text: `−${-n}`, sign: 'neg' };
+}
+
+function signedArea(n) {
+  const rounded = Math.round(n * 10) / 10;
+  if (rounded === 0) return { text: '0', sign: 'zero' };
+  return rounded > 0
+    ? { text: `+${rounded.toFixed(1)}`, sign: 'pos' }
+    : { text: `−${(-rounded).toFixed(1)}`, sign: 'neg' };
+}
+
+function isReferenceSelected() {
+  const selectedPin = pinParam !== null ? pinParam : putrajayaPin;
+  return rootParam === 'extract' && selectedPin === putrajayaPin;
+}
+
+function renderCompare() {
+  if (!compareTableEl) return;
+  const selectedPin = pinParam !== null ? pinParam : putrajayaPin;
+  setCaption(captionAEl, 'Selected · ', selectedPin);
+  setCaption(captionBEl, 'Reference · ', putrajayaPin);
+  if (compareNoteEl) {
+    compareNoteEl.hidden = true;
+    compareNoteEl.textContent = '';
+  }
+  const sel = selectedByKind || { building: [], road: [], water: [] };
+  if (reference.failed) {
+    const selValues = [sel.building.length, sel.road.length, sel.water.length, bboxAreaKm2(selectedFeatures || [])];
+    compareRows.forEach((row, i) => {
+      const cells = row.children;
+      const v = selValues[i];
+      writeCell(cells[1], v === null ? 'not reported' : (i === 3 ? `${v.toFixed(1)} km²` : String(v)));
+      writeCell(cells[2], 'not reported');
+      writeCell(cells[3], 'not reported');
+    });
+    if (compareErrorEl) compareErrorEl.hidden = false;
+    if (compareErrorBodyEl) compareErrorBodyEl.textContent = `The pinned Putrajaya extract is missing or malformed at ${reference.url}.`;
+    if (compareNoteEl) {
+      compareNoteEl.textContent = 'Reference extract could not be loaded.';
+      compareNoteEl.hidden = false;
+    }
+    return;
+  }
+  if (compareErrorEl) compareErrorEl.hidden = true;
+  const ref = splitByKind(reference.features || []);
+  const selValues = [sel.building.length, sel.road.length, sel.water.length, bboxAreaKm2(selectedFeatures || [])];
+  const refValues = [ref.building.length, ref.road.length, ref.water.length, bboxAreaKm2(reference.features || [])];
+  compareRows.forEach((row, i) => {
+    const cells = row.children;
+    const area = i === 3;
+    const s = selValues[i];
+    const r = refValues[i];
+    writeCell(cells[1], s === null ? 'not reported' : (area ? `${s.toFixed(1)} km²` : String(s)));
+    writeCell(cells[2], r === null ? 'not reported' : (area ? `${r.toFixed(1)} km²` : String(r)));
+    if (s === null || r === null) {
+      writeCell(cells[3], 'not reported');
+    } else {
+      const delta = area ? signedArea(s - r) : signedCount(s - r);
+      writeCell(cells[3], delta.text, delta.sign);
+    }
+  });
+  if (compareNoteEl && isReferenceSelected()) {
+    compareNoteEl.textContent = 'Selected map is the reference.';
+    compareNoteEl.hidden = false;
+  }
+}
+
+async function loadReference() {
+  if (reference.pin !== null) return;
+  reference.pin = putrajayaPin;
+  const refUrl = `/__extract/${putrajayaPin}/features.geojson`;
+  reference.url = refUrl;
+  try {
+    const res = await fetch(refUrl);
+    if (!res.ok) throw new Error(`reference HTTP ${res.status}`);
+    const data = await res.json();
+    if (!data || !Array.isArray(data.features)) throw new Error('reference features malformed');
+    reference.features = data.features;
+  } catch {
+    reference.features = null;
+    reference.failed = true;
+  }
+}
+
+// Re-entrancy guard: a jumpTo on the peer fires its own move event, which
+// must not mirror back. moveend remains the documented fallback if a browser
+// shows jitter with move.
+const syncHandler = (from, to) => () => {
+  if (syncing) return;
+  syncing = true;
+  try {
+    to.jumpTo({ center: from.getCenter(), zoom: from.getZoom(), bearing: from.getBearing(), pitch: from.getPitch() });
+  } finally {
+    syncing = false;
+  }
+};
+
+function stopSync() {
+  if (!syncHandlers) return;
+  for (const [target, handler] of syncHandlers) target.off('move', handler);
+  syncHandlers = null;
+}
+
+function applySync() {
+  stopSync();
+  if (!syncToggleEl || !syncToggleEl.checked || !compareMap || !map) return;
+  const handlers = [
+    [map, syncHandler(map, compareMap)],
+    [compareMap, syncHandler(compareMap, map)],
+  ];
+  for (const [target, handler] of handlers) target.on('move', handler);
+  syncHandlers = handlers;
+}
+
+async function setCompare(on) {
+  if (!map) return;
+  document.body.classList.toggle('compare', on);
+  if (mapPaneBEl) mapPaneBEl.hidden = !on;
+  if (compareTableEl) compareTableEl.hidden = !on;
+  if (captionAEl) captionAEl.hidden = !on;
+  if (captionBEl) captionBEl.hidden = !on;
+  if (syncToggleEl) {
+    syncToggleEl.disabled = !on;
+    if (!on) syncToggleEl.checked = false;
+  }
+  if (!on) {
+    stopSync();
+    if (compareMap) {
+      compareMap.remove();
+      compareMap = null;
+    }
+    if (compareErrorEl) compareErrorEl.hidden = true;
+    if (compareNoteEl) compareNoteEl.hidden = true;
+    requestAnimationFrame(() => { map.resize(); });
+    return;
+  }
+  await loadReference();
+  // The toggle may have been unchecked while the reference was in flight.
+  if (!document.body.classList.contains('compare')) return;
+  if (!reference.failed) {
+    const refByKind = splitByKind(reference.features);
+    if (!compareMap) {
+      compareMap = new Map({
+        container: 'map-compare',
+        style: buildStyle(refByKind),
+        center: map.getCenter(),
+        zoom: map.getZoom(),
+        attributionControl: false,
+        maplibreLogo: false,
+      });
+    }
+  }
+  renderCompare();
+  applySync();
+  requestAnimationFrame(() => {
+    map.resize();
+    if (compareMap) compareMap.resize();
+  });
+}
+
+if (compareToggleEl) {
+  compareToggleEl.addEventListener('change', () => { setCompare(compareToggleEl.checked); });
+}
+if (syncToggleEl) {
+  syncToggleEl.addEventListener('change', applySync);
+}
+
+async function main() {
+  // WebGL2 gate: never construct a Map when WebGL2 is unavailable.
+  let gl = null;
+  try {
+    gl = document.createElement('canvas').getContext('webgl2');
+  } catch {
+    gl = null;
+  }
+  if (!gl) {
+    showOverlay('WebGL is unavailable', 'Open this viewer in a WebGL2-capable browser with hardware acceleration enabled, then reload.');
+    return;
+  }
+
+  let active;
+  try {
+    const activeRes = await fetch(ACTIVE_URL);
+    if (!activeRes.ok) throw new Error(`pin pointer HTTP ${activeRes.status}`);
+    active = await activeRes.json();
+  } catch {
+    showOverlay('No pinned extract found', `The viewer could not load the pin pointer at ${ACTIVE_URL}. Run the bake verb to create a pin, then reload.`);
+    return;
+  }
+
+  const activePin = active && typeof active.pin === 'string' ? active.pin : '';
+  // Pin source: the URL pin when present, else the active pointer. Both pass
+  // the same grammar; the pointer is only ever read (T-21-09).
+  const pin = pinParam !== null ? pinParam : activePin;
+  if (pinParam !== null && !validPin(pinParam)) {
+    showOverlay('No pinned extract found', `The pin name in the URL is not valid: ${pinParam}.`);
+    return;
+  }
+  if (!validPin(activePin)) {
+    showOverlay('No pinned extract found', `The viewer could not load the pin pointer at ${ACTIVE_URL}. Run the bake verb to create a pin, then reload.`);
+    return;
+  }
+  putrajayaPin = activePin;
+  FEATURES_URL = `/__extract/${pin}/features.geojson`;
+  // root=creation swaps only the mount prefix; the /${pin}/features.geojson
+  // suffix is identical by construction and the pointer fetch above stays
+  // first (the pointer is read, never written).
+  if (rootParam === 'creation') FEATURES_URL = FEATURES_URL.replace('/__extract/', '/__creation/');
+
+  let data;
+  try {
+    const featuresRes = await fetch(FEATURES_URL);
+    if (!featuresRes.ok) throw new Error(`features HTTP ${featuresRes.status}`);
+    data = await featuresRes.json();
+  } catch {
+    showOverlay('Extract data could not be read', `The active pin's features.geojson is missing or malformed at ${FEATURES_URL}. Re-bake the pin, then reload.`);
+    return;
+  }
+
+  // A valid-JSON but shape-malformed payload (missing or non-array
+  // features) is an unreadable extract, not an empty pin (WR-03).
+  if (!data || !Array.isArray(data.features)) {
+    showOverlay('Extract data could not be read', `The active pin's features.geojson is missing or malformed at ${FEATURES_URL}. Re-bake the pin, then reload.`);
+    return;
+  }
+
+  // The picker loads alongside the map and never blocks it: a failed index
+  // only shows #pin-error and the viewer keeps working on the current pin.
+  loadIndex();
+
+  // Split once by frozen kind; tag each road with its display width metres
+  // (class stays verbatim, _w is a viewer-only display property).
+  const byKind = splitByKind(data.features);
+  const allFeatures = data.features;
+  selectedByKind = byKind;
+  selectedFeatures = allFeatures;
+
+  // Runtime legend counts and the honesty caption, from the fetched features.
+  const sourceCounts = { measured: 0, levels: 0, default: 0 };
+  for (const f of byKind.building) sourceCounts[sourceBucket(f.properties)] += 1;
+  const roadCounts = { expressway: 0, arterial: 0, collector: 0, service: 0 };
+  for (const f of byKind.road) {
+    const family = roadFamily(f.properties.class);
+    if (family) roadCounts[family] += 1;
+  }
+  const setCount = (id, value) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = value;
+  };
+  setCount('count-measured', `(${sourceCounts.measured})`);
+  setCount('count-levels', `(${sourceCounts.levels})`);
+  setCount('count-default', `(${sourceCounts.default})`);
+  setCount('count-road-expressway', `(${roadCounts.expressway})`);
+  setCount('count-road-arterial', `(${roadCounts.arterial})`);
+  setCount('count-road-collector', `(${roadCounts.collector})`);
+  setCount('count-road-service', `(${roadCounts.service})`);
+  if (honestyEl) {
+    honestyEl.textContent = `${honestyPct(sourceCounts.default, byKind.building.length).toFixed(1)}% of buildings in this pin use the 5 m default — the skyline is mostly assumed, not measured.`;
+  }
+
+  const style = buildStyle(byKind);
 
   // Capture valid-camera-hash presence before construction: with hash:true
   // the library writes the constructor camera into the URL before the load

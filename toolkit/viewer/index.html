@@ -16,6 +16,23 @@
     line-height: 1.5;
   }
   #map { position: absolute; inset: 0; }
+  #map-pair { position: absolute; inset: 0; }
+  .map-pane { position: relative; min-width: 0; }
+  #map-compare { position: absolute; inset: 0; }
+  .map-caption {
+    position: absolute;
+    left: 16px;
+    bottom: 16px;
+    padding: 4px 8px;
+    background: #0F172A;
+    border: 1px solid #1E293B;
+    font-size: 12px;
+    color: #94A3B8;
+    margin: 0;
+    z-index: 1;
+  }
+  .caption-pin { color: #E2E8F0; }
+  .map-pane .overlay { width: calc(100% - 32px); padding: 16px; }
   .panel {
     position: absolute;
     top: 16px;
@@ -103,6 +120,70 @@
     outline: #38BDF8 2px solid;
     outline-offset: 2px;
   }
+  #compare-section { display: flex; flex-direction: column; gap: 8px; }
+  #compare-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    display: block;
+    overflow-x: auto;
+  }
+  #compare-table[hidden] { display: none; }
+  #compare-table th, #compare-table td {
+    padding: 4px;
+    text-align: left;
+    border-bottom: 1px solid #1E293B;
+  }
+  #compare-table th { color: #94A3B8; font-weight: 400; }
+  #compare-table td { color: #E2E8F0; white-space: nowrap; }
+  #compare-table td[data-sign="pos"] { color: #2EE6A8; }
+  #compare-table td[data-sign="neg"] { color: #F87171; }
+  #compare-table td[data-sign="zero"] { color: #94A3B8; }
+  #compare-note { font-size: 12px; color: #94A3B8; margin: 0; }
+  /* Compare on: the panel docks as a static left column and the map area
+     splits into the selected/reference pair (the 1px grid gap is the divider). */
+  body.compare { display: grid; grid-template-columns: 320px 1fr; }
+  body.compare .panel {
+    grid-column: 1;
+    grid-row: 1;
+    position: static;
+    width: auto;
+    max-width: none;
+    height: 100dvh;
+    overflow-y: auto;
+    border-right: 1px solid #1E293B;
+    z-index: auto;
+  }
+  body.compare #map-pair {
+    grid-column: 2;
+    grid-row: 1;
+    position: relative;
+    inset: auto;
+    height: 100dvh;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1px;
+    background: #1E293B;
+  }
+  @media (max-width: 899px) {
+    body.compare { grid-template-columns: 1fr; }
+    body.compare .panel {
+      grid-column: 1;
+      grid-row: 1;
+      height: auto;
+      max-height: 50dvh;
+      border-right: 0;
+      border-bottom: 1px solid #1E293B;
+    }
+    body.compare #map-pair {
+      grid-column: 1;
+      grid-row: 2;
+      height: 80dvh;
+      min-height: 480px;
+      grid-template-columns: 1fr;
+      grid-template-rows: 1fr 1fr;
+    }
+  }
   .overlay {
     position: absolute;
     top: 50%;
@@ -131,7 +212,20 @@
 </style>
 </head>
 <body>
-<div id="map"></div>
+<div id="map-pair">
+  <div class="map-pane">
+    <div id="map"></div>
+    <p id="map-caption-a" class="map-caption" hidden></p>
+  </div>
+  <div class="map-pane" id="map-pane-b" hidden>
+    <div id="map-compare"></div>
+    <p id="map-caption-b" class="map-caption" hidden></p>
+    <div id="compare-error" class="overlay" hidden>
+      <h2>Reference map could not be loaded</h2>
+      <p id="compare-error-body"></p>
+    </div>
+  </div>
+</div>
 
 <section class="panel" aria-label="Buildings and roads">
   <h1>Buildings</h1>
@@ -142,6 +236,25 @@
     <p id="pin-list-label" class="sr-only">Map picker</p>
     <ul id="pin-list" aria-labelledby="pin-list-label"></ul>
     <p id="pin-error" hidden>Maps could not be listed. <button id="pin-retry" type="button">Retry</button></p>
+  </section>
+
+  <section id="compare-section" aria-labelledby="compare-heading">
+    <h2 id="compare-heading">Compare</h2>
+    <label class="labels-row"><input id="compare-toggle" type="checkbox"> Compare with Putrajaya</label>
+    <label class="labels-row"><input id="sync-toggle" type="checkbox" disabled> Sync cameras</label>
+    <table id="compare-table" hidden>
+      <caption class="sr-only">Feature counts, selected map versus the pinned Putrajaya extract</caption>
+      <thead>
+        <tr><th scope="col">Metric</th><th scope="col">Selected</th><th scope="col">Putrajaya</th><th scope="col">Δ</th></tr>
+      </thead>
+      <tbody>
+        <tr><th scope="row">Buildings</th><td></td><td></td><td></td></tr>
+        <tr><th scope="row">Roads</th><td></td><td></td><td></td></tr>
+        <tr><th scope="row">Water</th><td></td><td></td><td></td></tr>
+        <tr><th scope="row">Bbox area</th><td></td><td></td><td></td></tr>
+      </tbody>
+    </table>
+    <p id="compare-note" role="alert" hidden></p>
   </section>
 
   <button id="mode-toggle" type="button" aria-pressed="false">Colour by height source</button>
