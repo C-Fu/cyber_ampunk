@@ -1,13 +1,17 @@
-// House check for the create page (Phase 20, plans 20-01/20-02): proves the
+// House check for the create page (Phase 20, plans 20-01..20-03): proves the
 // create page shell is served by the existing /__viewer/ mount with no serve
 // change, its first-party files stay inside the one-host rule (Nominatim plus
-// the ODbL attribution URL, nothing else), the pick-sans SDF bucket covers the
-// graticule label set while the viewer's system-sans bucket keeps its exact
-// subset, the zero-network viewer scan is still scoped to exactly its two
-// files (never swept into this page's scan), the page's mirrored bbox math
-// agrees numerically with toolkit/lib/geo/project.js, the readout copy and
-// its commit-only live region hold, and the selection layer keeps its
-// style-declared sources, gesture constants and duration-0 camera moves.
+// the ODbL attribution URL, nothing else, each exactly once), the pick-sans
+// SDF bucket covers the graticule label set while the viewer's system-sans
+// bucket keeps its exact subset, the zero-network viewer scan is still scoped
+// to exactly its two files (never swept into this page's scan), the page's
+// mirrored bbox math agrees numerically with toolkit/lib/geo/project.js, the
+// readout copy and its commit-only live region hold, the selection layer keeps
+// its style-declared sources, gesture constants and duration-0 camera moves,
+// and the geocode seam resolves every network-call argument to /__ or the
+// single Nominatim host with the exact request parameters and queue constants.
+// Final sections: viewer-scope, network-allowlist, glyph-coverage, serve-fetch,
+// bbox-math, readout, selection-tokens, geocode-seam.
 // Forbidden tokens are assembled from fragments so this file itself never
 // carries the plain literals it hunts for (Pitfall 7, matching
 // tools/check-viewer.js).
@@ -15,8 +19,10 @@
 //   --self-check runs fixtures through the SAME scan helpers as the default
 //   run: a clean control must pass, and each injected violation (hosted-CDN
 //   URL, key token, elevation token, protocol-relative src, DOM sink, a
-//   second Nominatim host, a second copyright URL, an external fetch URL,
-//   plus one mutated bbox mirror per marker) must be detected.
+//   second Nominatim host, a second copyright URL, an external fetch URL, a
+//   leading-const external fetch that must resolve as a violation while the
+//   same-origin proxy fetch passes, plus one mutated bbox mirror per marker)
+//   must be detected.
 // Exit codes: 0 pass, 1 a check failed, 2 harness error.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -32,9 +38,8 @@ const projectGeo = require('../toolkit/lib/geo/project.js');
 const MIRROR_LAT = 2.93;
 const MIRROR_LON = 101.68;
 
-// The only two external references the create page may ever carry. This plan
-// expects zero Nominatim occurrences (search lands in 20-03); 20-03 tightens
-// the count to exactly one.
+// The only two external references the create page may ever carry - each
+// exactly once across the three files (the seam URL and the attribution).
 const NOMINATIM_HOST = 'https://nominatim.' + 'openstreetmap.org/';
 const COPYRIGHT_URL = 'https://www.open' + 'streetmap.org/copy' + 'right';
 const CDN_TOKENS = ['cd' + 'n.', 'unp' + 'g', 'jsdel' + 'ivr', 'google' + 'apis', 'demoti' + 'les'];
@@ -93,23 +98,114 @@ function scanCreateText(text) {
   return violations;
 }
 
-// Allowlist accounting over the three create files: the copyright URL at most
-// once, the Nominatim host at most once, and create.html itself URL-free.
+// Allowlist accounting over the three create files: the copyright URL exactly
+// once, the Nominatim host exactly once, and create.html itself URL-free.
 function allowlistViolations(htmlText, jsText, cssText) {
   const violations = [];
   const combined = htmlText + '\n' + jsText + '\n' + cssText;
   const copyrightCount = countOccurrences(combined, COPYRIGHT_URL);
-  if (copyrightCount > 1) {
-    violations.push(`copyright URL must occur at most once across create files (got ${copyrightCount})`);
+  if (copyrightCount !== 1) {
+    violations.push(`copyright URL must occur exactly once across create files (got ${copyrightCount})`);
   }
   const nominatimCount = countOccurrences(combined, NOMINATIM_HOST);
-  if (nominatimCount > 1) {
-    violations.push(`Nominatim host must occur at most once across create files (got ${nominatimCount})`);
+  if (nominatimCount !== 1) {
+    violations.push(`Nominatim host must occur exactly once across create files (got ${nominatimCount})`);
   }
   if (/https?:\/\//.test(htmlText)) {
     violations.push('create.html must carry no external URL of its own');
   }
   return violations;
+}
+
+// --- Fetch-argument resolution (plan 20-03) -------------------------------
+// Every network-call argument must resolve, through ALL of its assignments
+// (collect-all; one level of indirection for `const X = Y + ...`), to either a
+// same-origin /__ path or the single allowlisted Nominatim host. Zero
+// candidates is a violation: an unresolved argument could hide any host.
+function firstArgument(raw) {
+  let quote = null;
+  let depth = 0;
+  for (let i = 0; i < raw.length; i += 1) {
+    const c = raw[i];
+    if (quote) { if (c === quote) quote = null; continue; }
+    if (c === "'" || c === '"' || c === '`') { quote = c; continue; }
+    if (c === '(' || c === '{' || c === '[') depth += 1;
+    else if (c === ')' || c === '}' || c === ']') depth -= 1;
+    else if (c === ',' && depth === 0) return raw.slice(0, i).trim();
+  }
+  return raw.trim();
+}
+
+// Leading literal prefix of an expression: the literal itself, or - for a
+// template/identifier that starts with ${NAME}/NAME - every literal assigned
+// to NAME. Assignment chains are followed with a visited set (cycle-safe),
+// so fetch(url) can resolve url -> template -> const URL constant.
+function leadingPrefixes(src, expr, seen) {
+  const s = expr.trim();
+  if (!s) return [];
+  const quote = s[0];
+  if (quote === "'" || quote === '"' || quote === '`') {
+    let end = 1;
+    while (end < s.length && s[end] !== quote) {
+      if (s[end] === '\\') end += 1;
+      end += 1;
+    }
+    const inner = s.slice(1, end);
+    const tpl = inner.match(/^\$\{([A-Za-z_$][\w$]*)\}/);
+    if (tpl) return resolveNamePrefixes(src, tpl[1], seen);
+    return [inner];
+  }
+  const ident = s.match(/^([A-Za-z_$][\w$]*)/);
+  if (ident) return resolveNamePrefixes(src, ident[1], seen);
+  return [];
+}
+
+function resolveNamePrefixes(src, name, seen) {
+  if (seen.has(name)) return [];
+  seen.add(name);
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp('(?:(?:const|let|var)\\s+)?\\b' + escaped + '\\s*=\\s*([^;\\n]+)', 'g');
+  const prefixes = [];
+  let m;
+  while ((m = re.exec(src)) !== null) prefixes.push(...leadingPrefixes(src, m[1], seen));
+  return prefixes;
+}
+
+// fetch must target /__ or the allowlisted host; module-like calls must stay
+// same-origin relative. Returns violation labels plus the network-call count.
+function fetchArgViolations(text) {
+  const violations = [];
+  let count = 0;
+  const resolve = (raw) => {
+    const arg = firstArgument(raw);
+    return { arg, prefixes: leadingPrefixes(text, arg, new Set()) };
+  };
+  const checkFetch = (raw) => {
+    count += 1;
+    const { arg, prefixes } = resolve(raw);
+    if (prefixes.length === 0) violations.push(`fetch argument ${arg} does not resolve to a URL prefix`);
+    for (const prefix of prefixes) {
+      if (!(prefix.startsWith('/__') || prefix.startsWith(NOMINATIM_HOST))) {
+        violations.push(`fetch argument ${arg} resolves to ${prefix}, outside /__ or the Nominatim host`);
+      }
+    }
+  };
+  const checkModule = (raw, label) => {
+    count += 1;
+    const { arg, prefixes } = resolve(raw);
+    if (prefixes.length === 0) violations.push(`${label} argument ${arg} does not resolve to a URL prefix`);
+    for (const prefix of prefixes) {
+      const sameOrigin = (prefix.startsWith('./') || prefix.startsWith('../') || prefix.startsWith('/'))
+        && !prefix.startsWith('//') && !/^[a-z][a-z0-9+.-]*:/i.test(prefix);
+      if (!sameOrigin) violations.push(`${label} argument ${arg} must be same-origin relative (got ${prefix})`);
+    }
+  };
+  for (const m of text.matchAll(/\bfetch\s*(?:\?\.)?\s*\(([^)]*)\)/g)) checkFetch(m[1]);
+  for (const m of text.matchAll(/\bimport\s*\(([^)]*)\)/g)) checkModule(m[1], 'dynamic import');
+  for (const m of text.matchAll(/\bWorker\s*\(([^)]*)\)/g)) checkModule(m[1], 'Worker');
+  for (const m of text.matchAll(/\bimportScripts\s*\(([^)]*)\)/g)) checkModule(m[1], 'importScripts');
+  for (const m of text.matchAll(/\bsendBeacon\s*\(([^)]*)\)/g)) checkModule(m[1], 'sendBeacon');
+  return { violations, count };
 }
 
 function readVarint(buf, pos) {
@@ -351,21 +447,26 @@ async function main() {
       const sinkFixture = 'el.' + DOM_SINK_TOKENS[0] + ' = value;';
       expect(scanCreateText(sinkFixture).length > 0, 'network-allowlist-self-check',
         'DOM-sink fixture must be detected by the token scan');
-      const singleCopyrightFixture = `const a = '${COPYRIGHT_URL}';`;
-      expect(allowlistViolations('', singleCopyrightFixture, '').length === 0, 'network-allowlist-self-check',
-        'a single copyright URL must pass the allowlist count');
-      const singleNominatimFixture = `const a = '${NOMINATIM_HOST}';`;
-      expect(allowlistViolations('', singleNominatimFixture, '').length === 0, 'network-allowlist-self-check',
-        'a single Nominatim host must pass the allowlist count');
-      const secondNominatimFixture = `const a = '${NOMINATIM_HOST}'; const b = '${NOMINATIM_HOST}';`;
+      const singleAllowlistFixture = `const a = '${NOMINATIM_HOST}'; const b = '${COPYRIGHT_URL}';`;
+      expect(allowlistViolations('', singleAllowlistFixture, '').length === 0, 'network-allowlist-self-check',
+        'exactly one of each allowlisted URL must pass the allowlist count');
+      const secondNominatimFixture = `const a = '${NOMINATIM_HOST}'; const b = '${NOMINATIM_HOST}'; const c = '${COPYRIGHT_URL}';`;
       expect(allowlistViolations('', secondNominatimFixture, '').length > 0, 'network-allowlist-self-check',
-        'second Nominatim host fixture must fail the count rule');
-      const secondCopyrightFixture = `const a = '${COPYRIGHT_URL}'; const b = '${COPYRIGHT_URL}';`;
+        'second Nominatim host fixture must fail the exact-count rule');
+      const secondCopyrightFixture = `const a = '${NOMINATIM_HOST}'; const b = '${COPYRIGHT_URL}'; const c = '${COPYRIGHT_URL}';`;
       expect(allowlistViolations('', secondCopyrightFixture, '').length > 0, 'network-allowlist-self-check',
-        'second copyright URL fixture must fail the count rule');
+        'second copyright URL fixture must fail the exact-count rule');
       const externalFetchFixture = "fetch('https://example.invalid/data.json');";
       expect(scanCreateText(externalFetchFixture).length > 0, 'network-allowlist-self-check',
         'external fetch URL fixture must be detected by scheme accounting');
+      // Fetch-argument resolution: the same-origin proxy pattern passes while
+      // the identical shape pointing at an external leading const is caught.
+      const proxyFetchFixture = "const P = '/__geocode'; fetch(`${P}?q=x`);";
+      expect(fetchArgViolations(proxyFetchFixture).violations.length === 0, 'network-allowlist-self-check',
+        'same-origin proxy fetch fixture must pass fetch-argument resolution');
+      const externalConstFixture = "const E = 'https://example.invalid/'; fetch(`${E}?q=x`);";
+      expect(fetchArgViolations(externalConstFixture).violations.length > 0, 'network-allowlist-self-check',
+        'leading-const external fetch fixture must be detected by fetch-argument resolution');
       mark('network-allowlist-self-check', before);
 
       // bbox-math-self-check: the SAME bboxMathFailures helper must detect one
@@ -605,6 +706,46 @@ async function main() {
           `every fitBounds/jumpTo option block must carry duration: 0 (${stmt.slice(0, 60)})`);
       }
       mark('selection-tokens', before);
+
+      // geocode-seam: one seam, one host, exact params and queue constants;
+      // the proxy route stays a recorded behaviour switch (no serve change).
+      before = failures.length;
+      {
+        expect(countOccurrences(createJsText, 'async function geocode(') === 1, 'geocode-seam',
+          'exactly one async function geocode( seam must exist');
+        for (const token of ['GEOCODE_MODE', "'direct'", "'proxy'", 'geocodeUrl(']) {
+          expect(createJsText.includes(token), 'geocode-seam', `missing seam token ${token}`);
+        }
+        const combined = (texts[CREATE_FILES[0]] || '') + '\n' + (texts[CREATE_FILES[1]] || '') + '\n'
+          + (texts[CREATE_FILES[2]] || '');
+        expect(countOccurrences(combined, NOMINATIM_HOST) === 1, 'geocode-seam',
+          'exactly one Nominatim host occurrence across the create files');
+        expect(countOccurrences(combined, COPYRIGHT_URL) === 1, 'geocode-seam',
+          'exactly one copyright URL occurrence across the create files');
+        expect(countOccurrences(createJsText, 'NOMINATIM_SEARCH_URL') === 2, 'geocode-seam',
+          'NOMINATIM_SEARCH_URL must occur exactly twice (declaration + one use in geocodeUrl)');
+        const geocodeFn = extractFunction(createJsText, 'geocode');
+        expect(geocodeFn !== null && geocodeFn.includes('geocodeUrl('), 'geocode-seam',
+          'geocode() must call geocodeUrl()');
+        for (const param of ['format=jsonv2', 'limit=8', 'addressdetails=0', 'accept-language=', 'email=', 'CONTACT_EMAIL']) {
+          expect(createJsText.includes(param), 'geocode-seam', `request parameter ${param} missing`);
+        }
+        const interval = createJsText.match(/const\s+MIN_INTERVAL_MS\s*=\s*(\d+)/);
+        expect(interval !== null && Number(interval[1]) >= 1100, 'geocode-seam',
+          'MIN_INTERVAL_MS must be >= 1100');
+        for (const token of ['sessionStorage', 'normalizeQuery', '429']) {
+          expect(createJsText.includes(token), 'geocode-seam', `missing queue/cache token ${token}`);
+        }
+        let serveText = '';
+        try { serveText = fs.readFileSync(path.join(REPO, 'toolkit/lib/serve.js'), 'utf8'); } catch { serveText = ''; }
+        expect(serveText.length > 0 && !serveText.includes('/__geocode'), 'geocode-seam',
+          'toolkit/lib/serve.js must carry no /__geocode route (recorded behaviour switch)');
+        const callScan = fetchArgViolations(createJsText);
+        expect(callScan.count >= 1, 'geocode-seam', `expected at least one network call (got ${callScan.count})`);
+        expect(callScan.violations.length === 0, 'geocode-seam',
+          `fetch-argument violations: ${callScan.violations.join('; ')}`);
+      }
+      mark('geocode-seam', before);
     }
   } finally {
     if (scratchRoot) fs.rmSync(scratchRoot, { recursive: true, force: true });
