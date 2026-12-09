@@ -276,7 +276,10 @@ function choosePin(entry) {
   q.set('pin', entry.name);
   if (entry.root === 'creation') q.set('root', 'creation');
   else q.delete('root');
-  location.assign(`${location.pathname}?${q}${location.hash}`);
+  // The camera hash describes the map being left; carrying it over would
+  // suppress the new pin's opening fit (hadHash short-circuit), so it is
+  // dropped (WR-07). mode/labels survive in the query.
+  location.assign(`${location.pathname}?${q}`);
 }
 
 function setRoving(rows) {
@@ -477,8 +480,10 @@ let syncing = false;
 let syncHandlers = null;
 // The reference features are fetched once on the first compare enable and
 // cached for the page; a failure is cached too, so stale numbers can never
-// be shown after a failed load.
-const reference = { pin: null, url: null, features: null, failed: false };
+// be shown after a failed load. The in-flight promise is cached as well: a
+// fast uncheck/recheck must await the same fetch, never build the second map
+// from a half-loaded reference (WR-06).
+const reference = { pin: null, url: null, features: null, failed: false, promise: null };
 
 function setCaption(el, prefix, pin) {
   if (!el) return;
@@ -566,20 +571,25 @@ function renderCompare() {
 }
 
 async function loadReference() {
-  if (reference.pin !== null) return;
+  if (reference.pin !== null) return reference.promise;
   reference.pin = putrajayaPin;
   const refUrl = `/__extract/${putrajayaPin}/features.geojson`;
   reference.url = refUrl;
-  try {
-    const res = await fetch(refUrl);
-    if (!res.ok) throw new Error(`reference HTTP ${res.status}`);
-    const data = await res.json();
-    if (!data || !Array.isArray(data.features)) throw new Error('reference features malformed');
-    reference.features = data.features;
-  } catch {
-    reference.features = null;
-    reference.failed = true;
-  }
+  // The promise is cached BEFORE the first await: a second caller resumes on
+  // the same fetch instead of returning early with features still null.
+  reference.promise = (async () => {
+    try {
+      const res = await fetch(refUrl);
+      if (!res.ok) throw new Error(`reference HTTP ${res.status}`);
+      const data = await res.json();
+      if (!data || !Array.isArray(data.features)) throw new Error('reference features malformed');
+      reference.features = data.features;
+    } catch {
+      reference.features = null;
+      reference.failed = true;
+    }
+  })();
+  return reference.promise;
 }
 
 // Re-entrancy guard: a jumpTo on the peer fires its own move event, which
@@ -637,7 +647,10 @@ async function setCompare(on) {
   await loadReference();
   // The toggle may have been unchecked while the reference was in flight.
   if (!document.body.classList.contains('compare')) return;
-  if (!reference.failed) {
+  // Only build the second map from a loaded reference: the in-flight case is
+  // impossible now that the promise is shared, but an empty source set must
+  // never be able to masquerade as the reference (WR-06).
+  if (!reference.failed && Array.isArray(reference.features)) {
     const refByKind = splitByKind(reference.features);
     if (!compareMap) {
       compareMap = new Map({
@@ -813,6 +826,11 @@ async function main() {
 
   map.on('load', () => {
     mapReady = true;
+    // The compare toggle is inert before the map exists (setCompare needs
+    // `map`): it starts disabled in the markup and is enabled here, so a
+    // pre-load click can never leave the checkbox checked with no effect
+    // (WR-05).
+    if (compareToggleEl) compareToggleEl.disabled = false;
     if (!hadHash && !hashMovedDuringLoad) {
       if (defaultPin) {
         map.fitBounds([[BBOX_WEST, BBOX_SOUTH], [BBOX_EAST, BBOX_NORTH]], { padding: 48, duration: 0 });

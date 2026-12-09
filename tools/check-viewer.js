@@ -1321,8 +1321,19 @@ async function main() {
       expect(appText.includes('tabIndex'), 'picker', 'roving tabIndex token missing');
       expect(appText.includes('ArrowDown') && appText.includes('ArrowUp'), 'picker', 'arrow key tokens missing');
       expect(appText.includes('location.assign'), 'picker', 'the reload path must be location.assign');
-      expect(appText.includes('new URLSearchParams(location.search)'), 'picker',
-        'the choose path must preserve the whole query');
+      // IN-03: the query-preservation assertion is scoped to choosePin itself
+      // (a global token search is satisfied by syncQuery even if choosePin
+      // stops preserving the query). WR-07: the previous camera hash must not
+      // be carried into the new pin.
+      const choosePinSrc = extractFunctionBalanced(appText, 'choosePin');
+      expect(choosePinSrc !== null, 'picker', 'choosePin function must be extractable');
+      if (choosePinSrc !== null) {
+        expect(choosePinSrc.includes('new URLSearchParams(location.search)'), 'picker',
+          'choosePin must preserve the whole query');
+        expect(!choosePinSrc.includes('location.hash'), 'picker',
+          'choosePin must not carry the previous camera hash (it suppresses the new pin fit)');
+        expect(choosePinSrc.includes('location.assign'), 'picker', 'choosePin must reload via location.assign');
+      }
       expect(appText.includes("q.set('pin'"), 'picker', 'choose must set pin');
       expect(appText.includes("q.set('root'") && appText.includes("q.delete('root'"), 'picker',
         'choose must set root for creation pins and delete it otherwise');
@@ -1362,6 +1373,19 @@ async function main() {
       for (const id of ['compare-toggle', 'sync-toggle', 'compare-table']) {
         expect(appText.includes(id), 'compare', `compare wiring must look up #${id} in app.js`);
       }
+      // WR-05: the toggle is disabled in the markup and only enabled from the
+      // map load handler, so a pre-load click cannot desync the checkbox.
+      expect(/id="compare-toggle"[^>]*\bdisabled\b/.test(htmlText), 'compare',
+        '#compare-toggle must start disabled in index.html (map not ready)');
+      expect(appText.includes('compareToggleEl.disabled = false'), 'compare',
+        'the compare toggle must be enabled once the map exists');
+      const loadHandlerIdx = appText.indexOf("map.on('load'");
+      expect(loadHandlerIdx !== -1 && appText.indexOf('compareToggleEl.disabled = false') > loadHandlerIdx, 'compare',
+        'the compare toggle must be enabled from the map load handler');
+      // WR-06: the in-flight reference promise is shared and the second map
+      // is built only from loaded features.
+      expect(appText.includes('reference.promise') && appText.includes('Array.isArray(reference.features)'), 'compare',
+        'reference fetch must cache its promise and build the second map only from loaded features (WR-06)');
       const compareTableIdx = htmlText.indexOf('id="compare-table"');
       const compareTableEnd = compareTableIdx === -1 ? -1 : htmlText.indexOf('</table>', compareTableIdx);
       const compareTableHtml = compareTableIdx !== -1 && compareTableEnd !== -1
