@@ -16,6 +16,19 @@ const GRATICULE_LADDER = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 
 const GRATICULE_MIN_PX = 120;
 const COPYRIGHT_URL = 'https://www.openstreetmap.org/copyright';
 
+// Geocoding seam (LOC-01/LOC-03): one URL builder, one request function.
+// GEOCODE_MODE selects the direct Nominatim service or the same-origin proxy
+// with an identical normalized contract. The email parameter is required by
+// Nominatim's usage policy and is user-provided (2026-12-09).
+const GEOCODE_MODE = 'direct'; // 'direct' | 'proxy'
+const GEOCODE_PROXY_URL = '/__geocode';
+const NOMINATIM_SEARCH_URL = 'https://nominatim.openstreetmap.org/search';
+const CONTACT_EMAIL = 'adri.mcmc@gmail.com';
+const MIN_INTERVAL_MS = 1100;
+const RATE_LIMIT_COOLDOWN_MS = 5000;
+const CACHE_PREFIX = 'create:geocode:';
+const MAX_RESULTS = 8;
+
 // Selection mirror of toolkit/lib/geo/project.js: the page cannot import the
 // CommonJS module, so the metres-per-degree formula is duplicated here
 // byte-for-byte and tools/check-create-ui.js extracts + evals it to assert
@@ -49,6 +62,7 @@ const sizeApplyEl = document.getElementById('size-apply');
 const preset800El = document.getElementById('preset-800');
 const preset2400El = document.getElementById('preset-2400x2000');
 const clearWindowEl = document.getElementById('clear-window');
+const searchStatusEl = document.getElementById('search-status');
 
 let map = null;
 let mapReady = false;
@@ -679,6 +693,143 @@ function clearWindow() {
   selection.h = DEFAULT_H_M;
   clearUrl();
   commitSelection();
+}
+
+// --- Search: one geocode seam, serialized queue, normalized cache ---------
+// Nothing here runs on keystrokes: only an explicit submit reaches the queue.
+// Request starts stay at least MIN_INTERVAL_MS apart (the 1 request/second
+// policy) and the cache - keyed by the normalized query, in memory plus
+// sessionStorage - bypasses that gate. No failure is ever retried
+// automatically; a manual retry is the only path back.
+
+function normalizeQuery(q) {
+  return q.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+// The only place a request URL is built: proxy mode is same-origin; direct
+// mode carries exactly the documented parameters, never the selection.
+function geocodeUrl(query) {
+  const q = encodeURIComponent(query);
+  let url;
+  if (GEOCODE_MODE === 'proxy') {
+    url = `${GEOCODE_PROXY_URL}?q=${q}`;
+  } else {
+    const lang = encodeURIComponent(navigator.language || 'en');
+    const email = encodeURIComponent(CONTACT_EMAIL);
+    url = `${NOMINATIM_SEARCH_URL}?q=${q}&format=jsonv2&limit=8&addressdetails=0&accept-language=${lang}&email=${email}`;
+  }
+  return url;
+}
+
+// Untrusted text from the geocoding response: C0 controls stripped, length
+// capped, always rendered later through textContent (never a DOM HTML sink).
+function safeText(value, maxLength) {
+  const text = value === null || value === undefined ? '' : String(value);
+  return text.replace(/[\u0000-\u001F]/g, '').slice(0, maxLength);
+}
+
+// jsonv2: lat/lon are strings (the canonical centre) and boundingbox is
+// [south, north, west, east]. Entries with non-finite or out-of-range values
+// or an inverted bbox are skipped; the list never exceeds limit=8.
+function normalizeResults(json) {
+  if (!Array.isArray(json)) return [];
+  const results = [];
+  for (const entry of json) {
+    if (!entry || typeof entry !== 'object') continue;
+    const lat = Number(entry.lat);
+    const lon = Number(entry.lon);
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90) continue;
+    if (!Number.isFinite(lon) || lon < -180 || lon > 180) continue;
+    const box = entry.boundingbox;
+    if (!Array.isArray(box) || box.length !== 4) continue;
+    const edges = box.map(Number);
+    if (!edges.every((v) => Number.isFinite(v))) continue;
+    const bbox = { west: edges[2], south: edges[0], east: edges[3], north: edges[1] };
+    if (!(bbox.west < bbox.east) || !(bbox.south < bbox.north)) continue;
+    results.push({
+      displayName: safeText(entry.display_name, 200),
+      type: safeText(entry.type, 64),
+      klass: safeText(entry.class, 64),
+      bbox,
+      lat,
+      lon,
+    });
+  }
+  return results.slice(0, MAX_RESULTS);
+}
+
+// THE seam (LOC-03): both modes normalize on receipt to the same contract.
+// A 429 is a rate limit, every other failure is a network failure; this
+// function never repeats a request.
+async function geocode(query) {
+  const url = geocodeUrl(query);
+  let res;
+  try {
+    res = await fetch(url);
+  } catch {
+    return { ok: false, kind: 'network', status: 0 };
+  }
+  if (res.status === 429) return { ok: false, kind: 'rate-limit', status: 429 };
+  if (!res.ok) return { ok: false, kind: 'network', status: res.status };
+  try {
+    const json = await res.json();
+    return { ok: true, results: normalizeResults(json) };
+  } catch {
+    return { ok: false, kind: 'network', status: res.status };
+  }
+}
+
+// Session cache with no expiry: memory first, sessionStorage second (storage
+// may be unavailable in private contexts - the memory map still holds).
+const memoryCache = new Map();
+
+function readCache(key) {
+  if (memoryCache.has(key)) return memoryCache.get(key);
+  try {
+    const raw = sessionStorage.getItem(CACHE_PREFIX + key);
+    if (raw === null) return null;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    memoryCache.set(key, parsed);
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeCache(key, results) {
+  memoryCache.set(key, results);
+  try {
+    sessionStorage.setItem(CACHE_PREFIX + key, JSON.stringify(results));
+  } catch {
+    // storage unavailable: the memory cache still deduplicates this session
+  }
+}
+
+let lastRequestAt = 0;
+
+function setSearchStatus(text) {
+  if (searchStatusEl) searchStatusEl.textContent = text;
+}
+
+// Serialized queue: cache hits return immediately; a fresh request waits out
+// the remaining part of the 1100 ms window before its start timestamp is
+// taken. bypassCache is the manual-retry path only.
+async function fetchSerialized(query, bypassCache) {
+  const key = normalizeQuery(query);
+  if (!bypassCache) {
+    const cached = readCache(key);
+    if (cached !== null) return { ok: true, results: cached };
+  }
+  const waitMs = Math.max(0, lastRequestAt + MIN_INTERVAL_MS - Date.now());
+  if (waitMs > 0) {
+    setSearchStatus('Waiting for the 1 request/second limit…');
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+  }
+  lastRequestAt = Date.now();
+  const outcome = await geocode(query);
+  if (outcome.ok) writeCache(key, outcome.results);
+  return outcome;
 }
 
 async function main() {
