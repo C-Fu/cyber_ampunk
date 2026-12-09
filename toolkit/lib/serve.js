@@ -439,18 +439,22 @@ function serve(dirArg, portArg, hostArg, probeArg, jobsArg) {
   });
 
   return new Promise((resolve) => {
-    server.once('error', (e) => {
-      resolve({ ok: false, dir: root, port, error: `cannot listen on port ${port}: ${e.code}` });
-    });
     // --jobs owns child processes: kill them on server close and on process
     // exit (a Ctrl+C must not orphan a running verb). The exit listener exists
-    // only while jobs are on and is removed when the server closes.
+    // only while jobs are on and is removed when the server closes OR when the
+    // listen fails: on EADDRINUSE no 'close' is ever emitted, so the error
+    // branch must clean up too or every retry leaks a listener (IN-05).
+    let onExit = null;
+    server.once('error', (e) => {
+      if (!server.listening && onExit) process.removeListener('exit', onExit);
+      resolve({ ok: false, dir: root, port, error: `cannot listen on port ${port}: ${e.code}` });
+    });
     if (jobsOn) {
-      const onExit = () => jobs.shutdown();
+      onExit = () => jobs.shutdown();
       process.on('exit', onExit);
       server.once('close', () => {
         jobs.shutdown();
-        process.removeListener('exit', onExit);
+        if (onExit) process.removeListener('exit', onExit);
       });
     }
     server.listen(port, host, () => {

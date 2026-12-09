@@ -6,6 +6,8 @@
 //                        404s and the document path still serves 200.
 //   bindRefusal        - serve with --jobs refuses a non-loopback (or absent)
 //                        --host before anything listens.
+//   listenFailureCleanup - a second --jobs serve on a busy port refuses and
+//                        leaves no process 'exit' listener behind.
 //   happyPath          - seed a pin into mods/creation/extract/phase19-fixture,
 //                        submit a pin-only world job and poll it: running
 //                        samples carry stage generate, a finite non-decreasing
@@ -399,6 +401,30 @@ async function bindRefusalSection() {
     `--host 0.0.0.0 → ${wildcard.ok === false ? 'refused' : 'ACCEPTED'}, no --host → ${absent.ok === false ? 'refused' : 'ACCEPTED'} (both must name loopback)`);
 }
 
+// ---- listenFailureCleanup -------------------------------------------------
+// A second --jobs serve on a busy port must refuse without leaking the process
+// 'exit' listener (EADDRINUSE never emits 'close' - IN-05).
+async function listenFailureSection() {
+  const port = await freePort();
+  const first = await serve(BUILD_DIR, String(port), '127.0.0.1', undefined, true);
+  if (!first.ok) return section('listenFailureCleanup', false, `first serve failed: ${first.error}`);
+  try {
+    const before = process.listenerCount('exit');
+    const second = await serve(BUILD_DIR, String(port), '127.0.0.1', undefined, true);
+    const after = process.listenerCount('exit');
+    const problems = [];
+    if (second.ok !== false) problems.push('second serve on the busy port unexpectedly started');
+    if (after !== before) problems.push(`exit listeners ${before} → ${after} (leaked on failed listen)`);
+    return section('listenFailureCleanup', problems.length === 0,
+      problems.length ? problems.join('; ') : `EADDRINUSE refused, exit listener count unchanged (${before})`);
+  } finally {
+    await new Promise((r) => {
+      try { if (typeof first.server.closeAllConnections === 'function') first.server.closeAllConnections(); } catch { /* none */ }
+      first.server.close(() => r());
+    });
+  }
+}
+
 // ---- Putrajaya snapshot (read-only) --------------------------------------
 function snapshotPutrajaya() {
   const entries = new Map();
@@ -455,6 +481,7 @@ async function jobSections() {
 
     const srv = await startServer({ jobs: true });
     try {
+      await listenFailureSection();
       await httpNegativesSection(srv);
       await happyPathSection(srv);
       await creationMountSection(srv);
