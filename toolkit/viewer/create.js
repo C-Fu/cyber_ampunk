@@ -16,11 +16,33 @@ const GRATICULE_LADDER = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 
 const GRATICULE_MIN_PX = 120;
 const COPYRIGHT_URL = 'https://www.openstreetmap.org/copyright';
 
+// Selection mirror of toolkit/lib/geo/project.js: the page cannot import the
+// CommonJS module, so the metres-per-degree formula is duplicated here
+// byte-for-byte and tools/check-create-ui.js extracts + evals it to assert
+// numeric equality against the library at a pinned latitude.
+const EARTH_R = 6371008.8;
+const MIN_SIZE_M = 400;
+const MAX_SIZE_M = 4000;
+const DEFAULT_W_M = 800;
+const DEFAULT_H_M = 800;
+
 const MAP_MODULE_ERROR = 'The MapLibre module failed to load from /__viewer/. Re-serve the toolkit and reload.';
 
 const mapErrorEl = document.getElementById('map-error');
 const mapErrorHeadingEl = document.getElementById('map-error-heading');
 const mapErrorBodyEl = document.getElementById('map-error-body');
+
+const readoutLocationEl = document.getElementById('readout-location');
+const readoutWindowEl = document.getElementById('readout-window');
+const readoutTextureEl = document.getElementById('readout-texture');
+const readoutNoteEl = document.getElementById('readout-note');
+const latInputEl = document.getElementById('lat-input');
+const lonInputEl = document.getElementById('lon-input');
+const widthInputEl = document.getElementById('width-input');
+const heightInputEl = document.getElementById('height-input');
+const preset800El = document.getElementById('preset-800');
+const preset2400El = document.getElementById('preset-2400x2000');
+const clearWindowEl = document.getElementById('clear-window');
 
 let map = null;
 let mapReady = false;
@@ -143,6 +165,207 @@ function buildGraticule() {
   source.setData({ type: 'FeatureCollection', features });
 }
 
+// --- Selection model (the single derivation law) --------------------------
+// Every interaction reduces to { centre, w, h }; the selection rectangle, the
+// square texture preview, the readout, the inputs, the presets and the URL are
+// always rebuilt from this state. Raw pointer corners only exist inside an
+// active gesture and are converted back to centre + metres on commit.
+let selection = { centre: null, w: DEFAULT_W_M, h: DEFAULT_H_M, sourceBbox: null };
+let centreMarker = null;
+
+function metresPerDegree(lat0) {
+  const lat = EARTH_R * Math.PI / 180;
+  const lon = lat * Math.cos(lat0 * Math.PI / 180);
+  return { lat, lon };
+}
+
+function bboxFromSelection({ lat, lon, w, h }) {
+  const m = metresPerDegree(lat);
+  return {
+    west: lon - (w / 2) / m.lon,
+    east: lon + (w / 2) / m.lon,
+    south: lat - (h / 2) / m.lat,
+    north: lat + (h / 2) / m.lat,
+  };
+}
+
+function squareSpan(w, h) {
+  return Math.max(w, h);
+}
+
+function clampSize(v) {
+  return Math.min(MAX_SIZE_M, Math.max(MIN_SIZE_M, Math.round(v)));
+}
+
+// Display clamp only (UC-11/UC-12): Web Mercator cannot draw past its limits
+// and there is no antimeridian wrap - edges clamp into [-180, 180] and the
+// Mercator latitude limit while the selection keeps the entered centre and
+// metre size unchanged. The latitude limit is repeated as a local literal so
+// this function is self-contained when evaled in isolation by check-create-ui
+// (which extracts only the pure functions plus the Earth and size constants).
+function displayBbox(box) {
+  const maxLat = 85.05112878;
+  return {
+    west: Math.max(-180, Math.min(180, box.west)),
+    east: Math.max(-180, Math.min(180, box.east)),
+    south: Math.max(-maxLat, Math.min(maxLat, box.south)),
+    north: Math.max(-maxLat, Math.min(maxLat, box.north)),
+  };
+}
+
+function selectionBbox() {
+  if (!selection.centre) return null;
+  return bboxFromSelection({ lat: selection.centre.lat, lon: selection.centre.lon, w: selection.w, h: selection.h });
+}
+
+function ringFor(box) {
+  return [[box.west, box.south], [box.east, box.south], [box.east, box.north], [box.west, box.north], [box.west, box.south]];
+}
+
+// Rebuilds the rectangle + centre marker (and, after the gesture layer is
+// added, the handles) from the state. Sources stay style-declared: every
+// write is an in-place setData on the existing source.
+function renderSelection() {
+  if (centreMarker) {
+    if (selection.centre) {
+      centreMarker.setLngLat([selection.centre.lon, selection.centre.lat]);
+      centreMarker.getElement().style.display = '';
+    } else {
+      centreMarker.getElement().style.display = 'none';
+    }
+  }
+  if (clearWindowEl) clearWindowEl.disabled = !selection.centre;
+  if (!map) return;
+  const source = map.getSource('selection');
+  if (!source) return;
+  const box = selectionBbox();
+  if (!box) {
+    source.setData(emptyFeatureCollection());
+    return;
+  }
+  const display = displayBbox(box);
+  source.setData({
+    type: 'FeatureCollection',
+    features: [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ringFor(display)] } }],
+  });
+}
+
+// Dashed max(W,H) square around the centre: the texture is always square, so
+// a non-square window shows exactly what will be padded.
+function renderSquarePreview() {
+  if (!map) return;
+  const source = map.getSource('square');
+  if (!source) return;
+  if (!selection.centre || selection.w === selection.h) {
+    source.setData(emptyFeatureCollection());
+    return;
+  }
+  const span = squareSpan(selection.w, selection.h);
+  const m = metresPerDegree(selection.centre.lat);
+  const display = displayBbox({
+    west: selection.centre.lon - (span / 2) / m.lon,
+    east: selection.centre.lon + (span / 2) / m.lon,
+    south: selection.centre.lat - (span / 2) / m.lat,
+    north: selection.centre.lat + (span / 2) / m.lat,
+  });
+  source.setData({
+    type: 'FeatureCollection',
+    features: [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: ringFor(display) } }],
+  });
+}
+
+function renderReadout() {
+  if (readoutLocationEl) {
+    readoutLocationEl.textContent = selection.centre
+      ? `Location: ${selection.centre.lat.toFixed(6)}, ${selection.centre.lon.toFixed(6)}`
+      : 'No location selected yet. Search a place, type coordinates, or click the map.';
+  }
+  if (readoutWindowEl) readoutWindowEl.textContent = `Window: ${selection.w} × ${selection.h} m`;
+  const span = squareSpan(selection.w, selection.h);
+  if (readoutTextureEl) readoutTextureEl.textContent = `Texture bounds: ${span} × ${span} m (square)`;
+  if (readoutNoteEl) {
+    readoutNoteEl.textContent = selection.w === selection.h
+      ? 'The texture is square and matches the window.'
+      : `The texture is square: both axes use max(W, H) = ${span} m, so the ${Math.min(selection.w, selection.h)} m side is padded to ${span} m.`;
+  }
+}
+
+function syncInputs() {
+  if (latInputEl) latInputEl.value = selection.centre ? selection.centre.lat.toFixed(6) : '';
+  if (lonInputEl) lonInputEl.value = selection.centre ? selection.centre.lon.toFixed(6) : '';
+  if (widthInputEl) widthInputEl.value = String(selection.w);
+  if (heightInputEl) heightInputEl.value = String(selection.h);
+}
+
+function syncPresets() {
+  if (preset800El) preset800El.setAttribute('aria-pressed', String(selection.w === 800 && selection.h === 800));
+  if (preset2400El) preset2400El.setAttribute('aria-pressed', String(selection.w === 2400 && selection.h === 2000));
+}
+
+// Commit-only URL mirror: replaceState keeps history flat and the hash is
+// carried through untouched (the query string is the only camera state).
+function syncUrl() {
+  const q = new URLSearchParams(location.search);
+  if (selection.centre) {
+    q.set('lat', selection.centre.lat.toFixed(6));
+    q.set('lon', selection.centre.lon.toFixed(6));
+    q.set('w', String(selection.w));
+    q.set('h', String(selection.h));
+  } else {
+    q.delete('lat');
+    q.delete('lon');
+    q.delete('w');
+    q.delete('h');
+  }
+  const qs = q.toString();
+  history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
+}
+
+function clearUrl() {
+  const q = new URLSearchParams(location.search);
+  q.delete('lat');
+  q.delete('lon');
+  q.delete('w');
+  q.delete('h');
+  const qs = q.toString();
+  history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
+}
+
+// Restores what the URL can prove and nothing more: each parameter is
+// validated independently (lat/lon ranges, w/h integers through clampSize)
+// and invalid or missing values are ignored silently - size defaults 800x800.
+// Never eval/Function on the parameter text; values reach the state as
+// numbers only.
+function loadFromUrl() {
+  const q = new URLSearchParams(location.search);
+  const num = (name) => {
+    const raw = q.get(name);
+    if (raw === null || raw.trim() === '') return NaN;
+    return Number(raw);
+  };
+  const lat = num('lat');
+  const lon = num('lon');
+  const w = num('w');
+  const h = num('h');
+  selection.centre = (Number.isFinite(lat) && lat >= -90 && lat <= 90 &&
+    Number.isFinite(lon) && lon >= -180 && lon <= 180) ? { lat, lon } : null;
+  selection.w = Number.isInteger(w) ? clampSize(w) : DEFAULT_W_M;
+  selection.h = Number.isInteger(h) ? clampSize(h) : DEFAULT_H_M;
+  return selection.centre;
+}
+
+// The only commit path: every interaction ends here, in this order, so the
+// readout (a polite live region) announces committed values once - never per
+// pointermove.
+function commitSelection() {
+  renderSelection();
+  renderSquarePreview();
+  renderReadout();
+  syncInputs();
+  syncPresets();
+  syncUrl();
+}
+
 async function main() {
   // WebGL2 gate: never construct a Map when WebGL2 is unavailable.
   let gl = null;
@@ -163,6 +386,11 @@ async function main() {
     odblLink.href = COPYRIGHT_URL;
     odblLink.rel = 'noopener noreferrer';
   }
+
+  // URL state is restored before the map exists; a valid lat+lon pair is
+  // applied to the camera after load (fitBounds below) instead of the
+  // opening camera.
+  const restoredCentre = loadFromUrl();
 
   const style = {
     version: 8,
@@ -244,7 +472,8 @@ async function main() {
   const markerEl = document.createElement('div');
   markerEl.className = 'centre-marker';
   markerEl.setAttribute('aria-hidden', 'true');
-  new Marker({ element: markerEl }).setLngLat(OPENING_CENTRE).addTo(map);
+  markerEl.style.display = 'none';
+  centreMarker = new Marker({ element: markerEl }).setLngLat(OPENING_CENTRE).addTo(map);
 
   // A style/source failure before load would leave a blank surface forever:
   // show the card once. Post-load errors stay console-only so glyph or label
@@ -262,6 +491,11 @@ async function main() {
     mapReady = true;
     clearWatchdog();
     buildGraticule();
+    if (restoredCentre) {
+      const box = selectionBbox();
+      map.fitBounds([[box.west, box.south], [box.east, box.north]], { padding: 48, maxZoom: 16, duration: 0 });
+      commitSelection();
+    }
   });
   map.on('moveend', buildGraticule);
   map.on('zoomend', buildGraticule);
