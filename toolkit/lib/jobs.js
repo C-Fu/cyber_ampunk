@@ -65,7 +65,7 @@ const crypto = require('node:crypto');
 
 const { WORLDS_SET } = require('./worlds.js');
 const { killTree } = require('./proc.js');
-const { deploy } = require('./deploy.js');
+const { deploy, swapBuildDir } = require('./deploy.js');
 
 // ---------------------------------------------------------------------------
 // Creation-root constants: every job path is derived from these, never from a
@@ -218,6 +218,60 @@ function validateSubmission(body) {
 }
 
 // ---------------------------------------------------------------------------
+// Deploy identity (Phase 21 WR-02/WR-03): the deploy route serves exactly one
+// world identity, and the shared per-world output dir must still be THIS
+// job's generation before it is shipped.
+// ---------------------------------------------------------------------------
+const DEPLOY_WORLD = 'putrajaya_test';
+
+function deployWorldProblem(world) {
+  if (world === DEPLOY_WORLD) return null;
+  // Only the three-world assembly is wired for the creation build: a
+  // metro/ampang job would be routed to the generic or Ampang-base deploy
+  // paths, which write the same builds/creation constant with a completely
+  // different build shape.
+  return `deploy is only available for the ${DEPLOY_WORLD} world (got ${world})`;
+}
+
+function sha256FileOrNull(file) {
+  try { return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'); } catch { return null; }
+}
+
+// The shared world dir's identity: existence plus the map.json hash (the file
+// generate-world renames in atomically with the whole tree).
+function worldIdentity(dir) {
+  return { exists: fs.existsSync(dir), mapHash: sha256FileOrNull(path.join(dir, 'map.json')) };
+}
+
+// Every job for a world writes the same dir, and a later job (or its cancel)
+// can replace it. The job's own recorded census hashes are the identity: the
+// bytes on disk must still match them, and the shared generation-record
+// sidecar must name this world when it is readable.
+function deployIdentityProblems({ worldDir, worldRel, result } = {}) {
+  const problems = [];
+  const outputs = result && result.census && result.census.outputs && typeof result.census.outputs === 'object'
+    ? result.census.outputs : null;
+  const expected = outputs && typeof outputs['map.json'] === 'string' ? outputs['map.json'] : null;
+  if (expected === null) {
+    problems.push('the job has no recorded map.json hash');
+  } else {
+    const actual = worldDir ? sha256FileOrNull(path.join(worldDir, 'map.json')) : null;
+    if (actual === null) problems.push(`map.json is missing from ${worldRel || 'the world dir'}`);
+    else if (actual !== expected) {
+      problems.push(`map.json on disk (${actual.slice(0, 12)}…) does not match this job's recorded output (${expected.slice(0, 12)}…) - another job overwrote the world`);
+    }
+  }
+  if (worldDir && worldRel) {
+    try {
+      const sidecar = JSON.parse(fs.readFileSync(path.join(path.dirname(path.dirname(worldDir)), 'generation-record.json'), 'utf8'));
+      const out = sidecar && sidecar.params && typeof sidecar.params.out === 'string' ? sidecar.params.out.replace(/\\/g, '/') : null;
+      if (out !== null && out !== worldRel) problems.push(`the generation-record sidecar names ${out}, not ${worldRel}`);
+    } catch { /* a missing sidecar is not an identity failure by itself */ }
+  }
+  return problems;
+}
+
+// ---------------------------------------------------------------------------
 // Filesystem containment: the deepest existing ancestor is realpathed, the
 // not-yet-created remainder re-joined - so both sides work before the creation
 // root exists. Windows compares case-insensitively (NTFS is case-preserving).
@@ -260,6 +314,10 @@ function buildCensus({ map, sidecar, manifest, pin, world } = {}) {
   const measured = Number.isFinite(heights.measured) ? heights.measured : 0;
   const levels = Number.isFinite(heights.levels) ? heights.levels : 0;
   const dflt = Number.isFinite(heights.default) ? heights.default : 0;
+  // A share is only computable from all three reported buckets: with one
+  // absent, the "0" above is a placeholder, not a count, so the percentage
+  // stays null like every other absent number (IN-01).
+  const bucketsReported = Number.isFinite(heights.measured) && Number.isFinite(heights.levels) && Number.isFinite(heights.default);
   const total = measured + levels + dflt;
   const b = sc.buildings && typeof sc.buildings === 'object' ? sc.buildings : {};
   return {
@@ -275,9 +333,9 @@ function buildCensus({ map, sidecar, manifest, pin, world } = {}) {
         measured: finiteOrNull(heights.measured),
         levels: finiteOrNull(heights.levels),
         default: finiteOrNull(heights.default),
-        total: total > 0 ? total : null,
+        total: bucketsReported && total > 0 ? total : null,
       },
-      fallbackPct: total > 0 ? Math.round(dflt / total * 1000) / 10 : null,
+      fallbackPct: bucketsReported && total > 0 ? Math.round(dflt / total * 1000) / 10 : null,
       dropped: finiteOrNull(b.droppedRects),
       clipped: finiteOrNull(b.clippedRects),
       skipped: finiteOrNull(b.coverageSkipped),
@@ -658,7 +716,14 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
   function removeWorldArtifacts(job) {
     const parent = path.dirname(job.dirs.worldDir);
     const base = job.world;
-    rmrf(job.dirs.worldDir);
+    // The world tree goes only when THIS job wrote it: generate-world swaps the
+    // tree atomically (tmp + rename), so an unchanged map.json hash means the
+    // tree is still the previous job's finished output, not this one's. The
+    // scratch siblings (a killed generate's tmp/old dirs) always go (WR-02).
+    const now = worldIdentity(job.dirs.worldDir);
+    const before = job.worldBefore;
+    const wrote = !before || now.mapHash !== before.mapHash || (now.exists && !before.exists);
+    if (wrote) rmrf(job.dirs.worldDir);
     let names = [];
     try { names = fs.readdirSync(parent); } catch { return; }
     for (const name of names) {
@@ -709,6 +774,8 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
     if (TERMINAL_STATES.has(job.state)) out.exitCode = job.exitCode === undefined ? null : job.exitCode;
     if (job.state === 'failed' && job.error) out.error = job.error;
     if (job.state === 'done') out.result = job.result || null;
+    // A reload must not re-offer Deploy for an already deployed job (IN-07).
+    if (job.deployState) out.deployState = job.deployState;
     return out;
   }
 
@@ -792,6 +859,9 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
     job.extractBefore = snapshotExtract(job.dirs.extractRoot);
     job.recordBefore = snapshotGenerationRecord();
     job.bakeRan = false;
+    // Identity of the shared world dir BEFORE this job writes it: a cancel
+    // removes the tree only when this job actually replaced it (WR-02).
+    job.worldBefore = worldIdentity(job.dirs.worldDir);
     setStage(job, 'validate');
     const cancelError = () => { const e = new Error('job cancelled'); e.cancelled = true; return e; };
     const throwIfCancelled = () => { if (job.cancelRequested) throw cancelError(); };
@@ -961,7 +1031,9 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
 
   // Deploy: assemble builds/creation from the job's OWN world dir (T-21-06).
   // The world path is server-derived from the record, the build dir is a
-  // constant, the body is an empty object, and nothing is launched.
+  // constant, the body is an empty object, and nothing is launched. The
+  // assembly is staged next to the target and swapped in by rename, so a
+  // failed or locked deploy never leaves builds/creation half written.
   function deployJob(id) {
     const job = jobs.get(id);
     if (!job) return { status: 404, body: { ok: false, error: 'unknown job' } };
@@ -972,17 +1044,41 @@ function createJobManager({ spawn = require('node:child_process').spawn, repoRoo
     if (job.deployState === 'deploying' || job.deployState === 'deployed') {
       return { status: 409, body: { ok: false, error: job.deployState === 'deployed' ? 'already deployed' : 'deploy in progress' } };
     }
+    const worldProblem = deployWorldProblem(job.world);
+    if (worldProblem) return { status: 400, body: { ok: false, error: worldProblem } };
+    // The world dir is shared between jobs of the same world: refuse to ship a
+    // generation that is not the one this job recorded (WR-02).
+    const identityProblems = deployIdentityProblems({
+      worldDir: job.dirs.worldDir,
+      worldRel: path.relative(repoRoot, job.dirs.worldDir).split(path.sep).join('/'),
+      result: job.result,
+    });
+    if (identityProblems.length > 0) {
+      return { status: 409, body: { ok: false, error: `the world output no longer matches this job: ${identityProblems.join('; ')}` } };
+    }
     job.deployState = 'deploying';
+    const finalBuildDir = path.join(repoRoot, BUILD_REL);
+    const stagingDir = path.join(repoRoot, 'builds', `.staging-${job.world}-${job.id}`);
     let result;
     try {
+      fs.rmSync(stagingDir, { recursive: true, force: true });
       result = deploy(
         path.join(repoRoot, 'mods', 'ampang'),
-        path.join(repoRoot, BUILD_REL),
+        stagingDir,
         { map: job.world, fromWorld: job.dirs.worldDir, captureDir: path.join(repoRoot, 'captures', 'live') }
       );
+      if (result.ok) {
+        const swapped = swapBuildDir(stagingDir, finalBuildDir);
+        if (!swapped.ok) {
+          job.deployState = 'failed';
+          return { status: 500, body: { ok: false, error: swapped.error } };
+        }
+      }
     } catch (e) {
       job.deployState = 'failed';
       return { status: 500, body: { ok: false, error: String(e && e.message ? e.message : e) } };
+    } finally {
+      try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch { /* locked: leave evidence */ }
     }
     if (!result.ok) {
       job.deployState = 'failed';
@@ -1093,5 +1189,7 @@ module.exports = {
   checkRequestGuards,
   realpathDeepest,
   containedUnder,
+  deployWorldProblem,
+  deployIdentityProblems,
   createJobManager,
 };

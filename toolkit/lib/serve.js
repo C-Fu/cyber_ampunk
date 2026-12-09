@@ -412,6 +412,12 @@ function serve(dirArg, portArg, hostArg, probeArg, jobsArg, optsArg) {
     // <pin>/features.geojson, so it would 404 this path otherwise. Read-only,
     // no-store, never CORS; works with or without --jobs.
     if (p === '/__creation/index.json') {
+      // Read-only route: the picker only ever GETs it (IN-06).
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Allow: 'GET, HEAD' });
+        res.end(JSON.stringify({ ok: false, error: 'method not allowed' }));
+        return;
+      }
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify(creationIndex()));
       return;

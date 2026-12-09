@@ -572,4 +572,63 @@ function deployPristine(captureDir, buildDir) {
   };
 }
 
-module.exports = { deploy, deployPristine, deployShell, deployAmpangBase, deployThreeWorld, deployDirectory, walkFiles };
+// Replace targetDir with stagingDir without ever leaving the target half
+// written (PITFALLS H1): the swap is two renames - the old tree is moved
+// aside, then the staged tree is renamed in. Renames are retried because
+// Windows holds directory handles (an open game tab, antivirus); on a failed
+// second rename the previous tree is restored, and every error names the
+// locked path. A missing staging tree fails before the target moves.
+const RENAME_RETRY_MS = [0, 50, 100, 200, 400, 800, 1500, 2000];
+
+function sleepSync(ms) {
+  if (!(ms > 0)) return;
+  // The deploy route is synchronous, so the retry wait blocks the thread
+  // (Atomics.wait is allowed on the Node main thread).
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function renameWithRetry(from, to) {
+  let lastError = null;
+  for (const delay of RENAME_RETRY_MS) {
+    sleepSync(delay);
+    try {
+      fs.renameSync(from, to);
+      return null;
+    } catch (e) {
+      lastError = e;
+      const retryable = e && (e.code === 'EPERM' || e.code === 'EBUSY' || e.code === 'EACCES' || e.code === 'ENOTEMPTY');
+      if (!retryable) break;
+    }
+  }
+  return lastError;
+}
+
+function swapBuildDir(stagingDir, targetDir) {
+  if (!fs.existsSync(stagingDir)) return { ok: false, error: `staged build is missing: ${stagingDir}` };
+  const oldDir = `${targetDir}.old-${process.pid}`;
+  try { fs.rmSync(oldDir, { recursive: true, force: true }); } catch { /* locked leftover: rename below will retry */ }
+  let hadOld = false;
+  if (fs.existsSync(targetDir)) {
+    const moved = renameWithRetry(targetDir, oldDir);
+    if (moved) {
+      return { ok: false, error: `could not move the previous build aside (locked?): ${targetDir} (${moved.code || moved.message})` };
+    }
+    hadOld = true;
+  }
+  const placed = renameWithRetry(stagingDir, targetDir);
+  if (placed) {
+    let restored = true;
+    if (hadOld) restored = renameWithRetry(oldDir, targetDir) === null;
+    return {
+      ok: false,
+      error: `could not move the new build into place (locked?): ${targetDir} (${placed.code || placed.message})`
+        + (restored ? '' : `; the previous build is kept at ${oldDir}`),
+    };
+  }
+  if (hadOld) {
+    try { fs.rmSync(oldDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* locked: leave evidence */ }
+  }
+  return { ok: true };
+}
+
+module.exports = { deploy, deployPristine, deployShell, deployAmpangBase, deployThreeWorld, deployDirectory, walkFiles, swapBuildDir };

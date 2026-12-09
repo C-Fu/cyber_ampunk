@@ -27,34 +27,46 @@
 //                      negative (a tree without map.json) must fail closed.
 //   censusAndDeploy - (21-03) one real pin-only job through serve --jobs: the
 //                      done status carries `result` (pin/world/census arithmetically
-//                      consistent with the manifest, sidecar and emitted map),
-//                      `outDir` and a list summary `world`; /summary equals the
-//                      status result; POST /deploy assembles builds/creation from
-//                      the job's own world (metro pristine, ampang overlay, the
-//                      world just written) and refuses a second deploy, a deploy
-//                      while another job runs, a non-empty body and an unknown id.
+//                      consistent with the manifest, sidecar and emitted map - the
+//                      output hashes recomputed from the bytes on disk), `outDir`
+//                      and a list summary `world`; /summary equals the status
+//                      result; POST /deploy refuses a world dir whose map.json no
+//                      longer matches the job's recorded census (409) and then
+//                      assembles builds/creation from the job's own world (metro
+//                      pristine, ampang overlay, the world just written), records
+//                      `deployState` on the status, and refuses a second deploy, a
+//                      deploy while another job runs, a non-empty body and an
+//                      unknown id.
 //   creationIndex    - (21-03) GET /__creation/index.json with --jobs OFF: the
 //                      Putrajaya active pin first, creation pins newest-first,
 //                      a hostile $ name never listed, counts numbers-or-null,
-//                      JSON + no-store, and the /__creation/ mount allowlist
-//                      unchanged. Synthetic pin dirs are removed in a finally.
+//                      JSON + no-store, a non-GET method answered 405, and the
+//                      /__creation/ mount allowlist unchanged. Synthetic pin
+//                      dirs are uniquely named, swept when stale and removed in
+//                      a finally.
 // Usage: node tools/check-handoff.js [--self-check]
 //   --self-check feeds captured fixtures (in memory, no generation) to the SAME
 //   predicates the run sections use: wiresProblems (control clean; five
 //   mutations - road-moved, wires-empty, wire-y, sidecar-count, png-hash - each
 //   caught), treeProblems (control clean; a mutated metro hash caught),
-//   buildCensus (control clean; a +1 default bucket caught) and the picker
-//   comparator (control ordered; a shuffled list caught). A predicate that
-//   always returned [] would fail every mutation.
+//   buildCensus (control clean; a +1 default bucket caught; an absent bucket
+//   keeps fallbackPct/total null), deployIdentityProblems (control clean; a
+//   stale recorded hash and a missing record caught), deployWorldProblem
+//   (putrajaya accepted, metro refused), swapBuildDir (staging replaces the
+//   target; a missing staging tree is refused with the target kept) and the
+//   picker comparator (control ordered; a shuffled list caught). A predicate
+//   that always returned [] would fail every mutation.
 // Exit codes: 0 pass, 1 a check failed, 2 harness error.
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const cp = require('node:child_process');
 const http = require('node:http');
 const { serve, orderIndexPins, compareIndexPins } = require('../toolkit/lib/serve.js');
 const { freePort } = require('../toolkit/lib/serve-contract.js');
-const { buildCensus } = require('../toolkit/lib/jobs.js');
+const { buildCensus, deployIdentityProblems, deployWorldProblem } = require('../toolkit/lib/jobs.js');
+const { swapBuildDir } = require('../toolkit/lib/deploy.js');
 
 const REPO = path.join(__dirname, '..');
 const SELF_CHECK = process.argv.includes('--self-check');
@@ -390,6 +402,75 @@ function selfCheckSection() {
     pass: censusMutated.census.fallbackPct !== censusControl.census.fallbackPct && mutatedProblems.length > 0,
   });
 
+  // censusAbsentBucket (IN-01): with one height bucket absent the share is
+  // not computable - it must be null (and the bucket itself null), never 0.
+  const partialCensus = buildCensus({ map: {}, sidecar: {}, manifest: { counts: { heights: { measured: 5 } } } });
+  cases.push({
+    case: 'censusAbsentBucket/nullPct',
+    expected: 'pass',
+    observed: `fallbackPct ${partialCensus.census.fallbackPct}, default ${partialCensus.census.heights.default}, total ${partialCensus.census.heights.total}`,
+    pass: partialCensus.census.fallbackPct === null && partialCensus.census.heights.default === null
+      && partialCensus.census.heights.total === null,
+  });
+
+  // deployWorld (WR-03): only the three-world identity may deploy.
+  cases.push({
+    case: 'deployWorld/putrajaya',
+    expected: 'pass',
+    observed: String(deployWorldProblem('putrajaya_test')),
+    pass: deployWorldProblem('putrajaya_test') === null,
+  });
+  cases.push({
+    case: 'deployWorld/metro-refused',
+    expected: 'pass',
+    observed: String(deployWorldProblem('metro')),
+    pass: typeof deployWorldProblem('metro') === 'string',
+  });
+
+  // deployIdentity (WR-02): the recorded census hash is the identity - the
+  // matching world passes, a stale hash is caught, and a job without a
+  // recorded hash is refused.
+  const identityDir = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-identity-'));
+  try {
+    fs.writeFileSync(path.join(identityDir, 'map.json'), '{"name":"putrajaya_test"}\n');
+    const realHash = sha256File(path.join(identityDir, 'map.json'));
+    const identityArgs = { worldDir: identityDir, worldRel: 'mods/creation/overlay/maps/putrajaya_test' };
+    const identityClean = deployIdentityProblems({ ...identityArgs, result: { census: { outputs: { 'map.json': realHash } } } });
+    const identityStale = deployIdentityProblems({ ...identityArgs, result: { census: { outputs: { 'map.json': 'a'.repeat(64) } } } });
+    const identityMissing = deployIdentityProblems({ ...identityArgs, result: null });
+    cases.push({ case: 'deployIdentity/control', expected: 'pass', observed: identityClean.join('; ') || 'clean', pass: identityClean.length === 0 });
+    cases.push({ case: 'deployIdentity/stale-hash', expected: 'caught', observed: identityStale[0] || 'not caught', pass: identityStale.length > 0 });
+    cases.push({ case: 'deployIdentity/no-recorded-hash', expected: 'caught', observed: identityMissing[0] || 'not caught', pass: identityMissing.length > 0 });
+  } finally {
+    fs.rmSync(identityDir, { recursive: true, force: true });
+  }
+
+  // swapBuild (WR-10): the staged tree replaces the target; a missing staging
+  // tree is refused and the target is left exactly as it was.
+  const swapRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-swap-'));
+  try {
+    const swapTarget = path.join(swapRoot, 'target');
+    const swapStaging = path.join(swapRoot, 'staging');
+    fs.mkdirSync(swapTarget);
+    fs.mkdirSync(swapStaging);
+    fs.writeFileSync(path.join(swapTarget, 'a.txt'), 'old');
+    fs.writeFileSync(path.join(swapStaging, 'a.txt'), 'new');
+    const swapped = swapBuildDir(swapStaging, swapTarget);
+    const replaceOk = swapped.ok === true
+      && fs.readFileSync(path.join(swapTarget, 'a.txt'), 'utf8') === 'new'
+      && !fs.existsSync(swapStaging);
+    cases.push({ case: 'swapBuild/replace', expected: 'pass', observed: swapped.ok ? 'swapped' : swapped.error, pass: replaceOk });
+    const refused = swapBuildDir(path.join(swapRoot, 'missing'), swapTarget);
+    cases.push({
+      case: 'swapBuild/missing-staging-keeps-target',
+      expected: 'pass',
+      observed: refused.ok ? 'unexpected ok' : 'refused',
+      pass: refused.ok === false && fs.readFileSync(path.join(swapTarget, 'a.txt'), 'utf8') === 'new',
+    });
+  } finally {
+    fs.rmSync(swapRoot, { recursive: true, force: true });
+  }
+
   // indexOrder: the pure picker sorter/comparator. The control must return
   // putrajaya-first then createdAt desc (name asc tiebreak); a shuffled list
   // must fail the adjacent-pair comparator.
@@ -453,7 +534,10 @@ async function wiresVisualOnlySection(scratch) {
 
 // ---- section: deploy --from-world ----------------------------------------
 async function deployFromWorldSection(scratch) {
-  const CREATION_WORLD_REL = 'mods/creation/overlay/maps/putrajaya_test';
+  // The generated tree lives in the scratch dir, never the shared creation
+  // root (IN-05): --from-world takes any contained tree, so this section has
+  // no reason to mutate mods/creation.
+  const CREATION_WORLD_REL = path.relative(REPO, path.join(scratch, 'from-world', 'putrajaya_test')).split(path.sep).join('/');
   const creationWorld = path.join(REPO, CREATION_WORLD_REL);
   const putrajayaSource = path.join(REPO, 'mods', 'putrajaya_test', 'overlay', 'maps', 'putrajaya_test');
   const putrajayaExtract = path.join(REPO, 'mods', 'putrajaya_test', 'extract');
@@ -466,8 +550,8 @@ async function deployFromWorldSection(scratch) {
   const pinTreeBefore = treeDigest(activePinDir);
   const fileHash = (p) => (fs.existsSync(p) ? sha256File(p) : null);
 
-  // The creation world is the override source: generate it when absent (the
-  // create flow writes the same tree with --wires).
+  // The creation world is the override source: generate it inside the
+  // scratch tree (the create flow writes the same tree with --wires).
   if (!fs.existsSync(path.join(creationWorld, 'map.json'))) {
     const gen = generate(CREATION_WORLD_REL, ['--wires']);
     expect(gen.status === 0 && !!gen.verdict && gen.verdict.ok === true, 'deployFromWorld',
@@ -529,8 +613,21 @@ async function deployFromWorldSection(scratch) {
 // ---- section: census, summary and the deploy route -----------------------
 async function censusAndDeploySection() {
   const creation = path.join(REPO, 'mods', 'creation');
-  const fixturePin = 'handoff-fixture';
-  const fixtureDir = path.join(creation, 'extract', fixturePin);
+  const extractRoot = path.join(creation, 'extract');
+  // A unique fixture pin plus a start sweep (IN-05): a killed earlier run's
+  // fake pin is removed here instead of being listed by the picker forever.
+  // Only entries older than an hour are swept, so a concurrent run's live
+  // fixture is never removed.
+  const FIXTURE_PREFIX = 'handoff-fixture-';
+  try {
+    for (const name of fs.readdirSync(extractRoot)) {
+      if (!name.startsWith(FIXTURE_PREFIX)) continue;
+      const st = fs.statSync(path.join(extractRoot, name));
+      if (Date.now() - st.mtimeMs > 60 * 60 * 1000) fs.rmSync(path.join(extractRoot, name), { recursive: true, force: true });
+    }
+  } catch { /* no creation root yet */ }
+  const fixturePin = `${FIXTURE_PREFIX}${process.pid}-${Date.now().toString(36)}`;
+  const fixtureDir = path.join(extractRoot, fixturePin);
   const worldRel = 'mods/creation/overlay/maps/putrajaya_test';
   const worldDir = path.join(REPO, worldRel);
   const putrajayaExtract = path.join(REPO, 'mods', 'putrajaya_test', 'extract');
@@ -602,8 +699,21 @@ async function censusAndDeploySection() {
         `census.fillerRects ${result && result.census.fillerRects} != ${map ? map.fillers.length / 7 : '?'} (fillers on disk)`);
       expect(!!result && result.census.fallbackPct === expectedFallback, 'censusAndDeploy',
         `census.fallbackPct ${result && result.census.fallbackPct} != ${expectedFallback} (manifest buckets)`);
-      expect(!!result && !!sidecar && deepEqual(result.census.outputs, sidecar.outputsSha256), 'censusAndDeploy',
-        'census.outputs differs from the generation-record outputsSha256');
+      // The census hashes must be the bytes on disk (IN-02), not the sidecar
+      // read back against itself, and the manifest-derived counts must match
+      // the pin the job actually consumed.
+      const worldOutputs = {};
+      for (const f of ['map.json', 'landuse.png', 'minimap.png']) worldOutputs[f] = sha256File(path.join(worldDir, f));
+      expect(!!result && deepEqual(result.census.outputs, worldOutputs), 'censusAndDeploy',
+        'census.outputs differs from the bytes on disk in the world dir');
+      expect(!!sidecar && deepEqual(sidecar.outputsSha256, worldOutputs), 'censusAndDeploy',
+        'the generation-record outputsSha256 differs from the bytes on disk');
+      const fixtureCounts = fixtureManifest.counts || {};
+      for (const [field, want] of [['buildings', fixtureCounts.buildings], ['roads', fixtureCounts.roads],
+        ['water', fixtureCounts.water], ['drivable', fixtureCounts.drivableRoads]]) {
+        expect(!!result && result.census[field] === want, 'censusAndDeploy',
+          `census.${field} ${result && result.census[field]} != ${want} (pin manifest)`);
+      }
       expect(status.outDir === worldRel, 'censusAndDeploy', `status.outDir ${status.outDir} != ${worldRel}`);
 
       const list = await getJson('/__jobs');
@@ -639,6 +749,23 @@ async function censusAndDeploySection() {
           `second job settled ${second && second.json && second.json.state} (expected cancelled)`);
       }
 
+      // WR-02: the deploy identity is the job's recorded census hashes. The
+      // helper accepts the real world; one byte appended to map.json is
+      // refused with 409 before anything is assembled, and the original
+      // bytes are restored for the successful deploy below.
+      const identityClean = deployIdentityProblems({ worldDir, worldRel, result });
+      expect(identityClean.length === 0, 'censusAndDeploy', `deploy identity flagged the real world: ${identityClean.join('; ')}`);
+      const mapPath = path.join(worldDir, 'map.json');
+      const mapBytes = fs.readFileSync(mapPath);
+      fs.writeFileSync(mapPath, Buffer.concat([mapBytes, Buffer.from('\n')]));
+      const staleDeploy = await postJson(`/__jobs/${id}/deploy`, {});
+      fs.writeFileSync(mapPath, mapBytes);
+      expect(staleDeploy.status === 409, 'censusAndDeploy', `deploy of an overwritten world → ${staleDeploy.status} (expected 409)`);
+      let staleBody = null;
+      try { staleBody = JSON.parse(staleDeploy.body); } catch { staleBody = null; }
+      expect(!!staleBody && String(staleBody.error).includes('no longer matches this job'), 'censusAndDeploy',
+        `mismatch refusal ${staleBody && staleBody.error} must name the mismatch`);
+
       const dep = await postJson(`/__jobs/${id}/deploy`, {});
       let depBody = null;
       try { depBody = JSON.parse(dep.body); } catch { depBody = null; }
@@ -660,6 +787,12 @@ async function censusAndDeploySection() {
       const builtWorld = path.join(build, 'maps', 'putrajaya_test', 'map.json');
       expect(fs.existsSync(builtWorld) && sha256File(builtWorld) === sha256File(path.join(worldDir, 'map.json')), 'censusAndDeploy',
         'builds/creation/maps/putrajaya_test/map.json is not the job world (a default-tree deploy would fail this)');
+
+      // IN-07: the deploy state is part of the status payload, so a reload
+      // restores the Deployed state instead of re-offering Deploy.
+      const depStatus = await getJson(`/__jobs/${id}`);
+      expect(depStatus.status === 200 && !!depStatus.json && depStatus.json.deployState === 'deployed', 'censusAndDeploy',
+        `status deployState after deploy: ${depStatus.json && depStatus.json.deployState} (expected deployed)`);
 
       const dep2 = await postJson(`/__jobs/${id}/deploy`, {});
       expect(dep2.status === 409, 'censusAndDeploy', `second deploy → ${dep2.status} (expected 409)`);
@@ -701,6 +834,11 @@ async function creationIndexSection() {
     let body = null;
     try { body = JSON.parse(r.body); } catch { body = null; }
     expect(r.status === 200, 'creationIndex', `GET /__creation/index.json → ${r.status}`);
+    // IN-06: the index is read-only - any other method is a 405, not a JSON answer.
+    const postIndex = await request(srv.port, 'POST', '/__creation/index.json');
+    expect(postIndex.status === 405, 'creationIndex', `POST /__creation/index.json → ${postIndex.status} (expected 405)`);
+    expect(String(postIndex.headers.allow || '').includes('GET'), 'creationIndex',
+      `405 must name Allow: GET, HEAD (got ${postIndex.headers.allow})`);
     expect(!!body && body.ok === true, 'creationIndex', `index ok ${body && body.ok}`);
     expect(!!body && !!body.active && body.active.pin === activePin, 'creationIndex', `active.pin ${body && body.active && body.active.pin} != ${activePin}`);
     expect(!!body && Array.isArray(body.pins) && body.pins.length > 0 && body.pins[0].name === activePin && body.pins[0].root === 'putrajaya',

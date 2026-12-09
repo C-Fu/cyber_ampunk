@@ -1295,9 +1295,22 @@ function renderJob(status) {
 async function renderDone(status) {
   if (jobErrorEl) jobErrorEl.hidden = true;
   if (deployBlockEl) deployBlockEl.hidden = false;
+  // A reload must not re-offer Deploy for a job the server already deployed
+  // (IN-07): the deploy state rides on the status payload.
+  const deployState = status && typeof status.deployState === 'string' ? status.deployState : null;
+  if (deployState === 'deployed') deployed = true;
   if (deployButtonEl) {
-    deployButtonEl.disabled = deployed || deployInFlight;
-    deployButtonEl.textContent = deployed ? 'Deployed' : 'Deploy to builds/creation';
+    deployButtonEl.disabled = deployed || deployInFlight || deployState === 'deploying';
+    deployButtonEl.textContent = deployed ? 'Deployed' : (deployState === 'deploying' ? 'Deploying…' : 'Deploy to builds/creation');
+  }
+  if (deployStatusEl) {
+    if (deployState === 'deployed') {
+      deployStatusEl.textContent = 'Deployed';
+      deployStatusEl.dataset.state = 'deployed';
+    } else if (deployState === 'deploying') {
+      deployStatusEl.textContent = 'Deploying…';
+      deployStatusEl.dataset.state = 'deploying';
+    }
   }
   let result = status && status.result ? status.result : null;
   if (!result && currentJobId) {

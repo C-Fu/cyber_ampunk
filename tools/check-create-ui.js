@@ -569,6 +569,10 @@ function resultsPanelFailures(html, js, css) {
   for (const literal of ['95.7', '464']) {
     if (js.includes(literal)) add(`census literal ${literal} must not be hardcoded in create.js`);
   }
+  // IN-07: a reload restores the deploy state from the status payload.
+  const renderDoneSrc = extractFunction(js, 'renderDone');
+  if (!renderDoneSrc) add('renderDone must exist');
+  else if (!renderDoneSrc.includes('deployState')) add('renderDone must restore the deploy state from the status payload (IN-07)');
   const fallbackRule = (css.match(/[^\n{}]*census-fallback[^{]*\{[^}]*\}/) || [''])[0];
   if (!fallbackRule) add('create.css must carry a .census-fallback rule');
   else {
