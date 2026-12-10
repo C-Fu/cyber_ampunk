@@ -301,7 +301,11 @@ function buildWaypoints(steps, fromNode, nodes, edges) {
 // first (oneway respected); the undirected search is used ONLY when no directed
 // path exists and that fallback is recorded (respectsOneway=false + reason),
 // never silently claimed as directed.
-function routeTo(graph, fromNode, toEdgeIndex) {
+//
+// opts.destNode pins the destination endpoint (a bridge's legal entry is the
+// upstream end of its one-way direction, not whichever end happens to be
+// nearest to the spawn). An unknown pin falls back to the nearest endpoint.
+function routeTo(graph, fromNode, toEdgeIndex, opts = {}) {
   const edges = graph && Array.isArray(graph.edges) ? graph.edges : [];
   const nodes = graph && Array.isArray(graph.nodes) ? graph.nodes : [];
   const target = edges[toEdgeIndex];
@@ -312,10 +316,12 @@ function routeTo(graph, fromNode, toEdgeIndex) {
   if (!start) {
     return { waypoints: [], lengthM: 0, respectsOneway: false, directedFound: false, fallbackReason: `unknown start node ${fromNode}`, destinationNode: null };
   }
-  const dest = nearestEndpoint(target, start, nodes);
+  const pinned = opts.destNode !== undefined && opts.destNode !== null && (opts.destNode === target.a || opts.destNode === target.b);
+  const dest = pinned ? opts.destNode : nearestEndpoint(target, start, nodes);
+  const destinationChoice = pinned ? 'pinned' : 'nearest';
   if (dest === fromNode) {
     const p = [start[0], start[1]];
-    return { waypoints: [p], lengthM: 0, respectsOneway: true, directedFound: true, fallbackReason: null, destinationNode: dest };
+    return { waypoints: [p], lengthM: 0, respectsOneway: true, directedFound: true, fallbackReason: null, destinationNode: dest, destinationChoice };
   }
   const directed = dijkstraRoute(edges, nodes.length, fromNode, dest, true);
   if (directed) {
@@ -326,11 +332,12 @@ function routeTo(graph, fromNode, toEdgeIndex) {
       directedFound: true,
       fallbackReason: null,
       destinationNode: dest,
+      destinationChoice,
     };
   }
   const undirected = dijkstraRoute(edges, nodes.length, fromNode, dest, false);
   if (!undirected) {
-    return { waypoints: [], lengthM: 0, respectsOneway: false, directedFound: false, fallbackReason: `no path (directed or undirected) from node ${fromNode} to edge ${toEdgeIndex} (destination node ${dest})`, destinationNode: dest };
+    return { waypoints: [], lengthM: 0, respectsOneway: false, directedFound: false, fallbackReason: `no path (directed or undirected) from node ${fromNode} to edge ${toEdgeIndex} (destination node ${dest})`, destinationNode: dest, destinationChoice };
   }
   return {
     waypoints: buildWaypoints(undirected.steps, fromNode, nodes, edges),
@@ -339,6 +346,7 @@ function routeTo(graph, fromNode, toEdgeIndex) {
     directedFound: false,
     fallbackReason: `no directed path to node ${dest}; undirected fallback traversed one-way edges against their travel direction`,
     destinationNode: dest,
+    destinationChoice,
   };
 }
 
@@ -424,7 +432,9 @@ function bridgeSpan(samples, points, nearM = 30) {
   for (const run of runs) {
     const minT = Math.min(...run);
     const maxT = Math.max(...run);
-    if (!best || maxT - minT > best.span) best = { minT, maxT, span: maxT - minT, samples: run.length };
+    // firstT/lastT are the run's ORDERED ends (minT/maxT are unordered): they
+    // are what tells a forward traversal from a backward one.
+    if (!best || maxT - minT > best.span) best = { minT, maxT, span: maxT - minT, samples: run.length, firstT: run[0], lastT: run[run.length - 1] };
   }
   return {
     minT: Math.min(...ts),
@@ -434,6 +444,82 @@ function bridgeSpan(samples, points, nearM = 30) {
     runs: runs.length,
     onBridgeSamples: ts.length,
   };
+}
+
+// ----------------------------------------------------------- deck dwell proof --
+
+// The ordered deck frame of a traversal polyline: start (t=0), end (t=1), unit
+// direction start -> end, length and compass bearing. Pure: the caller decides
+// which end to stage at and which way to dwell.
+function deckFrame(points) {
+  if (!Array.isArray(points) || points.length < 2) return null;
+  const start = points[0];
+  const end = points[points.length - 1];
+  const dx = end[0] - start[0], dz = end[1] - start[1];
+  const lengthM = Math.hypot(dx, dz);
+  if (!(lengthM > 0)) return null;
+  return {
+    start: [start[0], start[1]],
+    end: [end[0], end[1]],
+    dir: [dx / lengthM, dz / lengthM],
+    lengthM,
+    bearingDeg: (Math.atan2(dx, dz) * 180) / Math.PI,
+  };
+}
+
+// The point at arc-length fraction t (0..1) along a polyline.
+function pointAtFraction(points, t) {
+  if (!Array.isArray(points) || points.length < 2) return points && points.length ? [points[0][0], points[0][1]] : [0, 0];
+  const total = polylineLength(points);
+  if (!(total > 0)) return [points[0][0], points[0][1]];
+  const target = Math.max(0, Math.min(1, t)) * total;
+  let acc = 0;
+  for (let i = 0; i + 1 < points.length; i++) {
+    const p0 = points[i], p1 = points[i + 1];
+    const segLen = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+    if (segLen === 0) continue;
+    if (acc + segLen >= target) {
+      const f = (target - acc) / segLen;
+      return [p0[0] + (p1[0] - p0[0]) * f, p0[1] + (p1[1] - p0[1]) * f];
+    }
+    acc += segLen;
+  }
+  const last = points[points.length - 1];
+  return [last[0], last[1]];
+}
+
+// Span proof over ONLY the samples recorded during the controlled deck dwell
+// (each sample carries `dwell: true`; anything else is ignored). This is the
+// same contiguous monotone in-band run contract as bridgeSpan - the dwell
+// window only says WHEN the proof run must have happened: a crossing that
+// wanders on and off the deck before/after the controlled run no longer counts.
+// `direction` is the ordered travel of the best run ('increasing' when the run
+// moves in the polyline's own entry -> exit orientation).
+const DWELL_MIN_IN_BAND_SAMPLES = 4;
+function dwellSpan(samples, points, nearM = 8, opts = {}) {
+  const dwellFlag = opts.dwellFlag || 'dwell';
+  const window = [];
+  for (const s of samples || []) {
+    if (!s || typeof s !== 'object' || s[dwellFlag] !== true) continue;
+    if (Array.isArray(s.pos)) window.push(s.pos);
+  }
+  const span = bridgeSpan(window, points, nearM);
+  const run = span.bestRun;
+  const direction = run ? (run.lastT > run.firstT ? 'increasing' : run.lastT < run.firstT ? 'decreasing' : 'flat') : null;
+  return { ...span, direction, windowSamples: window.length };
+}
+
+// The bridgeCrossed marker: the SAME 0.8 close-band span threshold and the
+// SAME >= 2 close fast samples as Phase 18, but the span must come from the
+// dwell window and the proven run must travel entry -> exit (increasing t).
+// A backward run (1 -> 0) or a non-dwell crossing can never satisfy it.
+const BRIDGE_MIN_SPAN = 0.8;
+function dwellCrossed(dwell, closeFastSamples) {
+  return !!dwell
+    && dwell.span >= BRIDGE_MIN_SPAN
+    && dwell.direction === 'increasing'
+    && dwell.onBridgeSamples >= DWELL_MIN_IN_BAND_SAMPLES
+    && Number(closeFastSamples) >= 2;
 }
 
 // Accumulated signed angle around a centre while samples stay in the band
@@ -486,6 +572,12 @@ module.exports = {
   findRoundaboutRing,
   routeTo,
   bridgeSpan,
+  deckFrame,
+  pointAtFraction,
+  dwellSpan,
+  dwellCrossed,
+  BRIDGE_MIN_SPAN,
+  DWELL_MIN_IN_BAND_SAMPLES,
   ringProgress,
   ringLoopPoints,
 };
