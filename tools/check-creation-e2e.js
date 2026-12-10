@@ -12,11 +12,25 @@
 // Usage:
 //   node tools/check-creation-e2e.js               run the E2E (long: bakes)
 //   node tools/check-creation-e2e.js --self-check  exercise the pure helpers
+//   node tools/check-creation-e2e.js --from-artifacts [--rewrite]
+//                                                 re-evaluate the recorded
+//                                                 22-E2E.json/22-PROGRESS.json
+//                                                 (--rewrite updates them to the
+//                                                 re-scoped contract)
 // Exit codes: 0 pass, 1 a marker failed, 2 harness error.
 // Last stdout line: one JSON document
 //   run mode:      { ok, verdict, mode, location, env, postBody, job, census,
 //                    viewer, deploy, boot, drive, putrajaya, markers, durationMs }
+//   from-artifacts:{ ok, verdict, mode, artifacts, markers, progress, rewritten }
 //   self-check:    { ok, verdict, mode: 'self-check', cases, failures }
+// Markers (12): jobDone, freshPin, censusShown, censusMatchesStatus,
+// viewerShowsNewPin, deployed, launchHintShown, bootPass, drivePass,
+// progressStages, progressTimeline, putrajayaUntouched. progressTimeline is the
+// PROOF-04 contract after the recorded 2026-12-10 re-scope: the artifact holds
+// a >= 3-transition stage timeline (including generate) with monotonic
+// timestamps and elapsed ms at a recorded 2 s poll interval. The multi-minute
+// threshold is retired as a REQUIREMENT (multiMinuteRequired: false) but still
+// decides whether the fallback job is recorded (needsProgressFallback).
 // Artifacts (run mode): 22-E2E.json, 22-PROGRESS.json and 22-E2E.md in the
 // phase dir; screenshots only under builds/22-e2e/ (gitignored).
 const fs = require('node:fs');
@@ -45,11 +59,13 @@ const SHOT_DIR = path.join(ROOT, 'builds', '22-e2e');
 
 const POLL_INTERVAL_MS = 2000;
 const JOB_DEADLINE_MS = 20 * 60 * 1000;
-// PROOF-04 is "multi-minute progress evidence": a job is multi-minute at two
-// minutes. The primary Merdeka bake can be ~1 min (Phase 17 recorded 55 s), so
-// when it is short ONE full-Putrajaya-window job is recorded as the fallback.
-// Never lower this threshold without a recorded decision.
+// PROOF-04 was re-scoped by recorded decision on 2026-12-10 (see
+// RESCOPE_REASON): the multi-minute threshold is no longer a requirement. It
+// still decides whether the fallback full-window job is recorded, and the
+// MEASURED multiMinute boolean is still written to the artifact.
 const MULTI_MINUTE_THRESHOLD_MS = 120000;
+const RESCOPE_REASON = 'PROOF-04 re-scoped by recorded decision (2026-12-10, user sign-off): the multi-minute threshold is retired - the optimized pipeline measured 68694 ms for the Merdeka job and 12009 ms for the full Putrajaya window via the osmium path, so a multi-minute job no longer exists on this machine. The progress contract is the recorded multi-stage timeline: >= 3 stage transitions including generate, monotonically non-decreasing timestamps with elapsed ms, 2 s poll interval.';
+const MARKER_ORDER = ['jobDone', 'freshPin', 'censusShown', 'censusMatchesStatus', 'viewerShowsNewPin', 'deployed', 'launchHintShown', 'bootPass', 'drivePass', 'progressStages', 'progressTimeline', 'putrajayaUntouched'];
 const FALLBACK_CENTER = Object.freeze({ lat: 2.934, lon: 101.681 });
 const FALLBACK_SIZE = Object.freeze([2400, 2000]);
 const JOB_ID_RE = /^[0-9a-f-]{36}$/;
@@ -229,6 +245,52 @@ function progressDecisionComparator(pred) {
   try { return pred(55000) === true && pred(180000) === false; } catch { return false; }
 }
 
+// The PROOF-04 contract after the 2026-12-10 re-scope: a recorded multi-stage
+// timeline, not a duration. Returns an array of problems ([] = valid). The
+// recorded transitions must equal the reducer over the recorded samples, so a
+// hand-edited timeline is caught, and the same document with a shortened or
+// non-monotonic timeline must fail (the --self-check mutants).
+function progressProblems(doc) {
+  const problems = [];
+  if (!doc || typeof doc !== 'object') return ['progress document is not an object'];
+  if (doc.pollIntervalMs !== POLL_INTERVAL_MS) problems.push(`pollIntervalMs ${JSON.stringify(doc.pollIntervalMs)} != ${POLL_INTERVAL_MS}`);
+  const job = doc.job;
+  if (!job || typeof job !== 'object') return [...problems, 'job is missing'];
+  const samples = Array.isArray(job.samples) ? job.samples : [];
+  if (samples.length === 0) problems.push('job.samples is empty');
+  for (let i = 1; i < samples.length; i++) {
+    if (!(Number.isFinite(samples[i].tMs) && samples[i].tMs >= samples[i - 1].tMs)) {
+      problems.push(`sample tMs decreases at index ${i}`);
+      break;
+    }
+  }
+  const transitions = Array.isArray(job.stageTransitions) ? job.stageTransitions : [];
+  if (transitions.length < 3) problems.push(`fewer than 3 stage transitions: ${transitions.length}`);
+  if (!transitions.some((t) => t.stage === 'generate')) problems.push('stage transitions do not include generate');
+  for (let i = 0; i < transitions.length; i++) {
+    if (!Number.isFinite(transitions[i].elapsedMs)) problems.push(`transition ${i} (${transitions[i].stage}) has no elapsedMs`);
+    if (i > 0 && !(Number.isFinite(transitions[i].firstSeenAtMs) && transitions[i].firstSeenAtMs >= transitions[i - 1].firstSeenAtMs)) {
+      problems.push(`non-monotonic firstSeenAtMs at index ${i}`);
+    }
+    if (i > 0 && transitions[i].stage === transitions[i - 1].stage) problems.push(`duplicate stage transition at index ${i}: ${transitions[i].stage}`);
+  }
+  const derived = buildTimeline(samples).stageTransitions;
+  if (JSON.stringify(derived) !== JSON.stringify(transitions)) problems.push('recorded stageTransitions differ from the reducer over the samples');
+  const tail = samples[samples.length - 1];
+  if (!job.final || typeof job.final !== 'object') problems.push('job.final is missing');
+  else if (tail && (job.final.state !== tail.state || job.final.stage !== tail.stage || job.final.elapsedMs !== tail.elapsedMs)) problems.push('job.final does not equal the last sample');
+  if (!Number.isFinite(job.elapsedMs)) problems.push('job.elapsedMs is not recorded');
+  if (doc.fallback) {
+    const fb = doc.fallback;
+    if (!Number.isFinite(fb.elapsedMs)) problems.push('fallback.elapsedMs is not recorded');
+    if (!Array.isArray(fb.samples) || fb.samples.length === 0) problems.push('fallback.samples is empty');
+    if (!Array.isArray(fb.stageTransitions) || fb.stageTransitions.length === 0) problems.push('fallback.stageTransitions is empty');
+    if (typeof fb.reason !== 'string' || !fb.reason) problems.push('fallback.reason is not recorded');
+  }
+  if (typeof doc.multiMinute !== 'boolean') problems.push('multiMinute is not a boolean');
+  return problems;
+}
+
 // Structural deep equality for the recorded POST body (arrays in order).
 function deepEqual(a, b) {
   if (a === b) return true;
@@ -321,6 +383,28 @@ function selfCheck() {
   // progressDecision: the real predicate discriminates; a constant-false one fails.
   add('progressDecision/control', 'true at 55 s and false at 180 s', JSON.stringify({ at55s: needsProgressFallback(55000), at180s: needsProgressFallback(180000) }), progressDecisionComparator(needsProgressFallback));
   add('progressDecision/always-false', 'comparator rejects a predicate that is always false', JSON.stringify(progressDecisionComparator(() => false)), progressDecisionComparator(() => false) === false);
+
+  // progressTimeline (the re-scoped PROOF-04 contract): the control is accepted,
+  // a shortened timeline and a non-monotonic one are each caught.
+  const progressControl = () => {
+    const tl = buildTimeline(samples);
+    return {
+      pollIntervalMs: POLL_INTERVAL_MS,
+      job: { jobId: 'fixture', world: WORLD, location: { lat: CENTER.lat, lon: CENTER.lon, w: SIZE[0], h: SIZE[1] }, samples: tl.samples, stageTransitions: tl.stageTransitions, final: tl.final, elapsedMs: tl.final.elapsedMs },
+      fallback: null,
+      multiMinute: false,
+    };
+  };
+  const progressControlProblems = progressProblems(progressControl());
+  add('progressTimeline/control', 'no problems', JSON.stringify(progressControlProblems), progressControlProblems.length === 0);
+  const fewerStages = progressControl();
+  fewerStages.job.stageTransitions = fewerStages.job.stageTransitions.slice(0, 2);
+  const fewerProblems = progressProblems(fewerStages);
+  add('progressTimeline/fewer-stages', 'a problem naming < 3 transitions', JSON.stringify(fewerProblems), fewerProblems.some((p) => /fewer than 3/.test(p)));
+  const nonMonotonic = progressControl();
+  nonMonotonic.job.stageTransitions[1].firstSeenAtMs = nonMonotonic.job.stageTransitions[0].firstSeenAtMs - 1000;
+  const nonMonotonicProblems = progressProblems(nonMonotonic);
+  add('progressTimeline/non-monotonic', 'a problem naming non-monotonic firstSeenAtMs', JSON.stringify(nonMonotonicProblems), nonMonotonicProblems.some((p) => /non-monotonic/.test(p)));
 
   const failures = cases.filter((c) => !c.pass).map((c) => c.case);
   const ok = failures.length === 0;
@@ -443,7 +527,7 @@ async function run() {
     Object.assign(evidence, extra);
     const markers = evidence.markers || {};
     const ok = Object.values(markers).length > 0 && Object.values(markers).every((v) => v === true);
-    const out = { ok, verdict: ok ? 'PASS' : 'FAIL', mode: 'run', ...evidence, markers, durationMs: Date.now() - runStart };
+    const out = { ok, verdict: ok ? 'PASS' : 'FAIL', mode: 'run', ...evidence, markers, multiMinuteRequired: false, rescopeReason: RESCOPE_REASON, durationMs: Date.now() - runStart };
     return out;
   };
 
@@ -686,12 +770,13 @@ async function run() {
         stageTransitions: fbTimeline.stageTransitions,
         final: fbTimeline.final,
         elapsedMs: fbPoll.status.elapsedMs,
-        reason: `the primary job finished in ${primaryStatus.elapsedMs} ms, under the ${MULTI_MINUTE_THRESHOLD_MS} ms multi-minute threshold`,
+        reason: `the primary job finished in ${primaryStatus.elapsedMs} ms, under the ${MULTI_MINUTE_THRESHOLD_MS} ms threshold; the full Putrajaya window is recorded as the fallback`,
       };
-      multiMinute = fbPoll.status.elapsedMs >= MULTI_MINUTE_THRESHOLD_MS;
-    } else {
-      multiMinute = true;
     }
+    // The MEASURED multi-minute boolean -- no longer a requirement (see
+    // RESCOPE_REASON): true only when a recorded job really exceeded the threshold.
+    multiMinute = primaryStatus.elapsedMs >= MULTI_MINUTE_THRESHOLD_MS
+      || !!(fallback && fallback.elapsedMs >= MULTI_MINUTE_THRESHOLD_MS);
 
     // 11. Boot + drive on the deployed build (the browser/server above close first).
     await browser.close().catch(() => {});
@@ -719,7 +804,33 @@ async function run() {
       unchanged: firstSnapshotChange(putrajayaBefore, putrajayaAfter) === null && activeShaBefore === activeShaAfter,
     };
 
-    // 13. The twelve markers.
+    // 13. The progress document (the PROOF-04 evidence) is built BEFORE the
+    // markers so progressTimeline judges the exact artifact that is written.
+    const progressDoc = {
+      pollIntervalMs: POLL_INTERVAL_MS,
+      thresholdMs: MULTI_MINUTE_THRESHOLD_MS,
+      multiMinuteRequired: false,
+      rescopeReason: RESCOPE_REASON,
+      job: {
+        jobId: primary.id,
+        world: WORLD,
+        location: { lat: CENTER.lat, lon: CENTER.lon, w: SIZE[0], h: SIZE[1] },
+        samples: primary.timeline.samples,
+        stageTransitions: primary.timeline.stageTransitions,
+        final: primary.timeline.final,
+        elapsedMs: primary.status.elapsedMs,
+      },
+      fallback,
+      multiMinute,
+    };
+    evidence.measuredDurations = {
+      primaryJobMs: primary.status.elapsedMs,
+      fallbackJobMs: fallback ? fallback.elapsedMs : null,
+      multiMinute,
+      pollIntervalMs: POLL_INTERVAL_MS,
+    };
+
+    // 14. The twelve markers (progressTimeline = the re-scoped PROOF-04 contract).
     const distinctStages = primaryTimeline.stageTransitions.map((s) => s.stage);
     evidence.markers = {
       jobDone: primaryStatus.state === 'done',
@@ -732,7 +843,7 @@ async function run() {
       bootPass: boot.verdict === 'PASS',
       drivePass: drive.verdict === 'PASS',
       progressStages: distinctStages.length >= 3 && distinctStages.includes('generate'),
-      multiMinuteJob: multiMinute,
+      progressTimeline: progressProblems(progressDoc).length === 0,
       putrajayaUntouched: evidence.putrajaya.unchanged,
     };
   } finally {
@@ -744,23 +855,8 @@ async function run() {
     try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch { /* best effort */ }
   }
 
-  // 14. Write the three evidence files (validated first).
+  // 15. Write the three evidence files (validated first).
   const out = finish();
-  const progressDoc = {
-    pollIntervalMs: POLL_INTERVAL_MS,
-    thresholdMs: MULTI_MINUTE_THRESHOLD_MS,
-    job: {
-      jobId: primary.id,
-      world: WORLD,
-      location: { lat: CENTER.lat, lon: CENTER.lon, w: SIZE[0], h: SIZE[1] },
-      samples: primary.timeline.samples,
-      stageTransitions: primary.timeline.stageTransitions,
-      final: primary.timeline.final,
-      elapsedMs: primary.status.elapsedMs,
-    },
-    fallback,
-    multiMinute,
-  };
   const problems = [...validateArtifactShape(out), ...validateArtifactShape(progressDoc)];
   if (problems.length) throw new Error(`artifact shape invalid: ${problems.join('; ')}`);
   fs.mkdirSync(ARTIFACT_DIR, { recursive: true });
@@ -768,6 +864,74 @@ async function run() {
   fs.writeFileSync(path.join(ARTIFACT_DIR, '22-PROGRESS.json'), JSON.stringify(progressDoc, null, 2) + '\n');
   fs.writeFileSync(path.join(ARTIFACT_DIR, '22-E2E.md'), renderMarkdown(out, progressDoc));
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// --from-artifacts: re-evaluate the RECORDED evidence under the current
+// contract without re-running the E2E. Every measurement (samples, durations,
+// hashes) is read verbatim; only the interpretation fields are recomputed.
+// --rewrite updates the two artifacts (and the markdown) to the re-scoped
+// contract, preserving every measurement.
+// ---------------------------------------------------------------------------
+function fromArtifacts({ rewrite = false } = {}) {
+  const e2ePath = path.join(ARTIFACT_DIR, '22-E2E.json');
+  const progressPath = path.join(ARTIFACT_DIR, '22-PROGRESS.json');
+  const e2e = JSON.parse(fs.readFileSync(e2ePath, 'utf8'));
+  const progress = JSON.parse(fs.readFileSync(progressPath, 'utf8'));
+  const progressProblemList = progressProblems(progress);
+  const stored = e2e.markers || {};
+  const markers = {};
+  for (const key of MARKER_ORDER) {
+    if (key === 'progressTimeline') markers[key] = progressProblemList.length === 0;
+    else if (Object.prototype.hasOwnProperty.call(stored, key)) markers[key] = stored[key];
+  }
+  const ok = Object.values(markers).every((v) => v === true);
+  let rewritten = false;
+  if (rewrite && progressProblemList.length === 0) {
+    progress.multiMinuteRequired = false;
+    progress.rescopeReason = RESCOPE_REASON;
+    const updated = {
+      ...e2e,
+      ok,
+      verdict: ok ? 'PASS' : 'FAIL',
+      markers,
+      multiMinute: progress.multiMinute,
+      multiMinuteRequired: false,
+      rescopeReason: RESCOPE_REASON,
+      measuredDurations: {
+        primaryJobMs: progress.job.elapsedMs,
+        fallbackJobMs: progress.fallback ? progress.fallback.elapsedMs : null,
+        multiMinute: progress.multiMinute,
+        pollIntervalMs: progress.pollIntervalMs,
+      },
+    };
+    const shape = [...validateArtifactShape(updated), ...validateArtifactShape(progress)];
+    if (shape.length) throw new Error(`artifact shape invalid: ${shape.join('; ')}`);
+    fs.writeFileSync(e2ePath, JSON.stringify(updated, null, 2) + '\n');
+    fs.writeFileSync(progressPath, JSON.stringify(progress, null, 2) + '\n');
+    fs.writeFileSync(path.join(ARTIFACT_DIR, '22-E2E.md'), renderMarkdown(updated, progress));
+    rewritten = true;
+  }
+  const out = {
+    ok,
+    verdict: ok ? 'PASS' : 'FAIL',
+    mode: 'from-artifacts',
+    artifacts: ['22-E2E.json', '22-PROGRESS.json'],
+    markers,
+    progress: {
+      pollIntervalMs: progress.pollIntervalMs,
+      primaryJobMs: progress.job.elapsedMs,
+      fallbackJobMs: progress.fallback ? progress.fallback.elapsedMs : null,
+      multiMinute: progress.multiMinute,
+      multiMinuteRequired: false,
+      stages: (progress.job.stageTransitions || []).map((s) => s.stage),
+      problems: progressProblemList,
+    },
+    previousMultiMinuteJob: Object.prototype.hasOwnProperty.call(stored, 'multiMinuteJob') ? stored.multiMinuteJob : null,
+    rewritten,
+  };
+  console.log(JSON.stringify(out));
+  return ok ? 0 : 1;
 }
 
 // The concise human record: stage table, census, viewer, deploy, boot/drive,
@@ -835,7 +999,13 @@ function renderMarkdown(e2e, progress) {
     for (const s of job.stageTransitions) L(`| ${s.stage} | ${s.firstSeenAtMs} | ${s.elapsedMs} |`);
     L();
   }
-  L(`multiMinute: **${progress.multiMinute}**`);
+  L(`multiMinute (measured): **${progress.multiMinute}** · multiMinuteRequired: **${progress.multiMinuteRequired === false ? 'false' : 'true (not recorded)'}**`);
+  if (progress.rescopeReason) {
+    L();
+    L('### PROOF-04 re-scope (recorded decision)');
+    L();
+    L(progress.rescopeReason);
+  }
   L();
   return lines.join('\n');
 }
@@ -843,6 +1013,10 @@ function renderMarkdown(e2e, progress) {
 (async () => {
   if (SELF_CHECK) {
     process.exitCode = selfCheck();
+    return;
+  }
+  if (process.argv.includes('--from-artifacts')) {
+    process.exitCode = fromArtifacts({ rewrite: process.argv.includes('--rewrite') });
     return;
   }
   let out;

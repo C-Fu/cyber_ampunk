@@ -1,0 +1,379 @@
+{
+  "pollIntervalMs": 2000,
+  "thresholdMs": 120000,
+  "job": {
+    "jobId": "ffc05eae-1ccb-46c2-a434-3e49fbface30",
+    "world": "putrajaya_test",
+    "location": {
+      "lat": 3.1478,
+      "lon": 101.6937,
+      "w": 800,
+      "h": 800
+    },
+    "samples": [
+      {
+        "tMs": 0,
+        "at": "2026-12-09T22:56:21.786Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 111
+      },
+      {
+        "tMs": 2013,
+        "at": "2026-12-09T22:56:23.795Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 2123
+      },
+      {
+        "tMs": 4018,
+        "at": "2026-12-09T22:56:25.799Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 4126
+      },
+      {
+        "tMs": 6022,
+        "at": "2026-12-09T22:56:27.803Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 6131
+      },
+      {
+        "tMs": 8033,
+        "at": "2026-12-09T22:56:29.815Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 8142
+      },
+      {
+        "tMs": 10043,
+        "at": "2026-12-09T22:56:31.824Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 10152
+      },
+      {
+        "tMs": 12048,
+        "at": "2026-12-09T22:56:33.829Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 12156
+      },
+      {
+        "tMs": 14054,
+        "at": "2026-12-09T22:56:35.836Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 14163
+      },
+      {
+        "tMs": 16060,
+        "at": "2026-12-09T22:56:37.840Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 16168
+      },
+      {
+        "tMs": 18073,
+        "at": "2026-12-09T22:56:39.853Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 18181
+      },
+      {
+        "tMs": 20080,
+        "at": "2026-12-09T22:56:41.862Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 20189
+      },
+      {
+        "tMs": 22093,
+        "at": "2026-12-09T22:56:43.874Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 22201
+      },
+      {
+        "tMs": 24110,
+        "at": "2026-12-09T22:56:45.891Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 24218
+      },
+      {
+        "tMs": 26121,
+        "at": "2026-12-09T22:56:47.902Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 26230
+      },
+      {
+        "tMs": 28125,
+        "at": "2026-12-09T22:56:49.906Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 28234
+      },
+      {
+        "tMs": 30130,
+        "at": "2026-12-09T22:56:51.911Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 30238
+      },
+      {
+        "tMs": 32138,
+        "at": "2026-12-09T22:56:53.918Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 32246
+      },
+      {
+        "tMs": 34155,
+        "at": "2026-12-09T22:56:55.936Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 34264
+      },
+      {
+        "tMs": 36161,
+        "at": "2026-12-09T22:56:57.942Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 36270
+      },
+      {
+        "tMs": 38175,
+        "at": "2026-12-09T22:56:59.956Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 38284
+      },
+      {
+        "tMs": 40185,
+        "at": "2026-12-09T22:57:01.965Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 40293
+      },
+      {
+        "tMs": 42189,
+        "at": "2026-12-09T22:57:03.969Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 42297
+      },
+      {
+        "tMs": 44201,
+        "at": "2026-12-09T22:57:05.982Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 44309
+      },
+      {
+        "tMs": 46205,
+        "at": "2026-12-09T22:57:07.986Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 46313
+      },
+      {
+        "tMs": 48221,
+        "at": "2026-12-09T22:57:10.004Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 48330
+      },
+      {
+        "tMs": 50230,
+        "at": "2026-12-09T22:57:12.013Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 50339
+      },
+      {
+        "tMs": 52245,
+        "at": "2026-12-09T22:57:14.026Z",
+        "state": "running",
+        "stage": "generate",
+        "elapsedMs": 52353
+      },
+      {
+        "tMs": 54247,
+        "at": "2026-12-09T22:57:16.028Z",
+        "state": "running",
+        "stage": "generate",
+        "elapsedMs": 54355
+      },
+      {
+        "tMs": 56263,
+        "at": "2026-12-09T22:57:18.044Z",
+        "state": "running",
+        "stage": "generate",
+        "elapsedMs": 56372
+      },
+      {
+        "tMs": 58276,
+        "at": "2026-12-09T22:57:20.056Z",
+        "state": "running",
+        "stage": "generate",
+        "elapsedMs": 58384
+      },
+      {
+        "tMs": 60287,
+        "at": "2026-12-09T22:57:22.068Z",
+        "state": "running",
+        "stage": "generate",
+        "elapsedMs": 60395
+      },
+      {
+        "tMs": 62290,
+        "at": "2026-12-09T22:57:24.071Z",
+        "state": "running",
+        "stage": "generate",
+        "elapsedMs": 62398
+      },
+      {
+        "tMs": 64299,
+        "at": "2026-12-09T22:57:26.079Z",
+        "state": "running",
+        "stage": "generate",
+        "elapsedMs": 64407
+      },
+      {
+        "tMs": 66310,
+        "at": "2026-12-09T22:57:28.091Z",
+        "state": "running",
+        "stage": "generate",
+        "elapsedMs": 66419
+      },
+      {
+        "tMs": 68325,
+        "at": "2026-12-09T22:57:30.105Z",
+        "state": "running",
+        "stage": "generate",
+        "elapsedMs": 68433
+      },
+      {
+        "tMs": 70327,
+        "at": "2026-12-09T22:57:32.107Z",
+        "state": "done",
+        "stage": "done",
+        "elapsedMs": 68694
+      }
+    ],
+    "stageTransitions": [
+      {
+        "stage": "bake",
+        "firstSeenAtMs": 0,
+        "elapsedMs": 111
+      },
+      {
+        "stage": "generate",
+        "firstSeenAtMs": 52245,
+        "elapsedMs": 52353
+      },
+      {
+        "stage": "done",
+        "firstSeenAtMs": 70327,
+        "elapsedMs": 68694
+      }
+    ],
+    "final": {
+      "state": "done",
+      "stage": "done",
+      "elapsedMs": 68694
+    },
+    "elapsedMs": 68694
+  },
+  "fallback": {
+    "jobId": "2e98c9e6-661a-46d1-9d89-1d78a265028b",
+    "world": "putrajaya_test",
+    "location": {
+      "lat": 2.934,
+      "lon": 101.681,
+      "w": 2400,
+      "h": 2000
+    },
+    "samples": [
+      {
+        "tMs": 0,
+        "at": "2026-12-09T22:57:36.734Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 12
+      },
+      {
+        "tMs": 2009,
+        "at": "2026-12-09T22:57:38.744Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 2021
+      },
+      {
+        "tMs": 4020,
+        "at": "2026-12-09T22:57:40.754Z",
+        "state": "running",
+        "stage": "bake",
+        "elapsedMs": 4032
+      },
+      {
+        "tMs": 6023,
+        "at": "2026-12-09T22:57:42.758Z",
+        "state": "running",
+        "stage": "generate",
+        "elapsedMs": 6035
+      },
+      {
+        "tMs": 8030,
+        "at": "2026-12-09T22:57:44.767Z",
+        "state": "running",
+        "stage": "generate",
+        "elapsedMs": 8044
+      },
+      {
+        "tMs": 10049,
+        "at": "2026-12-09T22:57:46.783Z",
+        "state": "running",
+        "stage": "generate",
+        "elapsedMs": 10061
+      },
+      {
+        "tMs": 12058,
+        "at": "2026-12-09T22:57:48.792Z",
+        "state": "done",
+        "stage": "done",
+        "elapsedMs": 12009
+      }
+    ],
+    "stageTransitions": [
+      {
+        "stage": "bake",
+        "firstSeenAtMs": 0,
+        "elapsedMs": 12
+      },
+      {
+        "stage": "generate",
+        "firstSeenAtMs": 6023,
+        "elapsedMs": 6035
+      },
+      {
+        "stage": "done",
+        "firstSeenAtMs": 12058,
+        "elapsedMs": 12009
+      }
+    ],
+    "final": {
+      "state": "done",
+      "stage": "done",
+      "elapsedMs": 12009
+    },
+    "elapsedMs": 12009,
+    "reason": "the primary job finished in 68694 ms, under the 120000 ms multi-minute threshold"
+  },
+  "multiMinute": false,
+  "multiMinuteRequired": false,
+  "rescopeReason": "PROOF-04 re-scoped by recorded decision (2026-12-10, user sign-off): the multi-minute threshold is retired - the optimized pipeline measured 68694 ms for the Merdeka job and 12009 ms for the full Putrajaya window via the osmium path, so a multi-minute job no longer exists on this machine. The progress contract is the recorded multi-stage timeline: >= 3 stage transitions including generate, monotonically non-decreasing timestamps with elapsed ms, 2 s poll interval."
+}

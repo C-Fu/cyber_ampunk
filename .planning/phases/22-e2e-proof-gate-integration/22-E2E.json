@@ -1,0 +1,203 @@
+{
+  "ok": true,
+  "verdict": "PASS",
+  "mode": "run",
+  "location": {
+    "lat": 3.1478,
+    "lon": 101.6937,
+    "w": 800,
+    "h": 800
+  },
+  "env": {
+    "node": "v24.19.0",
+    "platform": "win32 x64",
+    "osmium": {
+      "available": true,
+      "status": 0,
+      "version": "osmium version 1.19.1"
+    }
+  },
+  "postBody": {
+    "kind": "world",
+    "world": "putrajaya_test",
+    "center": [
+      3.1478,
+      101.6937
+    ],
+    "bbox": [
+      800,
+      800
+    ]
+  },
+  "job": {
+    "id": "ffc05eae-1ccb-46c2-a434-3e49fbface30",
+    "pin": "2026-12-09T225622Z__pbf",
+    "world": "putrajaya_test",
+    "state": "done",
+    "stages": [
+      {
+        "stage": "bake",
+        "firstSeenAtMs": 0,
+        "elapsedMs": 111
+      },
+      {
+        "stage": "generate",
+        "firstSeenAtMs": 52245,
+        "elapsedMs": 52353
+      },
+      {
+        "stage": "done",
+        "firstSeenAtMs": 70327,
+        "elapsedMs": 68694
+      }
+    ],
+    "elapsedMs": 68694,
+    "outDir": "mods/creation/overlay/maps/putrajaya_test"
+  },
+  "census": {
+    "dom": {
+      "Height fallback": "61.8% Measured 124 · Levels 58 · Default 294 of 476 buildings",
+      "Buildings": "476",
+      "Roads": "932",
+      "Drivable roads": "337",
+      "Water": "9",
+      "Filler rects": "981",
+      "Dropped / clipped": "13 / 234",
+      "Skipped": "0",
+      "Output hashes": "map.json 7343ce63 · landuse.png 544193ea · minimap.png 3aba45ae"
+    },
+    "status": {
+      "buildings": 476,
+      "roads": 932
+    },
+    "matches": true,
+    "domProblems": []
+  },
+  "viewer": {
+    "url": "http://127.0.0.1:65153/__viewer/?pin=2026-12-09T225622Z__pbf&root=creation&mode=ramp#14/2.934/101.681/-20/50",
+    "loaded": true,
+    "pin": "2026-12-09T225622Z__pbf",
+    "counts": {
+      "buildings": 476,
+      "roads": 932,
+      "water": 9
+    },
+    "manifestCounts": {
+      "buildings": 476,
+      "roads": 932,
+      "water": 9
+    },
+    "countsMatch": true
+  },
+  "deploy": {
+    "status": "deployed",
+    "statusText": "Deployed",
+    "launchServe": "node toolkit/index.js serve builds/creation --port 8765",
+    "launchOpen": "http://localhost:8765/?map=putrajaya_test",
+    "treeHashes": {
+      "map.json": "7343ce630f6be94b4a9560586a91fd7728c0af5d9429e27116bfb9865723af16",
+      "landuse.png": "544193ea4045abdfdb4111491636df6be20feacbd46ef48ae8b6daae8fe6e2d8",
+      "minimap.png": "3aba45ae90f782614d5cd52e17a3b09d99b98e44ac588db864982888a4ecb404"
+    },
+    "censusOutputs": {
+      "map.json": "7343ce630f6be94b4a9560586a91fd7728c0af5d9429e27116bfb9865723af16",
+      "landuse.png": "544193ea4045abdfdb4111491636df6be20feacbd46ef48ae8b6daae8fe6e2d8",
+      "minimap.png": "3aba45ae90f782614d5cd52e17a3b09d99b98e44ac588db864982888a4ecb404"
+    },
+    "identityMatch": true
+  },
+  "boot": {
+    "verdict": "PASS",
+    "markers": {
+      "booted": true,
+      "gpuAvailable": true,
+      "mapFetch200": true,
+      "mapNameMatches": true,
+      "mapPathMatches": true,
+      "mapJsonFetches": 1,
+      "shellHandedOff": true,
+      "metroLogPresent": true,
+      "observedMapName": "putrajaya_test",
+      "observedMapPath": "/maps/putrajaya_test/map.json",
+      "expectedMapName": "putrajaya_test",
+      "declaredMapName": "putrajaya_test",
+      "expectedMapPath": "/maps/putrajaya_test/map.json",
+      "enteredWorld": "putrajaya_test",
+      "pickUrl": "http://localhost:51385/?map=putrajaya_test&nointro",
+      "shellReady": true,
+      "bootStatusState": null,
+      "zwspMarkers": true,
+      "bundleIntroMounted": null
+    },
+    "errors": [],
+    "screenshots": [
+      "builds\\verify-artifacts\\run-1796857069174\\boot.png"
+    ],
+    "durationMs": 9867
+  },
+  "drive": {
+    "verdict": "PASS",
+    "markers": {
+      "booted": true,
+      "gpuAvailable": true,
+      "mapFetch200": true,
+      "mapNameMatches": true,
+      "mapPathMatches": true,
+      "mapJsonFetches": 1,
+      "shellHandedOff": true,
+      "metroLogPresent": true,
+      "hudSpeedDelta": true,
+      "audioRunning": true,
+      "observedMapName": "putrajaya_test",
+      "observedMapPath": "/maps/putrajaya_test/map.json",
+      "expectedMapName": "putrajaya_test",
+      "declaredMapName": "putrajaya_test",
+      "expectedMapPath": "/maps/putrajaya_test/map.json",
+      "enteredWorld": "putrajaya_test",
+      "pickUrl": "http://localhost:56938/?map=putrajaya_test&nointro",
+      "shellReady": true,
+      "bootStatusState": null,
+      "zwspMarkers": true,
+      "bundleIntroMounted": null
+    },
+    "errors": [],
+    "screenshots": [
+      "builds\\verify-artifacts\\run-1796857080221\\boot.png",
+      "builds\\verify-artifacts\\run-1796857080221\\walk.png",
+      "builds\\verify-artifacts\\run-1796857080221\\drive.png"
+    ],
+    "durationMs": 24117
+  },
+  "putrajaya": {
+    "activeJsonSha256Before": "f7e1cf7496e5d19207769a6ef332f1887f96ea4a6b3af784e8a0b38ca9abe301",
+    "activeJsonSha256After": "f7e1cf7496e5d19207769a6ef332f1887f96ea4a6b3af784e8a0b38ca9abe301",
+    "filesBefore": 57,
+    "filesAfter": 57,
+    "firstChange": null,
+    "unchanged": true
+  },
+  "markers": {
+    "jobDone": true,
+    "freshPin": true,
+    "censusShown": true,
+    "censusMatchesStatus": true,
+    "viewerShowsNewPin": true,
+    "deployed": true,
+    "launchHintShown": true,
+    "bootPass": true,
+    "drivePass": true,
+    "progressStages": true,
+    "progressTimeline": true,
+    "putrajayaUntouched": true
+  },
+  "durationMs": 127659,
+  "multiMinute": false,
+  "multiMinuteRequired": false,
+  "rescopeReason": "PROOF-04 re-scoped by recorded decision (2026-12-10, user sign-off): the multi-minute threshold is retired - the optimized pipeline measured 68694 ms for the Merdeka job and 12009 ms for the full Putrajaya window via the osmium path, so a multi-minute job no longer exists on this machine. The progress contract is the recorded multi-stage timeline: >= 3 stage transitions including generate, monotonically non-decreasing timestamps with elapsed ms, 2 s poll interval.",
+  "measuredDurations": {
+    "primaryJobMs": 68694,
+    "fallbackJobMs": 12009,
+    "multiMinute": false,
+    "pollIntervalMs": 2000
+  }
+}
