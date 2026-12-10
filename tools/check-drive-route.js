@@ -18,6 +18,9 @@ const {
   pointAtFraction,
   dwellSpan,
   dwellCrossed,
+  DWELL_ALIGN,
+  lateralOffsetM,
+  dwellAlignDecision,
 } = require('../toolkit/lib/drive-route.js');
 
 const round = (v, n = 4) => Math.round(v * 10 ** n) / 10 ** n;
@@ -278,6 +281,51 @@ const dwellSamples = (fromZ, toZ, step, dwell = true) => {
   // Half the deck inside the dwell: contiguous and forward, but not a crossing.
   const dwell = dwellSpan(dwellSamples(50, 95, 5), edges[0].points, 8);
   record('dwellHalfTraversalRejected', 'mutant', dwell.span < 0.8 && dwellCrossed(dwell, 5) === false, { span: round(dwell.span, 4), direction: dwell.direction });
+}
+
+// ------------------------------------------------ dwell alignment (align) --
+// The dwell-start alignment gate (DWELL_ALIGN): the dwell may only begin when
+// the car is at the deck start AND laterally within the 8 m proof band AND
+// heading within 40 deg of the deck. Controls accept an aligned start and an
+// under-cap rejection; mutants are the measured misaligned starts (10.2 m
+// lateral, 46 deg heading) and the retry-cap exhaustion path.
+{
+  const d = dwellAlignDecision({ t: 0.05, lateralM: 3, headingErrorDeg: 5, attempts: 0 });
+  record('dwellAlignAcceptsAlignedStart', 'control', d.start === true && d.reject === false && d.exhausted === false,
+    { lateralM: d.lateralM, headingErrorDeg: d.headingErrorDeg, t: d.t });
+}
+{
+  const d = dwellAlignDecision({ t: 0.05, lateralM: 10.24, headingErrorDeg: 2, attempts: 0 });
+  record('dwellAlignLateralRejected', 'mutant', d.start === false && d.reject === true && d.exhausted === false,
+    { lateralM: d.lateralM, headingErrorDeg: d.headingErrorDeg, attempts: d.attempts, reason: d.reason });
+}
+{
+  const d = dwellAlignDecision({ t: 0.05, lateralM: 2, headingErrorDeg: 46.3, attempts: 0 });
+  record('dwellAlignHeadingRejected', 'mutant', d.start === false && d.reject === true,
+    { lateralM: d.lateralM, headingErrorDeg: d.headingErrorDeg, reason: d.reason });
+}
+{
+  // The retry cap: one more rejection than the cap allows must report the
+  // exhaustion honestly (and never start the dwell).
+  const d = dwellAlignDecision({ t: 0.1, lateralM: 12, headingErrorDeg: 50, attempts: DWELL_ALIGN.maxAttempts - 1 });
+  record('dwellAlignRetryExhausted', 'mutant',
+    d.start === false && d.reject === true && d.exhausted === true && /EXHAUSTED/.test(String(d.reason)) && d.attempts === DWELL_ALIGN.maxAttempts,
+    { attempts: d.attempts, reason: d.reason });
+}
+{
+  // Perfect alignment past the start window cannot start a dwell: the proof
+  // would have no room left to cover the 0.8 span.
+  const d = dwellAlignDecision({ t: 0.3, lateralM: 0, headingErrorDeg: 0, attempts: 0 });
+  record('dwellAlignPastStartWindowRejected', 'mutant', d.start === false && d.reject === false, { t: d.t, reason: d.reason });
+}
+{
+  // Lateral is perpendicular offset, not endpoint distance: a point 5 m before
+  // the deck start but on the centreline is 0 m lateral (projectOnPolyline
+  // would say 5 m), and a point 10.24 m beside it stays 10.24 m.
+  const deck = deckFrame(edges[0].points);
+  const on = lateralOffsetM([0, -5], deck);
+  const off = lateralOffsetM([10.24, -5], deck);
+  record('lateralOffsetIgnoresLongitudinal', 'control', round(on, 2) === 0 && round(off, 2) === 10.24, { on: round(on, 2), off: round(off, 2) });
 }
 
 const failures = Object.entries(cases).filter(([, c]) => !c.pass).map(([name]) => name);

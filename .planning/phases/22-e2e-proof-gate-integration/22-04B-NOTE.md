@@ -2,11 +2,14 @@
 phase: 22-e2e-proof-gate-integration
 plan: 04B
 subsystem: testing
-tags: [drive-route, bridge-drive, dwell, load-resilience, self-check, gate-change]
+tags: [drive-route, bridge-drive, dwell, alignment-gate, load-resilience, self-check, gate-change]
 authorised: 2026-12-10 (user decision relayed by the orchestrator session)
 fix_commits: [39cd75d, f711cfc]
 standalone_proof: 3/3 PASS (spans 0.94 / 0.88 / 0.82)
+alignment_gate: lateral <= 8 m, heading <= 40 deg, retries capped at 12
+standalone_proof_aligned: 3/3 PASS (spans 0.90 / 0.94 / 0.95)
 full_matrix_postfix: FAIL (bridge dwell span 0.47)
+full_matrix_aligned: not run - certification remains blocked on an idle machine
 official_record: unchanged (run 1, builds/verify-artifacts/phase22/gate.json)
 nyquist_compliant: false
 ---
@@ -67,5 +70,57 @@ The bridge row's close-band span collapsed (0.35 / 0.56 / 0.40 in runs 1-3) whil
 - The fix is proven STANDALONE under load (3/3), with the threshold, band, marker and mutant set unchanged or strengthened.
 - It is NOT proven under full-matrix load: the row failed the one post-fix full run (span 0.47).
 - Open decision for the next session: accept the record, improve the dwell trigger's alignment gate (the failing dwell started 46 deg off the deck), or run the matrix on an idle machine. The evidence for each choice is in 22-GATE-EVIDENCE.md section 10.
+
+## Alignment-gate tightening (2026-12-10, second pass)
+
+**The dwell now refuses a misaligned start: it begins only when the car is at the deck start AND within 8 m of the centreline AND within 40 deg of the deck direction, with rejections retried and capped.** The 0.8 span threshold, the 8 m band and every marker are unchanged; standalone is re-proved 3/3. The full matrix was NOT re-run (the user deferred certification to an idle machine).
+
+### Diagnosis - why a 10.2 m off-axis start was accepted
+
+The old trigger (`toolkit/lib/verify.js`, before this pass):
+
+```js
+const alongM = s.fwd[0] * deck.dir[0] + s.fwd[1] * deck.dir[1];
+if (bridgePhase === 'route' && wpIdx >= deckStartIdx && dwellProjection.t <= 0.15 && dwellProjection.distance <= 12 && alongM > 0.5) {
+  bridgePhase = 'dwell';
+  dwellStartedAt = Date.now();
+}
+```
+
+- `dwellProjection.distance <= 12` was the only lateral bound - not tied to the 8 m proof band - and at the failing start it measured **10.24 m**, which passed.
+- `alongM > 0.5` is a **cosine gate, i.e. a 60 deg heading allowance**. The failing start was heading 105.19 deg against a deck bearing of 58.91 deg: **46.28 deg off**, `cos(46.28) = 0.69 > 0.5`, so it passed too.
+- Once in the dwell, with `t <= 0.02` and `distance > 8` the controller aimed at `deck.start`; the car was essentially abeam of it (along-track -0.16 m), so the aim was behind the car. Recorded in the same artifact: lateral 10.24 -> 14.57 -> 16.84 -> 17.76 m while the heading swung through 105 -> 81 -> 64 -> 49 -> 40 deg, and the close-band proof run only began at t 0.53 (span 0.47).
+
+### What changed
+
+`toolkit/lib/drive-route.js`:
+
+- `DWELL_ALIGN = { maxT: 0.15, maxLateralM: 8, maxHeadingDeg: 40, maxAttempts: 12 }` - the 8 m lateral tolerance IS the proof band half-width; 40 deg heading is above the 34.9 deg worst approach crab measured in the earlier proven runs and below the 46.3 deg misaligned start; 12 attempts is an offline replay of the recorded run-2 approach (8 rejections) + 50%.
+- `lateralOffsetM(point, deck)` - perpendicular offset to the deck centreline, so "before the start" is not confused with "off the line" (`projectOnPolyline().distance` conflates them).
+- `dwellAlignDecision({ t, lateralM, headingErrorDeg, attempts })` - the pure gate: `start` only when t is in the window and BOTH tolerances hold; otherwise `reject` with an incremented attempt count and `exhausted` at the cap.
+
+`toolkit/lib/verify.js`: the bridge dwell transition uses the gate; a rejection leaves the car in the route phase (the follower keeps advancing the ordered deck waypoints - the re-approach), and exhaustion ends the run with an honest gap naming the reason instead of looping. The probe records `dwellAlign` (tolerances, attempts, last rejected t/lateral/heading, exhaustion). `tools/check-drive-route.js` gains the mutants `dwellAlignLateralRejected` (10.24 m lateral, 2 deg heading), `dwellAlignHeadingRejected` (2 m lateral, 46.3 deg heading), `dwellAlignRetryExhausted` (cap reached -> honest EXHAUSTED reason) and `dwellAlignPastStartWindowRejected`, plus the controls `dwellAlignAcceptsAlignedStart` and `lateralOffsetIgnoresLongitudinal`.
+
+### Standalone proof (3 consecutive runs, `--only putrajaya_test/bridge-drive`)
+
+Artifacts `builds/verify-artifacts/phase22/bridge-align-run{1,2,3}.json` (+ `-gate.json`, `.log`):
+
+| run | verdict | dwell span | direction | reached t | alignment rejections | last rejected (t / lateral / heading) |
+|---|---|---|---|---|---|---|
+| 1 | PASS | 0.90 | increasing | 1 | 3 | 0.01 / 8.69 m / 13.9 deg |
+| 2 | PASS | 0.94 | increasing | 1 | 2 | 0 / 8.20 m / 6.3 deg |
+| 3 | PASS | 0.95 | increasing | 1 | 1 | 0 / 8.57 m / 17.7 deg |
+
+In all three the 8 m lateral tolerance was the binding condition (each last rejection was 8.2-8.7 m out), and the dwell started only after the car converged.
+
+Helper self-check (`check/drive-route-helpers`): PASS - 32 cases / 19 mutants (was 26 / 15).
+
+### Not done: full-matrix certification
+
+The full matrix was NOT re-run. Certification remains blocked on an idle machine (the post-fix matrix run above was taken on a heavily loaded one). The exact command when an idle machine is available:
+
+`node tools/run-verify-gate.js --out builds/verify-artifacts/phase22/gate-idle.json`
+
+No claim is made that the gate is certified; the official record still stands.
 
 _Recorded: 2026-12-10_

@@ -522,6 +522,67 @@ function dwellCrossed(dwell, closeFastSamples) {
     && Number(closeFastSamples) >= 2;
 }
 
+// ------------------------------------------------------- dwell alignment gate --
+// A dwell may only start from an ALIGNED approach. Measured (22-GATE-EVIDENCE
+// section 10): the one post-fix full-matrix bridge run began its dwell 10.2 m
+// off the deck centreline at heading 105 deg (46 deg off the deck direction),
+// drifted to 17.8 m, and its close-band proof run only began at t 0.53 (span
+// 0.47). The 8 m band is the proof band itself, so the start lateral tolerance
+// is the band half-width; the heading tolerance is 40 deg because the three
+// proven standalone runs show approach crab angles up to 34.9 deg (a 25 deg
+// gate would have rejected all three). BOTH must hold. A rejected attempt is
+// retried by the route follower (it keeps advancing the ordered deck
+// waypoints); the attempt count is capped so a stuck approach ends with an
+// honest gap instead of looping.
+const DWELL_ALIGN = {
+  maxT: 0.15, // at the deck start (the same window as the original t floor)
+  maxLateralM: 8, // = the 8 m proof band half-width
+  maxHeadingDeg: 40, // rejects the measured 46 deg misaligned start; above the 34.9 deg measured crab
+  maxAttempts: 12, // an offline replay of the recorded run-2 approach needed 8 rejections; + 50% headroom
+};
+
+// Perpendicular (lateral) offset of a point from the deck centreline through
+// deck.start along deck.dir. Unlike projectOnPolyline().distance this does not
+// conflate "before the deck start" with "off the centreline": a car 5 m short
+// of the entry but on the line is 0 m lateral, not 5 m.
+function lateralOffsetM(point, deck) {
+  if (!Array.isArray(point) || !deck || !Array.isArray(deck.start) || !Array.isArray(deck.dir)) return Infinity;
+  const vx = point[0] - deck.start[0];
+  const vz = point[1] - deck.start[1];
+  return Math.abs(vx * deck.dir[1] - vz * deck.dir[0]);
+}
+
+// The dwell-start decision. Pure: the caller passes the measured state and the
+// attempt count; the returned `start` is the ONLY thing that may begin a dwell.
+// `reject` means the car was at the deck start but misaligned (the caller keeps
+// approaching and passes the incremented `attempts` back in); `exhausted` means
+// the retry cap is spent and the caller must end with an honest gap.
+function dwellAlignDecision(input, opts = {}) {
+  const cfg = { ...DWELL_ALIGN, ...opts };
+  const t = input && Number.isFinite(input.t) ? input.t : null;
+  const lateralM = input && Number.isFinite(input.lateralM) ? Math.abs(input.lateralM) : Infinity;
+  const headingErrorDeg = input && Number.isFinite(input.headingErrorDeg) ? Math.abs(input.headingErrorDeg) : Infinity;
+  const attempts = input && Number.isFinite(input.attempts) ? input.attempts : 0;
+  if (t === null || t < 0 || t > cfg.maxT) {
+    return { start: false, reject: false, exhausted: false, attempts, t, lateralM, headingErrorDeg, reason: `outside the deck-start window (t ${t === null ? 'unknown' : t})` };
+  }
+  if (lateralM <= cfg.maxLateralM && headingErrorDeg <= cfg.maxHeadingDeg) {
+    return { start: true, reject: false, exhausted: false, attempts, t, lateralM, headingErrorDeg, reason: null };
+  }
+  const nextAttempts = attempts + 1;
+  const exhausted = nextAttempts >= cfg.maxAttempts;
+  return {
+    start: false,
+    reject: true,
+    exhausted,
+    attempts: nextAttempts,
+    t,
+    lateralM,
+    headingErrorDeg,
+    reason: `dwell alignment rejected: lateral ${lateralM.toFixed(1)} m (max ${cfg.maxLateralM}) / heading ${headingErrorDeg.toFixed(1)} deg (max ${cfg.maxHeadingDeg}) - attempt ${nextAttempts}/${cfg.maxAttempts}${exhausted ? ' EXHAUSTED' : ''}`,
+  };
+}
+
 // Accumulated signed angle around a centre while samples stay in the band
 // [0.3r, 2.5r]; consecutive in-band samples are unwrapped to (-180, 180].
 //
@@ -578,6 +639,9 @@ module.exports = {
   dwellCrossed,
   BRIDGE_MIN_SPAN,
   DWELL_MIN_IN_BAND_SAMPLES,
+  DWELL_ALIGN,
+  lateralOffsetM,
+  dwellAlignDecision,
   ringProgress,
   ringLoopPoints,
 };

@@ -39,6 +39,9 @@ const {
   pointAtFraction,
   dwellSpan,
   dwellCrossed,
+  DWELL_ALIGN,
+  lateralOffsetM,
+  dwellAlignDecision,
 } = require('./drive-route.js');
 
 // Repo root for paths that must not depend on the caller's CWD (the overlay /
@@ -1589,7 +1592,7 @@ async function runDriveStopScenario(page, servePort, dir, opts, collector, start
 // never a single sample. Same honesty rules as drive-stop: HUD VISIBILITY is
 // the in-car signal, F is never pressed once visible, speed is numeric only,
 // and a timebox expiry is a FAIL with honestGap recorded.
-const DRIVE_ROUTE_SCRIPT = 'follow the planned road-graph waypoints from the proven spawn (bearing bang-bang, 10 deg deadband; advance within 15 m; ring points followed in order; stuck recovery: reverse 1.5 s + toggle steer when 2 s displacement < 3 m); bridge: route to the one-way bridge\'s legal upstream entry, follow the deck polyline as ordered waypoints, then DWELL - steady throttle, fixed sampling window - once on the deck at its start moving forward; the crossing span is computed over the dwell window only and must run entry -> exit; numeric .drive-hud__speed only; F never pressed once the in-car HUD is visible';
+const DRIVE_ROUTE_SCRIPT = 'follow the planned road-graph waypoints from the proven spawn (bearing bang-bang, 10 deg deadband; advance within 15 m; ring points followed in order; stuck recovery: reverse 1.5 s + toggle steer when 2 s displacement < 3 m); bridge: route to the one-way bridge\'s legal upstream entry, follow the deck polyline as ordered waypoints, then DWELL - steady throttle, fixed sampling window - only once on the deck at its start AND aligned (lateral <= 8 m to the centreline, heading <= 40 deg off the deck direction; otherwise re-approach with bounded retries, then an honest gap); the crossing span is computed over the dwell window only and must run entry -> exit; numeric .drive-hud__speed only; F never pressed once the in-car HUD is visible';
 const DRIVE_ROUTE_SAMPLE_MS = 500;
 const DRIVE_ROUTE_ADVANCE_M = 15;
 const DRIVE_ROUTE_DWELL_MS = 18000;
@@ -1709,6 +1712,7 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
     bridgeSpanClose: null,
     bridgeSpanCloseAll: null,
     dwell: null,
+    dwellAlign: null,
     bridgePhase: null,
     ringProgress: null,
     closeFastSamples: null,
@@ -1922,6 +1926,17 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
     }
     probe.deckStartIdx = deckStartIdx;
     probe.waypointCount = waypoints.length;
+    // The recorded tolerances of the dwell-start alignment gate (both must
+    // hold; see dwellAlignDecision in drive-route.js).
+    probe.dwellAlign = {
+      maxT: DWELL_ALIGN.maxT,
+      maxLateralM: DWELL_ALIGN.maxLateralM,
+      maxHeadingDeg: DWELL_ALIGN.maxHeadingDeg,
+      maxAttempts: DWELL_ALIGN.maxAttempts,
+      attempts: 0,
+      last: null,
+      exhausted: null,
+    };
   }
 
   await page.keyboard.down('w');
@@ -1991,6 +2006,10 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
   // window instead of chasing the far waypoint.
   let bridgePhase = targetKind === 'bridge' ? 'route' : null;
   let dwellStartedAt = null;
+  // Alignment-gate state: dwell-start rejections so far, and the exhausted
+  // reason once the retry cap is spent (the dwell never begins then).
+  let dwellAlignAttempts = 0;
+  let dwellAlignExhausted = null;
 
   while (Date.now() - driveStart < timeboxMs) {
     const s = await sample();
@@ -2006,15 +2025,37 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
     if (targetKind === 'bridge') {
       dwellProjection = projectOnPolyline(s.pos, loaded.traversal.points);
       toEntry = Math.hypot(deck.start[0] - s.pos[0], deck.start[1] - s.pos[1]);
-      const alongM = s.fwd[0] * deck.dir[0] + s.fwd[1] * deck.dir[1];
-      // Dwell starts only at the START of the deck, moving forward: an
-      // in-band pass at t <= 0.15 within 12 m of the line, heading within
-      // ~60 deg of the deck direction. (Measured: without the t floor the
-      // trigger fired mid-deck on a backward pass and the run could only
-      // cover the last 10%.)
-      if (bridgePhase === 'route' && wpIdx >= deckStartIdx && dwellProjection.t <= 0.15 && dwellProjection.distance <= 12 && alongM > 0.5) {
-        bridgePhase = 'dwell';
-        dwellStartedAt = Date.now();
+      // Dwell starts only at the START of the deck and only from an ALIGNED
+      // approach: lateral offset within the 8 m proof band AND heading within
+      // 40 deg of the deck direction (dwellAlignDecision - the tolerances and
+      // their measured basis live in drive-route.js). A misaligned entry is not
+      // dwelled on: the route follower keeps advancing the ordered deck
+      // waypoints (the re-approach), and the attempt cap turns a stuck approach
+      // into an honest gap instead of an endless one. (Measured before this
+      // gate: the dwell began 10.2 m off-axis at heading 105 deg - 46 deg off
+      // the deck - and its close-band proof run only began at t 0.53, span
+      // 0.47. The old gate was distance <= 12 m and along-track > 0.5, i.e. a
+      // 60 deg heading allowance and no true lateral bound.)
+      if (bridgePhase === 'route' && deck && wpIdx >= deckStartIdx) {
+        const align = dwellAlignDecision({
+          t: dwellProjection.t,
+          lateralM: lateralOffsetM(s.pos, deck),
+          headingErrorDeg: wrapDeg(hdg - deck.bearingDeg),
+          attempts: dwellAlignAttempts,
+        });
+        if (align.start) {
+          bridgePhase = 'dwell';
+          dwellStartedAt = Date.now();
+        } else if (align.reject) {
+          dwellAlignAttempts = align.attempts;
+          probe.dwellAlign.last = { tMs: Date.now() - driveStart, t: round2(align.t), lateralM: round2(align.lateralM), headingErrorDeg: round2(align.headingErrorDeg), attempts: align.attempts };
+          if (align.exhausted) {
+            dwellAlignExhausted = align.reason;
+            probe.dwellAlign.exhausted = dwellAlignExhausted;
+            probe.dwellAlign.attempts = dwellAlignAttempts;
+            break;
+          }
+        }
       }
       if (bridgePhase === 'dwell') {
         // Long lookahead: a ~0.25 arc lookahead damps the pursuit. A short one
@@ -2194,6 +2235,8 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
 
   probe.bridgePhase = targetKind === 'bridge' ? bridgePhase : null;
   if (targetKind === 'bridge') {
+    probe.dwellAlign.attempts = dwellAlignAttempts;
+    probe.dwellAlign.exhausted = dwellAlignExhausted;
     probe.bridgeSpan = bridgeSpan(positions, loaded.traversal.points, 30);
     // Descriptive only: the old all-samples close-band number, kept so the
     // record can show exactly what the dwell-scoped proof changed.
@@ -2240,7 +2283,12 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
   probe.screenshot = screenshots[screenshots.length - 1] || null;
 
   if (targetKind === 'bridge' && !markers.bridgeCrossed) {
-    probe.honestGap = { nearestM: probe.nearestTargetM, reason: `bridge dwell did not prove a crossing: dwell close-band span ${probe.bridgeSpanClose ? round2(probe.bridgeSpanClose.span) : null} (direction ${probe.bridgeSpanClose ? probe.bridgeSpanClose.direction : null}, reached t ${probe.dwell ? probe.dwell.reachedT : null}) < 0.8, close-fast samples ${probe.closeFastSamples}, phase ${bridgePhase}, timebox ${timeboxMs} ms` };
+    const alignNote = dwellAlignExhausted
+      ? `; ${dwellAlignExhausted}`
+      : dwellAlignAttempts
+        ? `; dwell alignment rejected ${dwellAlignAttempts}/${DWELL_ALIGN.maxAttempts} times (last ${JSON.stringify(probe.dwellAlign.last)})`
+        : '';
+    probe.honestGap = { nearestM: probe.nearestTargetM, reason: `bridge dwell did not prove a crossing: dwell close-band span ${probe.bridgeSpanClose ? round2(probe.bridgeSpanClose.span) : null} (direction ${probe.bridgeSpanClose ? probe.bridgeSpanClose.direction : null}, reached t ${probe.dwell ? probe.dwell.reachedT : null}) < 0.8, close-fast samples ${probe.closeFastSamples}, phase ${bridgePhase}, timebox ${timeboxMs} ms${alignNote}` };
   }
   if (targetKind === 'roundabout' && !markers.roundaboutCircled) {
     probe.honestGap = { nearestM: probe.nearestTargetM, reason: `timebox ${timeboxMs} ms expired with ring degrees ${probe.ringProgress ? round2(probe.ringProgress.degrees) : null} / max single run ${probe.ringProgress ? round2(probe.ringProgress.maxRunDegrees) : null} (< 300)` };
