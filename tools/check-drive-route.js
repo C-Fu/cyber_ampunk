@@ -14,6 +14,10 @@ const {
   bridgeSpan,
   ringProgress,
   ringLoopPoints,
+  deckFrame,
+  pointAtFraction,
+  dwellSpan,
+  dwellCrossed,
 } = require('../toolkit/lib/drive-route.js');
 
 const round = (v, n = 4) => Math.round(v * 10 ** n) / 10 ** n;
@@ -118,6 +122,18 @@ const record = (name, kind, pass, detail = {}) => {
     { waypoints: route.waypoints.length, lengthM: round(route.lengthM, 2), destinationNode: route.destinationNode });
 }
 {
+  // A pinned destination chooses the legal (upstream) end of a one-way edge;
+  // the default still picks the nearest end to the start point.
+  const pinned = routeTo(graph, 0, 0, { destNode: 1 });
+  const nearest = routeTo(graph, 0, 0);
+  record('routePinnedDestination', 'control',
+    pinned.destinationNode === 1 && pinned.destinationChoice === 'pinned' && round(pinned.lengthM, 2) === 100 && pinned.waypoints.length >= 2,
+    { destinationNode: pinned.destinationNode, destinationChoice: pinned.destinationChoice, lengthM: round(pinned.lengthM, 2), waypoints: pinned.waypoints.length });
+  record('routeNearestDefault', 'control',
+    nearest.destinationNode === 0 && nearest.destinationChoice === 'nearest' && nearest.waypoints.length === 1 && round(nearest.lengthM, 2) === 0,
+    { destinationNode: nearest.destinationNode, destinationChoice: nearest.destinationChoice, waypoints: nearest.waypoints.length });
+}
+{
   // Dense samples along the deck (every 5 m of a 100 m bridge): a real drive.
   const dense = [];
   for (let z = 5; z <= 95; z += 5) dense.push([0, z]);
@@ -203,6 +219,65 @@ const record = (name, kind, pass, detail = {}) => {
   record('undirectedFallbackRecorded', 'mutant',
     route.respectsOneway === false && typeof route.fallbackReason === 'string' && route.fallbackReason.length > 0 && route.waypoints.length >= 2,
     { fallbackReason: route.fallbackReason, waypoints: route.waypoints.length, lengthM: round(route.lengthM, 2) });
+}
+
+// ------------------------------------------------------- deck dwell (dwell) --
+// The dwell proof: the crossing span must come from dwell-window samples and
+// the run must travel entry -> exit. Controls accept a real forward dwell
+// traversal; mutants reject no-dwell, reversed, non-contiguous and partial
+// runs. dwellCrossed() is the SAME predicate the gate's bridge marker uses.
+const dwellSamples = (fromZ, toZ, step, dwell = true) => {
+  const out = [];
+  const lo = Math.min(fromZ, toZ), hi = Math.max(fromZ, toZ);
+  const dir = toZ >= fromZ ? Math.abs(step) : -Math.abs(step);
+  for (let z = fromZ; dir > 0 ? z <= hi : z >= lo; z += dir) out.push({ pos: [0, z], dwell });
+  return out;
+};
+{
+  const frame = deckFrame(edges[0].points);
+  record('deckFrameOrdered', 'control',
+    frame !== null && round(frame.lengthM, 2) === 100 && round(frame.bearingDeg, 2) === 0
+      && frame.start[0] === 0 && frame.start[1] === 0 && frame.end[0] === 0 && frame.end[1] === 100,
+    { lengthM: round(frame.lengthM, 2), bearingDeg: round(frame.bearingDeg, 2), dir: frame.dir.map((v) => round(v)) });
+}
+{
+  const p = pointAtFraction(edges[0].points, 0.25);
+  record('pointAtFractionQuarter', 'control', round(p[0], 4) === 0 && round(p[1], 4) === 25, { point: p.map((v) => round(v)) });
+}
+{
+  const dwell = dwellSpan(dwellSamples(5, 95, 5), edges[0].points, 8);
+  record('dwellFullTraversal', 'control',
+    dwell.span >= 0.8 && dwell.direction === 'increasing' && dwell.windowSamples >= 4 && dwellCrossed(dwell, 5) === true,
+    { span: round(dwell.span, 4), direction: dwell.direction, windowSamples: dwell.windowSamples, inBand: dwell.onBridgeSamples });
+}
+{
+  // Same full traversal, but none of it happened inside the dwell window: the
+  // proof must be scoped to the controlled run, so this cannot count.
+  const dwell = dwellSpan(dwellSamples(5, 95, 5, false), edges[0].points, 8);
+  record('dwellNoDwellRejected', 'mutant',
+    dwell.span < 0.8 && dwellCrossed(dwell, 5) === false,
+    { span: round(dwell.span, 4), direction: dwell.direction, windowSamples: dwell.windowSamples });
+}
+{
+  // Backward run across the whole deck: span alone would accept it (0.9);
+  // the direction term must reject it.
+  const dwell = dwellSpan(dwellSamples(95, 5, 5), edges[0].points, 8);
+  record('dwellReversedDirectionRejected', 'mutant',
+    dwell.span >= 0.8 && dwell.direction === 'decreasing' && dwellCrossed(dwell, 5) === false,
+    { span: round(dwell.span, 4), direction: dwell.direction });
+}
+{
+  // Two dwell stretches with a > 0.2 arc gap: no single contiguous run.
+  const samples = [...dwellSamples(5, 40, 5), ...dwellSamples(70, 95, 5)];
+  const dwell = dwellSpan(samples, edges[0].points, 8);
+  record('dwellNonContiguousRejected', 'mutant',
+    dwell.span < 0.8 && dwellCrossed(dwell, 5) === false,
+    { span: round(dwell.span, 4), runs: dwell.runs, windowSamples: dwell.windowSamples });
+}
+{
+  // Half the deck inside the dwell: contiguous and forward, but not a crossing.
+  const dwell = dwellSpan(dwellSamples(50, 95, 5), edges[0].points, 8);
+  record('dwellHalfTraversalRejected', 'mutant', dwell.span < 0.8 && dwellCrossed(dwell, 5) === false, { span: round(dwell.span, 4), direction: dwell.direction });
 }
 
 const failures = Object.entries(cases).filter(([, c]) => !c.pass).map(([name]) => name);

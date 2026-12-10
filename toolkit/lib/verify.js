@@ -35,6 +35,10 @@ const {
   ringProgress,
   ringLoopPoints,
   projectOnPolyline,
+  deckFrame,
+  pointAtFraction,
+  dwellSpan,
+  dwellCrossed,
 } = require('./drive-route.js');
 
 // Repo root for paths that must not depend on the caller's CWD (the overlay /
@@ -1585,9 +1589,10 @@ async function runDriveStopScenario(page, servePort, dir, opts, collector, start
 // never a single sample. Same honesty rules as drive-stop: HUD VISIBILITY is
 // the in-car signal, F is never pressed once visible, speed is numeric only,
 // and a timebox expiry is a FAIL with honestGap recorded.
-const DRIVE_ROUTE_SCRIPT = 'follow the planned road-graph waypoints from the proven spawn (bearing bang-bang, 10 deg deadband; advance within 15 m; ring points followed in order; stuck recovery: reverse 1.5 s + toggle steer when 2 s displacement < 3 m); numeric .drive-hud__speed only; F never pressed once the in-car HUD is visible';
+const DRIVE_ROUTE_SCRIPT = 'follow the planned road-graph waypoints from the proven spawn (bearing bang-bang, 10 deg deadband; advance within 15 m; ring points followed in order; stuck recovery: reverse 1.5 s + toggle steer when 2 s displacement < 3 m); bridge: route to the one-way bridge\'s legal upstream entry, follow the deck polyline as ordered waypoints, then DWELL - steady throttle, fixed sampling window - once on the deck at its start moving forward; the crossing span is computed over the dwell window only and must run entry -> exit; numeric .drive-hud__speed only; F never pressed once the in-car HUD is visible';
 const DRIVE_ROUTE_SAMPLE_MS = 500;
 const DRIVE_ROUTE_ADVANCE_M = 15;
+const DRIVE_ROUTE_DWELL_MS = 18000;
 const DRIVE_ROUTE_TIMEBUDGET_MS = { bridge: 180000, roundabout: 300000 };
 const DRIVE_ROUTE_TARGETS = ['bridge', 'roundabout'];
 
@@ -1638,7 +1643,16 @@ function loadDriveRouteTarget(dir, world, targetKind) {
   if (!found) return { spawn, pin: active.pin, target: target || { reason: 'finder returned nothing' }, graphStats: graph.stats, error: null };
   const spawnNode = nearestGraphNode(graph, spawn);
   const representativeEdge = targetKind === 'roundabout' ? nearestRingEdge(graph, target.edgeIndexes, spawn) : target.edgeIndex;
-  const route = routeTo(graph, spawnNode.index, representativeEdge);
+  // A one-way bridge is legally entered at the upstream end (stored a -> b IS
+  // the travel direction), not whichever end is nearest: at the downstream end
+  // the junction has no entry at all (measured: the car orbits there and ends
+  // up on the parallel bridge). Two-way edges keep the nearest-endpoint rule.
+  let preferredDest = null;
+  if (targetKind === 'bridge') {
+    const e = graph.edges[target.edgeIndex];
+    if (e && e.oneway !== 0 && e.a !== e.b) preferredDest = e.a;
+  }
+  const route = routeTo(graph, spawnNode.index, representativeEdge, preferredDest !== null ? { destNode: preferredDest } : {});
   let traversal = null;
   if (targetKind === 'bridge') {
     const e = graph.edges[target.edgeIndex];
@@ -1692,6 +1706,10 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
     samples: [],
     markers: null,
     bridgeSpan: null,
+    bridgeSpanClose: null,
+    bridgeSpanCloseAll: null,
+    dwell: null,
+    bridgePhase: null,
     ringProgress: null,
     closeFastSamples: null,
     nearestTargetM: null,
@@ -1742,6 +1760,7 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
     fromNode: loaded.spawnNode.index,
     spawnNodeDistanceM: round2(loaded.spawnNode.distanceM),
     destinationNode: loaded.route.destinationNode,
+    destinationChoice: loaded.route.destinationChoice,
     waypoints: loaded.route.waypoints,
     lengthM: round2(loaded.route.lengthM),
     respectsOneway: loaded.route.respectsOneway,
@@ -1873,12 +1892,37 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
 
   const waypoints = [...loaded.route.waypoints];
   const ringStartIdx = waypoints.length;
-  for (const p of loaded.traversal.points) {
-    const last = waypoints[waypoints.length - 1];
-    if (!last || last[0] !== p[0] || last[1] !== p[1]) waypoints.push([p[0], p[1]]);
+  // Roundabout: the ordered ring points are ordinary waypoints. Bridge: the
+  // deck is NOT chased as a waypoint - the route delivers the car to the deck
+  // entry and the controlled dwell owns the crossing (under load, chasing the
+  // far waypoint with bang-bang steering orbits the bridge and breaks the
+  // contiguous close-band run: recorded spans 0.35/0.56/0.40 in 22-GATE-EVIDENCE).
+  if (targetKind === 'roundabout') {
+    for (const p of loaded.traversal.points) {
+      const last = waypoints[waypoints.length - 1];
+      if (!last || last[0] !== p[0] || last[1] !== p[1]) waypoints.push([p[0], p[1]]);
+    }
   }
   probe.waypointCount = waypoints.length;
   probe.ringStartIdx = targetKind === 'roundabout' ? ringStartIdx : null;
+  // The deck frame in the polyline's own entry -> exit orientation (t=0 at the
+  // route's destination end, t=1 at the far end).
+  const deck = targetKind === 'bridge' ? deckFrame(loaded.traversal.points) : null;
+  let deckStartIdx = null;
+  if (deck) {
+    probe.deck = { start: deck.start.map(round2), end: deck.end.map(round2), lengthM: round2(deck.lengthM), bearingDeg: round2(deck.bearingDeg) };
+    // The deck is tracked as ORDERED waypoints (the ring pattern): the follower
+    // stays on the bridge line instead of cutting the corner toward a single
+    // far point (measured: that shortcut started the run 6 m off the line and
+    // the run broke at 8.7 m before the heading hold could converge).
+    deckStartIdx = waypoints.length;
+    for (let k = 1; k <= 20; k++) {
+      const p = pointAtFraction(loaded.traversal.points, k / 20);
+      waypoints.push([p[0], p[1]]);
+    }
+    probe.deckStartIdx = deckStartIdx;
+    probe.waypointCount = waypoints.length;
+  }
 
   await page.keyboard.down('w');
   const driveStart = Date.now();
@@ -1925,12 +1969,66 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
   const timeboxMs = DRIVE_ROUTE_TIMEBUDGET_MS[targetKind];
   // The ring is a ~10 m radius loop: full-lock steering at 55 km/h cannot follow
   // it, so the ring phase runs slower (the band metric stays the same).
-  const governor = targetKind === 'roundabout' ? { releaseKmh: 30, resumeKmh: 12 } : { releaseKmh: 55, resumeKmh: 30 };
-  probe.governor = governor;
+  //
+  // Bridge phases are governed separately. The failure this fixes (22-GATE-
+  // EVIDENCE section 3): the follower chased the far deck waypoint with
+  // bang-bang steering; under load the car orbited the bridge and the 8 m-band
+  // run broke mid-deck (spans 0.35/0.56/0.40). The dwell keeps the car slow
+  // enough that one 500 ms decision cannot step more than BRIDGE_MAX_T_GAP.
+  const governorFor = (ph, nearBridgeM, proj) => {
+    if (targetKind === 'roundabout') return { releaseKmh: 30, resumeKmh: 12 };
+    if (ph === 'dwell') return proj && proj.distance > 8 ? { releaseKmh: 18, resumeKmh: 6 } : { releaseKmh: 30, resumeKmh: 10 };
+    if (nearBridgeM !== null && nearBridgeM !== undefined && nearBridgeM <= 60) return { releaseKmh: 35, resumeKmh: 15 };
+    return { releaseKmh: 55, resumeKmh: 30 };
+  };
+  probe.governor = governorFor(null, null, null);
+  probe.governors = { route: governorFor('route', null, null), nearBridge: governorFor('route', 0, null), dwell: governorFor('dwell', null, null), dwellConverge: governorFor('dwell', null, { distance: 9 }), roundabout: targetKind === 'roundabout' ? governorFor(null, null, null) : null };
+
+  // Bridge phase machine: route (the existing waypoint follower, entry ->
+  // exit) -> dwell. The dwell begins on a MEASURED forward pass over the deck
+  // start (in-band, t <= 0.15, heading along the deck) - the approach loop
+  // naturally produces one, and the dwell then holds the heading for a fixed
+  // window instead of chasing the far waypoint.
+  let bridgePhase = targetKind === 'bridge' ? 'route' : null;
+  let dwellStartedAt = null;
 
   while (Date.now() - driveStart < timeboxMs) {
     const s = await sample();
     if (!s || !s.pos || !s.fwd) { errors.push('probe camera lost during the drive'); break; }
+    const hdg = headingDeg(s.fwd);
+    const speed = s.speedKmh;
+
+    // Bridge phase transitions for this sample. `bridgeTarget` non-null means
+    // the dwell controller (not the waypoint follower) picks the target.
+    let bridgeTarget = null;
+    let dwellProjection = null;
+    let toEntry = null;
+    if (targetKind === 'bridge') {
+      dwellProjection = projectOnPolyline(s.pos, loaded.traversal.points);
+      toEntry = Math.hypot(deck.start[0] - s.pos[0], deck.start[1] - s.pos[1]);
+      const alongM = s.fwd[0] * deck.dir[0] + s.fwd[1] * deck.dir[1];
+      // Dwell starts only at the START of the deck, moving forward: an
+      // in-band pass at t <= 0.15 within 12 m of the line, heading within
+      // ~60 deg of the deck direction. (Measured: without the t floor the
+      // trigger fired mid-deck on a backward pass and the run could only
+      // cover the last 10%.)
+      if (bridgePhase === 'route' && wpIdx >= deckStartIdx && dwellProjection.t <= 0.15 && dwellProjection.distance <= 12 && alongM > 0.5) {
+        bridgePhase = 'dwell';
+        dwellStartedAt = Date.now();
+      }
+      if (bridgePhase === 'dwell') {
+        // Long lookahead: a ~0.25 arc lookahead damps the pursuit. A short one
+        // (0.08) oscillated +-8 m across the deck mid-span (measured). While
+        // the car is still behind the start, aim at the entry itself: the
+        // along-track component otherwise dominates the bearing and the
+        // lateral offset converges too slowly (measured: in-band only at t 0.23).
+        bridgeTarget = dwellProjection.distance > 8 && dwellProjection.t <= 0.02
+          ? deck.start
+          : pointAtFraction(loaded.traversal.points, Math.min(1, dwellProjection.t + 0.25));
+      }
+    }
+    const phase = targetKind === 'bridge' ? bridgePhase : 'route';
+
     // Advance when the waypoint is reached OR (on the approach only) is well
     // behind the car: a full-lock overshoot must not turn the follower into an
     // orbit around a waypoint it already passed. On the ring the points are
@@ -1938,34 +2036,55 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
     // sit within any advance radius, and a while-loop would burn the whole ring
     // while the car drives straight across it.
     const onRing = targetKind === 'roundabout' && wpIdx >= ringStartIdx;
-    if (onRing) {
-      if (wpIdx < waypoints.length - 1) {
-        const w = waypoints[wpIdx];
-        const d = Math.hypot(w[0] - s.pos[0], w[1] - s.pos[1]);
-        const aheadM = (w[0] - s.pos[0]) * s.fwd[0] + (w[1] - s.pos[1]) * s.fwd[1];
-        if (d < 5 || (aheadM < 0 && d < 20)) wpIdx++;
-      }
-    } else {
-      while (wpIdx < waypoints.length - 1) {
-        const w = waypoints[wpIdx];
-        const d = Math.hypot(w[0] - s.pos[0], w[1] - s.pos[1]);
-        const aheadM = (w[0] - s.pos[0]) * s.fwd[0] + (w[1] - s.pos[1]) * s.fwd[1];
-        if (d < DRIVE_ROUTE_ADVANCE_M || (aheadM < -10 && d < 40)) wpIdx++;
-        else break;
+    const onDeckWps = targetKind === 'bridge' && deckStartIdx !== null && wpIdx >= deckStartIdx;
+    if (!bridgeTarget) {
+      if (onRing || onDeckWps) {
+        if (wpIdx < waypoints.length - 1) {
+          const w = waypoints[wpIdx];
+          const d = Math.hypot(w[0] - s.pos[0], w[1] - s.pos[1]);
+          const aheadM = (w[0] - s.pos[0]) * s.fwd[0] + (w[1] - s.pos[1]) * s.fwd[1];
+          if (d < 5 || (aheadM < 0 && d < 20)) wpIdx++;
+        }
+      } else {
+        // On the bridge the greedy advance stops at the first deck waypoint:
+        // the deck is followed in order, one point per sample (above). Route
+        // waypoints are also consumed ONE per sample: the 182.9 m approach
+        // loops back near its own destination, and the greedy while-loop
+        // skipped the final ramp segment (measured: the car then cut to the
+        // entry from the side, starting the deck 8-12 m off-axis).
+        const advanceLimit = targetKind === 'bridge' && deckStartIdx !== null ? deckStartIdx : waypoints.length - 1;
+        if (targetKind === 'bridge') {
+          if (wpIdx < advanceLimit) {
+            const w = waypoints[wpIdx];
+            const d = Math.hypot(w[0] - s.pos[0], w[1] - s.pos[1]);
+            const aheadM = (w[0] - s.pos[0]) * s.fwd[0] + (w[1] - s.pos[1]) * s.fwd[1];
+            if (d < DRIVE_ROUTE_ADVANCE_M || (aheadM < -10 && d < 40)) wpIdx++;
+          }
+        } else {
+          while (wpIdx < advanceLimit) {
+            const w = waypoints[wpIdx];
+            const d = Math.hypot(w[0] - s.pos[0], w[1] - s.pos[1]);
+            const aheadM = (w[0] - s.pos[0]) * s.fwd[0] + (w[1] - s.pos[1]) * s.fwd[1];
+            if (d < DRIVE_ROUTE_ADVANCE_M || (aheadM < -10 && d < 40)) wpIdx++;
+            else break;
+          }
+        }
       }
     }
-    const wp = waypoints[Math.min(onRing ? wpIdx + 3 : wpIdx, waypoints.length - 1)];
+    const lookahead = onRing ? 3 : onDeckWps ? 2 : 0;
+    const wp = bridgeTarget || waypoints[Math.min(wpIdx + lookahead, waypoints.length - 1)];
     const dist = Math.hypot(wp[0] - s.pos[0], wp[1] - s.pos[1]);
-    const hdg = headingDeg(s.fwd);
     const brg = (Math.atan2(wp[0] - s.pos[0], wp[1] - s.pos[1]) * 180) / Math.PI;
-    const err = wrapDeg(brg - hdg);
-    const speed = s.speedKmh;
+    let err = wrapDeg(brg - hdg);
     if (speed !== null) probe.hud.numericObserved = true;
     const idx = probe.samples.length;
-    probe.samples.push({ tMs: Date.now() - driveStart, speedKmh: speed, pos: [round2(s.pos[0]), round2(s.pos[1])], waypoint: wpIdx, distToWaypointM: round2(dist), headingDeg: round2(hdg), bearingDeg: round2(brg), errorDeg: round2(err), steer: null });
+    probe.samples.push({ tMs: Date.now() - driveStart, speedKmh: speed, pos: [round2(s.pos[0]), round2(s.pos[1])], waypoint: wpIdx, distToWaypointM: round2(dist), headingDeg: round2(hdg), bearingDeg: round2(brg), errorDeg: round2(err), steer: null, phase, dwell: phase === 'dwell' });
     if (speed !== null && (peak === null || speed > peak)) { peak = speed; probe.peakAtMs = Date.now() - driveStart; }
 
-    const key = Math.abs(err) <= STEER_DEADBAND_DEG ? null : (err > 0 ? posKey : negKey);
+    // Steering: the dwell uses a gentler hold (deadband 12, <= 300 ms) so the
+    // deck run is a heading hold, not the bang-bang waypoint chase.
+    const deadbandDeg = phase === 'dwell' ? 12 : STEER_DEADBAND_DEG;
+    const key = Math.abs(err) <= deadbandDeg ? null : (err > 0 ? posKey : negKey);
     await setSteer(key);
     probe.samples[idx].steer = key;
 
@@ -1973,21 +2092,22 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
     // steering at 500 ms decisions can only orbit. Keep the car in a
     // controllable band by releasing/holding the throttle (no brake key: `s`
     // reverses once stopped).
+    const governor = governorFor(phase, toEntry, dwellProjection);
     if (speed !== null) {
       if (speed > governor.releaseKmh) await setThrottle(false);
       else if (speed < governor.resumeKmh) await setThrottle(true);
     }
 
-    // Proof moment: geometric accumulation over all samples so far.
+    // Proof moment: geometric accumulation over the samples so far.
     if (!proofCaptured) {
       const positions = probe.samples.map((x) => x.pos);
       let proven = false;
       if (targetKind === 'bridge') {
-        // The crossing marker uses the CLOSE band (8 m): a 30 m band can be
-        // touched at both bridge ends without ever driving the deck.
-        const close = bridgeSpan(positions, loaded.traversal.points, 8);
+        // The crossing marker uses the CLOSE band (8 m) over the dwell window;
+        // the run must travel entry -> exit (dwellCrossed).
+        const dwell = dwellSpan(probe.samples, loaded.traversal.points, 8);
         const closeFast = probe.samples.filter((x) => x.speedKmh !== null && x.speedKmh >= 5 && projectOnPolyline(x.pos, loaded.traversal.points).distance <= 8).length;
-        proven = close.span >= 0.8 && closeFast >= 2;
+        proven = dwellCrossed(dwell, closeFast);
       } else {
         const prog = ringProgress(positions, T.centre, T.radiusM);
         // WR-07: the proof is the largest angle within one contiguous in-band
@@ -2004,10 +2124,17 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
       }
     }
 
+    // Bridge: the fixed dwell window is the whole proof - stop sampling when it
+    // ends. Route completion for a bridge means the dwell reached the far end.
+    if (targetKind === 'bridge' && bridgePhase === 'dwell' && dwellStartedAt !== null && Date.now() - dwellStartedAt >= DRIVE_ROUTE_DWELL_MS) {
+      routeCompleted = !!(dwellProjection && dwellProjection.t >= 0.95);
+      break;
+    }
+
     // The planned path is finished once its last waypoint is actually reached
     // (8 m): the drive ends instead of orbiting the endpoint. Facing away from
-    // it early is not completion.
-    if (wpIdx === waypoints.length - 1 && dist < 8) { routeCompleted = true; break; }
+    // it early is not completion. (Bridge completion is the dwell end above.)
+    if (targetKind !== 'bridge' && wpIdx === waypoints.length - 1 && dist < 8) { routeCompleted = true; break; }
 
     // Stuck recovery (perf / drive-stop pattern).
     const now = Date.now();
@@ -2040,8 +2167,11 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
     // Steering duty cycle: hold the steer key for a share of the sample
     // interval proportional to the error (full lock only for large errors),
     // then coast the remainder. Bang-bang sign, modulated hold: the ring is a
-    // ~10 m loop and permanent full lock just oscillates across it.
-    const holdMs = key === null ? 0 : Math.max(120, Math.min(450, Math.round(Math.abs(err) * 5)));
+    // ~10 m loop and permanent full lock just oscillates across it. The dwell
+    // hold is shorter and gentler still: a heading hold along a straight deck.
+    const holdMs = key === null ? 0
+      : phase === 'dwell' ? Math.max(100, Math.min(300, Math.round(Math.abs(err) * 4)))
+      : Math.max(120, Math.min(450, Math.round(Math.abs(err) * 5)));
     if (holdMs > 0) await page.waitForTimeout(holdMs);
     if (holdMs < DRIVE_ROUTE_SAMPLE_MS) {
       await setSteer(null);
@@ -2062,11 +2192,29 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
     ? round2(Math.min(...positions.map((p) => Math.hypot(p[0] - identityPoint[0], p[1] - identityPoint[1]))))
     : null;
 
+  probe.bridgePhase = targetKind === 'bridge' ? bridgePhase : null;
   if (targetKind === 'bridge') {
     probe.bridgeSpan = bridgeSpan(positions, loaded.traversal.points, 30);
-    probe.bridgeSpanClose = bridgeSpan(positions, loaded.traversal.points, 8);
+    // Descriptive only: the old all-samples close-band number, kept so the
+    // record can show exactly what the dwell-scoped proof changed.
+    probe.bridgeSpanCloseAll = bridgeSpan(positions, loaded.traversal.points, 8);
+    // The marker's span: dwell-window samples only, same 8 m band and the same
+    // 0.8 threshold, but the proven run must travel entry -> exit.
+    probe.bridgeSpanClose = dwellSpan(probe.samples, loaded.traversal.points, 8);
     probe.closeFastSamples = probe.samples.filter((x) => x.speedKmh !== null && x.speedKmh >= 5 && projectOnPolyline(x.pos, loaded.traversal.points).distance <= 8).length;
-    markers.bridgeCrossed = probe.bridgeSpanClose.span >= 0.8 && probe.closeFastSamples >= 2;
+    markers.bridgeCrossed = dwellCrossed(probe.bridgeSpanClose, probe.closeFastSamples);
+    const dwellSamples = probe.samples.filter((x) => x.dwell === true);
+    probe.dwell = {
+      windowMs: DRIVE_ROUTE_DWELL_MS,
+      startedAtMs: dwellStartedAt !== null ? dwellStartedAt - driveStart : null,
+      endedAtMs: dwellSamples.length ? dwellSamples[dwellSamples.length - 1].tMs : null,
+      samples: probe.bridgeSpanClose.windowSamples,
+      span: round2(probe.bridgeSpanClose.span),
+      direction: probe.bridgeSpanClose.direction,
+      reachedT: probe.bridgeSpanClose.maxT === null ? null : round2(probe.bridgeSpanClose.maxT),
+      bestRun: probe.bridgeSpanClose.bestRun,
+      crossed: markers.bridgeCrossed,
+    };
   } else {
     probe.ringProgress = ringProgress(positions, T.centre, T.radiusM);
     // WR-07: per contiguous run, not the cross-run total.
@@ -2092,7 +2240,7 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
   probe.screenshot = screenshots[screenshots.length - 1] || null;
 
   if (targetKind === 'bridge' && !markers.bridgeCrossed) {
-    probe.honestGap = { nearestM: probe.nearestTargetM, reason: `timebox ${timeboxMs} ms expired with close bridge span ${probe.bridgeSpanClose ? round2(probe.bridgeSpanClose.span) : null} < 0.8 (close-fast samples ${probe.closeFastSamples})` };
+    probe.honestGap = { nearestM: probe.nearestTargetM, reason: `bridge dwell did not prove a crossing: dwell close-band span ${probe.bridgeSpanClose ? round2(probe.bridgeSpanClose.span) : null} (direction ${probe.bridgeSpanClose ? probe.bridgeSpanClose.direction : null}, reached t ${probe.dwell ? probe.dwell.reachedT : null}) < 0.8, close-fast samples ${probe.closeFastSamples}, phase ${bridgePhase}, timebox ${timeboxMs} ms` };
   }
   if (targetKind === 'roundabout' && !markers.roundaboutCircled) {
     probe.honestGap = { nearestM: probe.nearestTargetM, reason: `timebox ${timeboxMs} ms expired with ring degrees ${probe.ringProgress ? round2(probe.ringProgress.degrees) : null} / max single run ${probe.ringProgress ? round2(probe.ringProgress.maxRunDegrees) : null} (< 300)` };
