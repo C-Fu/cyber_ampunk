@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v2.2
 milestone_name: Creation Tool UI
 status: executing
-last_updated: "2026-12-13T11:20:41.833Z"
-last_activity: 2026-12-13 -- Phase 23 planning complete
+last_updated: "2026-12-13T13:07:05.180Z"
+last_activity: 2026-12-13 -- 23-06 certified the accepted bridge-drive flake; PROOF-03 closed
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 21
-  completed_plans: 18
-  percent: 86
+  completed_plans: 19
+  percent: 90
 ---
 
 # Project State
@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 
 ## Current Position
 
-Phase: 23 (Certify Gate Row & Close PROOF-03) — EXECUTING (all plans executed; awaiting verification)
-Plan: 3 of 3
-Status: Ready to execute
-Last activity: 2026-12-13 -- Phase 23 planning complete
+Phase: 23 (Certify Gate Row & Close PROOF-03) — COMPLETE (certified 2026-12-13: bridge-drive flake accepted in writing; PROOF-03 closed)
+Plan: 6 of 6 (23-04 and 23-05 halted without summaries; 23-06 certified)
+Status: Phase complete
+Last activity: 2026-12-13 -- 23-06 certified the accepted bridge-drive flake; PROOF-03 closed
 
 ## Performance Metrics
 
@@ -37,6 +37,7 @@ Last activity: 2026-12-13 -- Phase 23 planning complete
 - Total phases completed: 13 / 13 shipped (Phases 1–13); v2.1 adds Phases 14–18
 - Phase 23 P02: 6 min, 3 tasks, 1 file (`23-CERTIFICATION.md`) — decision `fix`, PROOF-03 stays open
 - Phase 23 P03: ~1 h 29 min, 5 tasks (2 checkpoints), 4 code files + 3 docs — second record FAIL (`bridge-drive`), developer chose `fix` again; PROOF-03 stays open
+- Phase 23 P06: 1 h 39 min, 6 tasks (2 checkpoints), 8 files (4 source + 4 docs) — fourth fix cycle produced no record (standalone run 1 FAIL); developer certified the accepted flake; PROOF-03 closed (23-04/23-05 halted without summaries, superseded inputs)
 
 **By Milestone:**
 
@@ -87,6 +88,7 @@ Last activity: 2026-12-13 -- Phase 23 planning complete
 - **Verification is a contract, not a probe (Phase 11):** every scenario is a named marker set (`title`, `select`, `select --direct-url`, `boot`/`walk`/`drive`, serve contract); each marker has a negative self-check that proves it can fail (`npm run verify:gate:selftest`), and one command (`npm run verify:gate`) runs the whole two-world matrix and exits non-zero on any regression.
 - **Certification is the developer's, never the executor's (Phase 23, 2026-12-13):** the official gate record (FAIL: `putrajaya_test/select`, `putrajaya_test/direct-url` red; `ampang/perf` BLOCKED-ENV; bridge-drive PASS) was decided **option-b (harness fix)**. PROOF-03 stays open until a harness fix and a re-certified full-matrix run; the record is never re-run until green and nothing was weakened.
 - **Second record, second fix decision (Phase 23, 2026-12-13):** after the bounded-evidence hardening (negative fixture proves a retry cannot force a pass) the two target rows were green under full-matrix load in `gate-after-fix.json`, but `putrajaya_test/bridge-drive` went red; the developer chose **fix** again. PROOF-03 stays open; no threshold, dwell band, marker or perf ceiling was weakened and the new record is never re-run until green.
+- **Accepted-flake certification (Phase 23, 2026-12-13):** after the fourth fix cycle produced no record (standalone FAIL on `bridgeCrossed`), the developer accepted the bridge-drive flake in writing; `gate-after-fix.json` (`BCED4C18…0B5F`) is certified as recorded and **PROOF-03 is closed**. The record keeps its red bridge-drive row (accepted, not green); the Intel-Gen9 perf leg stays BLOCKED-ENV with its exact command; nothing was weakened.
 
 ### Locked Decisions (v2.0 — do not re-open)
 
@@ -132,6 +134,8 @@ Last activity: 2026-12-13 -- Phase 23 planning complete
 23-02 executed (2026-12-13): the developer answered **option-b ("Authorize a harness fix")** at the blocking checkpoint. `23-CERTIFICATION.md` records the decision, date, verbatim answer, the gate sha256 `3C6B514E…7669`, the FAIL summary, bridge-drive PASS, the BLOCKED-ENV row and the no-weakening line, plus `## Next action` (failing rows `putrajaya_test/select` + `putrajaya_test/direct-url`; start from `22-04B-NOTE.md` + `22-GATE-EVIDENCE.md` §10). `REQUIREMENTS.md` and `22-GATE-EVIDENCE.md` were deliberately NOT touched; PROOF-03 stays `[ ]`. Integrity re-check unchanged (pointer/capture/ceiling); committed `e06fb57`. No matrix run in this plan.
 
 23-03 executed (2026-12-13): harness hardening for the two red rows. `toolkit/lib/evidence-policy.js` (pure retry policy over the gate's own frame predicate and the exact audio conjunction) is wired into `verify.js` as `captureEvidenceFrame` / `pollAudioEvidence` (bounds recorded in the probe; exhaustion never sets a marker); `tools/check-verify-hardening.js --self-check` proves 11 cases including always-blank and never-created audio still FAIL, and the additive `check/verify-hardening` row PASSed. The developer confirmed idle at the blocking checkpoint. Two standalone diagnostics PASSed (select 22,570 ms / 293,209 B; direct-url 16,671 ms / 293,578 B), then ONE full-matrix run into `gate-after-fix.json` (sha256 `BCED4C18…0B5F`, 43 rows, 895,472 ms, exit 1): select + direct-url PASS, `putrajaya_test/bridge-drive` FAIL [`bridgeCrossed`], `ampang/perf` BLOCKED-ENV. `gate.json` stays byte-unchanged (`3C6B514E…7669`). At the re-certification checkpoint the developer chose **fix** ("Authorize another harness fix"); `23-CERTIFICATION.md` has the append-only section bound to the prior one by sha256 `619715da…8476`. PROOF-03 stays open; REQUIREMENTS.md and 22-GATE-EVIDENCE.md untouched. Commits `e797548`, `d13ac29`, `985b91d`.
+
+23-04 / 23-05 / 23-06 (2026-12-13): three further fix cycles on the bridge-drive row, all aimed at the APPROACH (never at a threshold). 23-04 hardened the entry gate (settled-entry streak + divergence cap) and 23-05 slowed the approach and pursued the deck axis; both halted at a standalone failure WITHOUT summaries (their commits `abe4c9f`/`406b095`/`6f79943` and `e1c1a83`/`30a436a` are inputs, not completed predecessors). 23-06 extended the offline replay (the feasible-start sweep shows 0.55 m of earlier lateral convergence makes a start at 40905 feasible with projected span 0.8705), added the pure `bridgeRouteAimFraction` (0.08 while more than half the 8 m band off axis, else 0.2) wired into the route-phase target, and proved it with mutants (span-invariance + the unchanged whole-file no-restart proof). Its standalone run 1 FAILed [`bridgeCrossed`] (205,718 ms, span 0, align 7/12, last lateral 8.64 m) so no run 2/3 and no matrix run followed. At the blocking fallback checkpoint the developer chose **certify** ("Accept the flake"): `23-CERTIFICATION.md` has the append-only section bound to `gate-after-fix.json` (`BCED4C18…0B5F`) and the prior state (`5200cf7b…8361`); `22-GATE-EVIDENCE.md` carries the Phase 23 addendum and `REQUIREMENTS.md` marks PROOF-03 complete. Commits `ef33e5c`, `1739c95`, `6ab5373`.
 
 ### Milestone v2.2 start (2026-12-09)
 
