@@ -20,7 +20,7 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-09)
 
 **Core value:** Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the captured game build — the map must load and be playable in the existing game without rebuilding it; map/content changes stay data-driven (exceptions are guarded, revertible overlay-entry splices only: the D-16 train animator and the v2.1 world-routing splice; the capture stays byte-pristine).
-**Current focus:** Phase 23 — Certify Gate Row & Close PROOF-03
+**Current focus:** Milestone v2.2 complete (2026-12-13) - ready to plan the next milestone
 
 ## Current Position
 
