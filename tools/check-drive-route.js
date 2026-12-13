@@ -25,6 +25,8 @@ const {
   dwellEntryHold,
   dwellApproachGovernor,
 } = require('../toolkit/lib/drive-route.js');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const round = (v, n = 4) => Math.round(v * 10 ** n) / 10 ** n;
 
@@ -411,6 +413,29 @@ const entrySamples = (laterals, stepM = 3) => laterals.map((lateralM, i) => ({ p
     alignSame: JSON.stringify(dwellAlignDecision({ t: 0.05, lateralM: 3, headingErrorDeg: 5, attempts: 0, entry: { alongTrackM: 1.5, recent }, span })) === alignBase,
   }));
   record('noSpanBasedDwellRestart', 'mutant', variants.every((v) => v.holdSame && v.alignSame), { variants });
+}
+
+// ------------------------------------ no span-keyed restart (source scan) --
+// Structural half of T-23-21: over the WHOLE of verify.js, exactly ONE
+// bridgePhase route assignment and exactly ONE dwellStartedAt null assignment
+// (both are the inits) - so a span-keyed restart at the proof moment, the
+// window end or anywhere else would have to add a second one and cannot evade
+// this proof. The transition block between its markers is scanned with its
+// comments stripped: no span token and no route assignment may appear there.
+{
+  const src = fs.readFileSync(path.join(__dirname, '..', 'toolkit', 'lib', 'verify.js'), 'utf8');
+  const routeAssigns = (src.match(/bridgePhase\s*=(?!=)[^;\n]*'route'/g) || []).length;
+  const nullResets = (src.match(/dwellStartedAt\s*=\s*null/g) || []).length;
+  const start = src.indexOf('// bridge-dwell-transition:start');
+  const end = src.indexOf('// bridge-dwell-transition:end');
+  const block = start >= 0 && end > start ? src.slice(start, end) : null;
+  const strip = (t) => t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  const code = block === null ? null : strip(block);
+  const spanInBlock = code === null ? null : /span/i.test(code);
+  const routeInBlock = code === null ? null : /bridgePhase\s*=(?!=)[^;\n]*'route'/.test(code);
+  record('noSpanKeyedRestartInSource', 'control',
+    routeAssigns === 1 && nullResets === 1 && code !== null && spanInBlock === false && routeInBlock === false,
+    { routeAssigns, nullResets, blockFound: code !== null, spanInBlock, routeInBlock });
 }
 
 const failures = Object.entries(cases).filter(([, c]) => !c.pass).map(([name]) => name);

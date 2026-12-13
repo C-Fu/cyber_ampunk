@@ -40,8 +40,10 @@ const {
   dwellSpan,
   dwellCrossed,
   DWELL_ALIGN,
+  DWELL_ENTRY,
   lateralOffsetM,
   dwellAlignDecision,
+  dwellApproachGovernor,
 } = require('./drive-route.js');
 // The pure evidence-capture retry policy (23-03): the frame predicate is the
 // gate's own (PNG magic + 5000 bytes) and the audio predicate is the exact
@@ -2022,6 +2024,7 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
       attempts: 0,
       last: null,
       exhausted: null,
+      entry: null,
     };
   }
 
@@ -2076,14 +2079,18 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
   // bang-bang steering; under load the car orbited the bridge and the 8 m-band
   // run broke mid-deck (spans 0.35/0.56/0.40). The dwell keeps the car slow
   // enough that one 500 ms decision cannot step more than BRIDGE_MAX_T_GAP.
-  const governorFor = (ph, nearBridgeM, proj) => {
+  const governorFor = (ph, nearBridgeM, proj, approach) => {
     if (targetKind === 'roundabout') return { releaseKmh: 30, resumeKmh: 12 };
     if (ph === 'dwell') return proj && proj.distance > 8 ? { releaseKmh: 18, resumeKmh: 6 } : { releaseKmh: 30, resumeKmh: 10 };
+    // The deck approach is governed by how settled the entry is (23-04): the
+    // plain near-bridge pair only once the car is in band, within 4 m lateral
+    // and 20 deg heading; otherwise 20/10 so the crab converges in time.
+    if (approach) return dwellApproachGovernor(approach);
     if (nearBridgeM !== null && nearBridgeM !== undefined && nearBridgeM <= 60) return { releaseKmh: 35, resumeKmh: 15 };
     return { releaseKmh: 55, resumeKmh: 30 };
   };
   probe.governor = governorFor(null, null, null);
-  probe.governors = { route: governorFor('route', null, null), nearBridge: governorFor('route', 0, null), dwell: governorFor('dwell', null, null), dwellConverge: governorFor('dwell', null, { distance: 9 }), roundabout: targetKind === 'roundabout' ? governorFor(null, null, null) : null };
+  probe.governors = { route: governorFor('route', null, null), nearBridge: governorFor('route', 0, null), dwell: governorFor('dwell', null, null), dwellConverge: governorFor('dwell', null, { distance: 9 }), approach: null, roundabout: targetKind === 'roundabout' ? governorFor(null, null, null) : null };
 
   // Bridge phase machine: route (the existing waypoint follower, entry ->
   // exit) -> dwell. The dwell begins on a MEASURED forward pass over the deck
@@ -2096,6 +2103,9 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
   // reason once the retry cap is spent (the dwell never begins then).
   let dwellAlignAttempts = 0;
   let dwellAlignExhausted = null;
+  // The last recorded laterals ({ pos, lateralM }), oldest -> newest, feeding the
+  // settled-entry gate (dwellEntryHold): a single instant cannot show a trend.
+  const recentLaterals = [];
 
   while (Date.now() - driveStart < timeboxMs) {
     const s = await sample();
@@ -2122,13 +2132,37 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
       // the deck - and its close-band proof run only began at t 0.53, span
       // 0.47. The old gate was distance <= 12 m and along-track > 0.5, i.e. a
       // 60 deg heading allowance and no true lateral bound.)
+      // bridge-dwell-transition:start
       if (bridgePhase === 'route' && deck && wpIdx >= deckStartIdx) {
+        // The settled-entry gate (23-04): the alignment tolerances alone let a
+        // start in 12.1 m BEHIND the deck start (the clamped projection said
+        // t 0) with a 35 deg crab. dwellEntryHold adds the trailing in-band
+        // streak, the distance-normalized divergence cap and alongTrack >= 0.
+        const lateralM = lateralOffsetM(s.pos, deck);
+        const alongTrackM = (s.pos[0] - deck.start[0]) * deck.dir[0] + (s.pos[1] - deck.start[1]) * deck.dir[1];
+        const headingErrorDeg = wrapDeg(hdg - deck.bearingDeg);
+        recentLaterals.push({ pos: [s.pos[0], s.pos[1]], lateralM });
+        while (recentLaterals.length > 3) recentLaterals.shift();
         const align = dwellAlignDecision({
           t: dwellProjection.t,
-          lateralM: lateralOffsetM(s.pos, deck),
-          headingErrorDeg: wrapDeg(hdg - deck.bearingDeg),
+          lateralM,
+          headingErrorDeg,
           attempts: dwellAlignAttempts,
+          entry: { alongTrackM, recent: recentLaterals.slice() },
         });
+        probe.dwellAlign.entry = {
+          minInBandStreak: DWELL_ENTRY.minInBandStreak,
+          maxLateralTrendPerM: DWELL_ENTRY.maxLateralTrendPerM,
+          alongTrackM: round2(alongTrackM),
+          streak: align.entry ? align.entry.streak : null,
+          firstM: align.entry && align.entry.firstM !== null ? round2(align.entry.firstM) : null,
+          lastM: align.entry && align.entry.lastM !== null ? round2(align.entry.lastM) : null,
+          trendM: align.entry && align.entry.trendM !== null ? round2(align.entry.trendM) : null,
+          trendPerM: align.entry && align.entry.trendPerM !== null ? round2(align.entry.trendPerM) : null,
+          pathM: align.entry ? round2(align.entry.pathM) : null,
+          lastReason: align.entry ? align.entry.reason : null,
+        };
+        approachState = { hold: !!(align.entry && align.entry.hold), lateralM, headingErrorDeg };
         if (align.start) {
           bridgePhase = 'dwell';
           dwellStartedAt = Date.now();
@@ -2153,6 +2187,7 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
           ? deck.start
           : pointAtFraction(loaded.traversal.points, Math.min(1, dwellProjection.t + 0.25));
       }
+      // bridge-dwell-transition:end
     }
     const phase = targetKind === 'bridge' ? bridgePhase : 'route';
 
@@ -2219,7 +2254,8 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
     // steering at 500 ms decisions can only orbit. Keep the car in a
     // controllable band by releasing/holding the throttle (no brake key: `s`
     // reverses once stopped).
-    const governor = governorFor(phase, toEntry, dwellProjection);
+    const governor = governorFor(phase, toEntry, dwellProjection, approachState);
+    if (approachState) probe.governors.approach = dwellApproachGovernor(approachState);
     if (speed !== null) {
       if (speed > governor.releaseKmh) await setThrottle(false);
       else if (speed < governor.resumeKmh) await setThrottle(true);
@@ -2375,6 +2411,12 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
         ? `; dwell alignment rejected ${dwellAlignAttempts}/${DWELL_ALIGN.maxAttempts} times (last ${JSON.stringify(probe.dwellAlign.last)})`
         : '';
     probe.honestGap = { nearestM: probe.nearestTargetM, reason: `bridge dwell did not prove a crossing: dwell close-band span ${probe.bridgeSpanClose ? round2(probe.bridgeSpanClose.span) : null} (direction ${probe.bridgeSpanClose ? probe.bridgeSpanClose.direction : null}, reached t ${probe.dwell ? probe.dwell.reachedT : null}) < 0.8, close-fast samples ${probe.closeFastSamples}, phase ${bridgePhase}, timebox ${timeboxMs} ms${alignNote}` };
+    // ADDITIVE row diagnostics (23-04): ONE line, and it never begins with
+    // `marker failed:` - the gate's failedMarkers parser and every marker key
+    // stay untouched. It records the dwell numbers so the next record is
+    // diagnosable without the probe artifact.
+    const diagEntry = probe.dwellAlign.entry;
+    errors.push(`bridge diagnostics: span ${probe.bridgeSpanClose ? round2(probe.bridgeSpanClose.span) : null} direction ${probe.bridgeSpanClose ? probe.bridgeSpanClose.direction : null} bestRun ${probe.bridgeSpanClose && probe.bridgeSpanClose.bestRun ? `${round2(probe.bridgeSpanClose.bestRun.firstT)}->${round2(probe.bridgeSpanClose.bestRun.lastT)} (${probe.bridgeSpanClose.bestRun.samples} samples)` : null} windowSamples ${probe.bridgeSpanClose ? probe.bridgeSpanClose.windowSamples : null} closeFastSamples ${probe.closeFastSamples} bridgePhase ${bridgePhase} align ${dwellAlignAttempts}/${DWELL_ALIGN.maxAttempts} last ${probe.dwellAlign.last ? `t ${probe.dwellAlign.last.t} lateral ${probe.dwellAlign.last.lateralM} heading ${probe.dwellAlign.last.headingErrorDeg}` : 'none'} entry ${diagEntry ? `streak ${diagEntry.streak} first ${diagEntry.firstM}->last ${diagEntry.lastM} m trend ${diagEntry.trendPerM} m/m along ${diagEntry.alongTrackM} m` : 'not evaluated'}`);
   }
   if (targetKind === 'roundabout' && !markers.roundaboutCircled) {
     probe.honestGap = { nearestM: probe.nearestTargetM, reason: `timebox ${timeboxMs} ms expired with ring degrees ${probe.ringProgress ? round2(probe.ringProgress.degrees) : null} / max single run ${probe.ringProgress ? round2(probe.ringProgress.maxRunDegrees) : null} (< 300)` };
