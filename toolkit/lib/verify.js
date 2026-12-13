@@ -2118,6 +2118,7 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
     let bridgeTarget = null;
     let dwellProjection = null;
     let toEntry = null;
+    let approachState = null;
     if (targetKind === 'bridge') {
       dwellProjection = projectOnPolyline(s.pos, loaded.traversal.points);
       toEntry = Math.hypot(deck.start[0] - s.pos[0], deck.start[1] - s.pos[1]);
