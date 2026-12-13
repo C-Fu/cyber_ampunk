@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v2.2
 milestone_name: Creation Tool UI
 status: executing
-last_updated: "2026-12-13T04:58:49.381Z"
-last_activity: 2026-12-13 -- Phase 23 planning complete
+last_updated: "2026-12-13T06:35:00.000Z"
+last_activity: 2026-12-13 -- Phase 23 plan 23-03 executed (harness hardening; second record FAIL on bridge-drive; developer chose fix)
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 18
-  completed_plans: 17
-  percent: 94
+  completed_plans: 18
+  percent: 100
 ---
 
 # Project State
@@ -25,9 +25,9 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 ## Current Position
 
 Phase: 23 (Certify Gate Row & Close PROOF-03) — EXECUTING (all plans executed; awaiting verification)
-Plan: 2 of 2
-Status: Ready to execute
-Last activity: 2026-12-13 -- Phase 23 planning complete
+Plan: 3 of 3
+Status: Executed - awaiting verification (PROOF-03 open: fix authorized on the second record)
+Last activity: 2026-12-13 -- Phase 23 plan 23-03 executed (harness hardening; second record FAIL on bridge-drive; developer chose fix)
 
 ## Performance Metrics
 
@@ -36,6 +36,7 @@ Last activity: 2026-12-13 -- Phase 23 planning complete
 - Total plans completed: 30
 - Total phases completed: 13 / 13 shipped (Phases 1–13); v2.1 adds Phases 14–18
 - Phase 23 P02: 6 min, 3 tasks, 1 file (`23-CERTIFICATION.md`) — decision `fix`, PROOF-03 stays open
+- Phase 23 P03: ~1 h 29 min, 5 tasks (2 checkpoints), 4 code files + 3 docs — second record FAIL (`bridge-drive`), developer chose `fix` again; PROOF-03 stays open
 
 **By Milestone:**
 
@@ -85,6 +86,7 @@ Last activity: 2026-12-13 -- Phase 23 planning complete
 - Procedural minimap and landuse regeneration via zero-dependency PNG encoder.
 - **Verification is a contract, not a probe (Phase 11):** every scenario is a named marker set (`title`, `select`, `select --direct-url`, `boot`/`walk`/`drive`, serve contract); each marker has a negative self-check that proves it can fail (`npm run verify:gate:selftest`), and one command (`npm run verify:gate`) runs the whole two-world matrix and exits non-zero on any regression.
 - **Certification is the developer's, never the executor's (Phase 23, 2026-12-13):** the official gate record (FAIL: `putrajaya_test/select`, `putrajaya_test/direct-url` red; `ampang/perf` BLOCKED-ENV; bridge-drive PASS) was decided **option-b (harness fix)**. PROOF-03 stays open until a harness fix and a re-certified full-matrix run; the record is never re-run until green and nothing was weakened.
+- **Second record, second fix decision (Phase 23, 2026-12-13):** after the bounded-evidence hardening (negative fixture proves a retry cannot force a pass) the two target rows were green under full-matrix load in `gate-after-fix.json`, but `putrajaya_test/bridge-drive` went red; the developer chose **fix** again. PROOF-03 stays open; no threshold, dwell band, marker or perf ceiling was weakened and the new record is never re-run until green.
 
 ### Locked Decisions (v2.0 — do not re-open)
 
@@ -128,6 +130,8 @@ Last activity: 2026-12-13 -- Phase 23 planning complete
 23-01 executed. Baseline recorded and committed first (`3e13182`): pointer `f7e1cf74…abe301`, capture 333/333, ceiling `c40afac`, `BRIDGE_MIN_SPAN` 0.8, 8 m band ×2. Then ONE official full-matrix run (idle machine confirmed; exit 1, wall 1,096,080 ms) into `builds/verify-artifacts/phase23/gate.json` (sha256 `3C6B514E…7669`), evidence doc `23-GATE-EVIDENCE.md` committed (`b8bdcf1`). Verdict **FAIL**: gating failures `putrajaya_test/select` [`audioRunning`, `audioNodesCreated`, `screenshotsOk`] and `putrajaya_test/direct-url` [`screenshotsOk`]; `putrajaya_test/bridge-drive` **PASS** this run; `ampang/perf` BLOCKED-ENV (machine state — control row also failed; Intel-Gen9 command carried). Protected baselines re-checked unchanged. **Never re-run.** PROOF-03 stays open: 23-02 makes the developer's certification decision (certify as recorded / harness fix / one documented re-run).
 
 23-02 executed (2026-12-13): the developer answered **option-b ("Authorize a harness fix")** at the blocking checkpoint. `23-CERTIFICATION.md` records the decision, date, verbatim answer, the gate sha256 `3C6B514E…7669`, the FAIL summary, bridge-drive PASS, the BLOCKED-ENV row and the no-weakening line, plus `## Next action` (failing rows `putrajaya_test/select` + `putrajaya_test/direct-url`; start from `22-04B-NOTE.md` + `22-GATE-EVIDENCE.md` §10). `REQUIREMENTS.md` and `22-GATE-EVIDENCE.md` were deliberately NOT touched; PROOF-03 stays `[ ]`. Integrity re-check unchanged (pointer/capture/ceiling); committed `e06fb57`. No matrix run in this plan.
+
+23-03 executed (2026-12-13): harness hardening for the two red rows. `toolkit/lib/evidence-policy.js` (pure retry policy over the gate's own frame predicate and the exact audio conjunction) is wired into `verify.js` as `captureEvidenceFrame` / `pollAudioEvidence` (bounds recorded in the probe; exhaustion never sets a marker); `tools/check-verify-hardening.js --self-check` proves 11 cases including always-blank and never-created audio still FAIL, and the additive `check/verify-hardening` row PASSed. The developer confirmed idle at the blocking checkpoint. Two standalone diagnostics PASSed (select 22,570 ms / 293,209 B; direct-url 16,671 ms / 293,578 B), then ONE full-matrix run into `gate-after-fix.json` (sha256 `BCED4C18…0B5F`, 43 rows, 895,472 ms, exit 1): select + direct-url PASS, `putrajaya_test/bridge-drive` FAIL [`bridgeCrossed`], `ampang/perf` BLOCKED-ENV. `gate.json` stays byte-unchanged (`3C6B514E…7669`). At the re-certification checkpoint the developer chose **fix** ("Authorize another harness fix"); `23-CERTIFICATION.md` has the append-only section bound to the prior one by sha256 `619715da…8476`. PROOF-03 stays open; REQUIREMENTS.md and 22-GATE-EVIDENCE.md untouched. Commits `e797548`, `d13ac29`, `985b91d`.
 
 ### Milestone v2.2 start (2026-12-09)
 

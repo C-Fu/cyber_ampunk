@@ -18,7 +18,7 @@
 - [x] **Phase 20: Create Page & Location Input** - `create.html`/`create.js`: Nominatim search, click/drag bbox with resize handles, raw lat/lon, presets + custom W×H with a live metre preview on a blank graticule canvas (completed 2026-12-09)
 - [x] **Phase 21: Handoff & Deploy** - Census summary, `?pin=` viewer auto-open backed by a creation-root mount fallback, one-click deploy to `builds/creation` with launch hint, a side-by-side compare against the Putrajaya extract, a title-shell MAP VIEWER link, a viewer map picker over available pins, and an opt-in smoothed neon centerline overlay (engine wires, visual-only) (completed 2026-12-09)
 - [ ] **Phase 22: E2E Proof & Gate Integration** - `check-create-ui` + `check-jobs` as gate rows with negative fixtures, one fresh-location end-to-end boot + drive proof, and multi-minute stage-progress evidence
-- [ ] **Phase 23: Certify Gate Row & Close PROOF-03** - Full gate matrix certified green on an idle machine (or the recorded bridge-drive flake explicitly accepted with sign-off), closing PROOF-03 and the milestone audit's broken flow (added 2026-12-13) (23-02 executed 2026-12-13: developer decision **option-b - harness fix**; PROOF-03 stays open)
+- [ ] **Phase 23: Certify Gate Row & Close PROOF-03** - Full gate matrix certified green on an idle machine (or the recorded bridge-drive flake explicitly accepted with sign-off), closing PROOF-03 and the milestone audit's broken flow (added 2026-12-13) (23-02 executed 2026-12-13: developer decision **option-b - harness fix**; 23-03 executed 2026-12-13: second record FAIL on bridge-drive → developer chose **fix** again; PROOF-03 stays open)
 
 ## Phase Details
 
@@ -93,9 +93,10 @@ Research (`SUMMARY.md`) suggested four phases (job foundation, create page, hand
   2. No threshold, dwell band, marker or perf ceiling was weakened (`BRIDGE_MIN_SPAN` 0.8, 8 m dwell band, ceiling untouched since Phase 13).
   3. The Putrajaya pin pointer hash (`f7e1cf74…abe301`) and the capture (333/333) are unchanged, and the Intel-Gen9 perf leg remains recorded as BLOCKED-ENV with its exact command (never re-baselined).
   4. The PROOF-03 evidence trail (22-GATE-EVIDENCE.md / this phase's evidence) reflects the certified record or the accepted-flake decision.
-**Plans**: 2 plans
+**Plans**: 3 plans
 - [x] 23-01-PLAN.md — baseline integrity + the one official full-matrix run + evidence record (PROOF-03)
 - [x] 23-02-PLAN.md — certification decision with sign-off + PROOF-03 closure (PROOF-03)
+- [x] 23-03-PLAN.md — harness hardening + second record + re-certification decision (PROOF-03)
 
 ## Progress
 
@@ -105,11 +106,11 @@ Research (`SUMMARY.md`) suggested four phases (job foundation, create page, hand
 | 20. Create Page & Location Input | 3/3 | Complete   | 2026-12-09 |
 | 21. Handoff & Deploy | 5/5 | Complete   | 2026-12-09 |
 | 22. E2E Proof & Gate Integration | 4/4 | Complete (verified gaps_found) | 2026-12-10 |
-| 23. Certify Gate Row & Close PROOF-03 | 2/2 | In Progress (harness fix authorized; PROOF-03 open) | |
+| 23. Certify Gate Row & Close PROOF-03 | 3/3 | In Progress (second record: bridge-drive red; fix authorized again; PROOF-03 open) | |
 
 ## Next
 
-- **PROOF-03 harness fix (authorized 2026-12-13, option-b):** the certification decision is recorded in `.planning/phases/23-certify-gate-row-close-proof-03/23-CERTIFICATION.md`; next is a fix plan for the record's red gating rows (`putrajaya_test/select`, `putrajaya_test/direct-url`) starting from `22-04B-NOTE.md` + `22-GATE-EVIDENCE.md` §10, then a re-certified full-matrix run (never re-run until green).
+- **PROOF-03 harness fix #2 (authorized 2026-12-13 after the second record):** the first fix hardened the select/direct-url evidence captures (proven unable to force a pass) and both rows PASSed under full-matrix load in `gate-after-fix.json`, but `putrajaya_test/bridge-drive` went red (`bridgeCrossed`). The decision is recorded in `.planning/phases/23-certify-gate-row-close-proof-03/23-CERTIFICATION.md`; next is a fix plan for the bridge-drive row starting from `23-GATE-EVIDENCE-AFTER-FIX.md` §7 + `22-04B-NOTE.md` + `22-GATE-EVIDENCE.md` §10, then a re-certified full-matrix run (never re-run until green).
 - Nyquist reconciliation for Phases 19–22 via `/gsd-validate-phase <N>` (VALIDATION.md files exist; none is nyquist_compliant yet).
 - **GATE-05 Intel leg** (blocked-env): run `node toolkit/index.js verify builds/putrajaya_test --scenario perf --map-name putrajaya_test --ceiling assets-src/perf/perf-ceiling.json` on an Intel-Gen9 machine. Never re-record or weaken a ceiling to pass.
 - Carried v2.0/v2.1 candidates (not scoped into v2.2): moving train colliders, MCP/CLI parity, station vertex compaction, Intel perf repeat artifacts, Nyquist `VALIDATION.md` reconciliation, gate registry self-check rows, still.source metadata re-record, drive-stop judgement-call sign-offs.
