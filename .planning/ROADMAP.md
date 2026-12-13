@@ -79,7 +79,7 @@ Research (`SUMMARY.md`) suggested four phases (job foundation, create page, hand
   1. `check-create-ui` passes as a gate row: the create page references exactly `nominatim.openstreetmap.org` plus the ODbL attribution URL (no basemap/CDN/key tokens), and its bbox-math mirror self-check catches a lat/lon swap, a degrees-vs-metres error and a missing square-bounds consequence.
   2. `check-jobs` passes as a gate row: validation negatives (out-path traversal, world-name regex incl. Windows reserved names, argv injection, wrong Origin/Host, oversized body), the serve-contract probes, and a cancel that kills the process tree.
   3. One fresh location runs the full flow in-phase — pick → job → census → viewer shows it → deploy → the game boots and drives on `builds/creation` — while the Putrajaya pin pointer and hard-locked gate hashes are unchanged and every existing gate row stays green.
-  4. Stage-progress evidence from a real multi-minute job is recorded as an artifact in the phase directory.
+  4. Stage-progress evidence from a real job run is recorded as a multi-stage timeline artifact in the phase directory (RE-SCOPED 2026-12-10 with sign-off: 'multi-minute' is unmeetable after the pipeline optimizations - 69 s and 12 s measured; the timeline with stage transitions, elapsed ms and poll interval is the evidence).
 **Plans**: TBD
 
 ## Progress
