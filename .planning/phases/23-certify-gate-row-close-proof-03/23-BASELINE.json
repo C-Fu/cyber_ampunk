@@ -1,0 +1,17 @@
+{
+  "recordedAt": "2026-12-13T03:48:39.463Z",
+  "head": "b32af5c4c4362d88f58ee0912986320b399205fc",
+  "gitClean": false,
+  "dirtyFiles": [".planning/STATE.md"],
+  "dirtyNote": "Only .planning/STATE.md is modified: the orchestrator's phase-start bookkeeping (status executing, progress counters) written immediately before dispatching this plan. All gate-relevant paths are clean: git status --porcelain toolkit/lib/verify.js toolkit/lib/drive-route.js assets-src/perf/perf-ceiling.json is empty.",
+  "node": "v26.13.1",
+  "platform": "win32",
+  "putrajayaActiveJsonSha256": "f7e1cf7496e5d19207769a6ef332f1887f96ea4a6b3af784e8a0b38ca9abe301",
+  "capture": { "checked": 333, "matched": 333 },
+  "perfCeilingSha256": "2ffa75530c3fbb0a11a9be0d91afeb76e64b30f54a57de5dedc6bf988469468a",
+  "perfCeilingLastCommit": "c40afac",
+  "bridgeMinSpan": 0.8,
+  "dwellBandM": 8,
+  "dwellBandCallSites": 2,
+  "dwellAlign": { "maxT": 0.15, "maxLateralM": 8, "maxHeadingDeg": 40, "maxAttempts": 12 }
+}
