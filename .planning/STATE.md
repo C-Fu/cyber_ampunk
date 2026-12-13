@@ -2,14 +2,14 @@
 gsd_state_version: 1.0
 milestone: v2.2
 milestone_name: Creation Tool UI
-status: milestone_complete
-last_updated: "2026-12-13T13:07:05.180Z"
-last_activity: 2026-12-13 -- 23-06 certified the accepted bridge-drive flake; PROOF-03 closed
+status: completed
+last_updated: "2026-12-13T13:49:28.186Z"
+last_activity: 2026-12-13
 progress:
   total_phases: 5
   completed_phases: 5
   total_plans: 21
-  completed_plans: 19
+  completed_plans: 21
   percent: 100
 ---
 
@@ -155,3 +155,11 @@ Executed and verified Phase 12 (5 plans): `forma-3d@0.4.2` as an exact devDepend
 
 1. `/gsd-plan-phase 19` — Job Server Foundation & Creation Root (v2.2 first phase). The `/__jobs` insertion point, validation rules and job mechanics are fully specified in `.planning/research/ARCHITECTURE.md` §3–4 and `PITFALLS.md` (P2); no research-phase needed. Phase 20 (create page) can run in parallel.
 2. `/gsd-plan-phase 20` afterwards (or in parallel) — Create Page & Location Input; the blank-canvas UX is a discuss-phase design question.
+
+## Deferred Items
+
+| Milestone close | Item | Disposition |
+|---|---|---|
+| v2.2 | Phase 22 verification gap (22-VERIFICATION.md gaps_found) - its only gap PROOF-03 was reassigned to Phase 23 and closed there by the certified accepted bridge-drive flake | acknowledged 2026-12-13 |
+| v2.2 | Phase 18 verification gap (18-VERIFICATION.md human_needed, archived v2.1) | acknowledged 2026-12-13 (carried) |
+| v2.2 | Phase 17 deferred item: check-putrajaya-world decisionRecord vs the BLOCKED-ENV addendum (archived v2.1) | acknowledged 2026-12-13 (carried) |

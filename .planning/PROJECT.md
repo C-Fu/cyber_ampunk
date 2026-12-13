@@ -30,7 +30,16 @@ Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the captured
 - **Gate:** 35-row three-world matrix PASS on the present adapter with negative fixture per marker, viewer smoke, parity, reproducibility (redecode + regenerate hash identity), tamper-refusing perf mechanism.
 - **Known gaps:** GATE-05 Intel leg unmeasured (BLOCKED-ENV, no Intel-Gen9 adapter; exact command recorded); perf ceiling currently not reproducible on this machine even for pristine metro (recorded, never weakened); Nyquist VALIDATION.md files remain draft; two drive-stop judgement calls (absolute tolerance at 0 prior, fail-closed prior) awaiting sign-off. Full list: `v2.1-MILESTONE-AUDIT.md` (archived).
 
-## Current Milestone: v2.2 Creation Tool UI
+## Current State
+
+**v2.2 "Creation Tool UI" shipped 2026-12-13** (Phases 19–23, 21 plans, 58 tasks; audit: `.planning/milestones/v2.2-MILESTONE-AUDIT.md` → tech_debt, 22/22 requirements satisfied).
+
+- **Creation tool:** dev-only `/__jobs` control plane on `toolkit serve` (loopback-only, off by default) with queueing, stage progress and tree-kill cancel; the create page with Nominatim search, click/drag bbox + resize handles, lat/lon entry and presets/custom sizes with a live metre preview; census summary, viewer handoff on the new pin, one-click deploy to `builds/creation` with the exact launch hint, and a visual-only wires overlay.
+- **Proof:** one fresh Merdeka location driven through the whole flow (pick → job → census → viewer → deploy → boot + drive on `builds/creation`, 12/12 markers); new gate rows (`check/create-ui`, `check/jobs`, `check/handoff` + self-checks, `creation/browser-smoke`, opt-in `creation/e2e`), all wired to real check scripts with row negatives.
+- **Certification:** PROOF-03 was closed by a developer-certified accepted bridge-drive flake over `gate-after-fix.json` (the bridge-drive row passes standalone repeatedly but is non-deterministic under full-matrix load; no threshold, dwell band, marker or ceiling was weakened).
+- **Known gaps carried:** bridge-drive flake (accepted), Intel-Gen9 perf leg BLOCKED-ENV, Nyquist `VALIDATION.md` reconciliation, 21 stale REQUIREMENTS checkboxes, plus the audit's tech-debt list.
+
+## Milestone v2.2 Creation Tool UI (shipped 2026-12-13)
 
 **Goal:** Turn the parameterized Putrajaya pipeline into a usable import-a-location creation tool: pick any place on a map, generate a drivable world from it, preview it, and deploy it into the game.
 
@@ -197,4 +206,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-09 after v2.2 milestone start*
+*Last updated: 2026-12-13 after v2.2 milestone completion*

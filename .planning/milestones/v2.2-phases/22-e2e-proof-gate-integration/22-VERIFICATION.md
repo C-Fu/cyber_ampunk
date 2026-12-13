@@ -20,6 +20,10 @@ gaps:
     missing:
       - "A full-matrix run on an idle machine with the row green, or an explicit acceptance of the recorded flake by the developer (Escalation Gate decision), or a further harness fix - the record must then be re-certified, not re-run until green"
       - "Intel-adapter perf PASS remains BLOCKED-ENV (no hardware) - carried, with the exact command recorded"
+audit_acknowledged:
+  milestone: v2.2
+  at: 2026-12-13
+  status: gaps_found
 ---
 
 # Phase 22: E2E Proof & Gate Integration Verification Report

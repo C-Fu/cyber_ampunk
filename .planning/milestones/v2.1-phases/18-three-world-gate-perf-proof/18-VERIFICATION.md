@@ -8,6 +8,10 @@ human_verification:
   - test: "Intel-adapter numeric perf PASS (GATE-05, SC5)"
     expected: "On an Intel-Gen9 machine run `node toolkit/index.js verify builds/putrajaya_test --scenario perf --map-name putrajaya_test --ceiling assets-src/perf/perf-ceiling.json`: the intel|gen-9| entry must be selected by exact key and measured inside its recorded ceiling (intervalP95Ms <= 68.75). Never re-record or weaken the ceiling to pass."
     why_human: "No Intel adapter is present on this machine and schema-2 selection is exact-key, so intel|gen-9| is recorded BLOCKED-ENV and never measured. 18-GATE-EVIDENCE.md states SC5 is NOT fully met; the numeric leg needs different hardware."
+audit_acknowledged:
+  milestone: v2.2
+  at: 2026-12-13
+  status: human_needed
 ---
 
 # Phase 18: Three-World Gate & Perf Proof Verification Report

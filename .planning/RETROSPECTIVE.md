@@ -65,6 +65,8 @@
 | v1.0 | not recorded | 6 | Engine docs + toolkit/MCP + Blender pipeline; Ampang map v1 via data-only mods |
 | v1.1 | not recorded | 3 | Dual-world title selector; bounds snapping for missions/races/sigils |
 | v2.0 | multiple (2026-12-03→06, interrupted) | 4 | Title-first boot (stateless serve, import-once shell); forma pipeline; measured fail-closed gates incl. per-adapter perf ceilings |
+| v2.1 | not recorded | 5 | Pinned Putrajaya extract + offline MapLibre viewer; three-world routing via guarded overlay splices; generated world with collidable fillers; 35-row gate |
+| v2.2 | not recorded | 5 | Import-a-location creation tool: dev-only loopback job server, create page (Nominatim + bbox pick), handoff/deploy; PROOF-03 closed by a certified accepted bridge-drive flake |
 
 ### Cumulative Quality
 
@@ -73,12 +75,15 @@
 | v1.0 | Playwright/CDP boot-and-drive verification (no single suite count recorded) | not measured | Zero-dependency PNG encoder; dependency-free static server |
 | v1.1 | 10/10 requirements verified end-to-end (boot + bounds) | not measured | None recorded |
 | v2.0 | 11-row two-world verify gate + per-feature `check-*.js` gates, each with negative fixtures (no single suite count) | not measured | None at runtime; `forma-3d` added as GPL-3.0 devDependency only (never linked into shipped code) |
+| v2.1 | 35-row three-world gate + per-feature `check-*.js` gates with negative fixtures; capture 333/333 | not measured | None |
+| v2.2 | 42-row default matrix (43 listed) + new create/jobs/handoff/hardening rows with negative fixtures; 22/22 requirements | not measured | None |
 
 ### Top Lessons (Verified Across Milestones)
 
 1. **Verify in the real captured build, not on files alone** — v1's Playwright boot/drive harness and v2.0's in-browser gates (response-body map identity, live matrix read-back) both caught defects that static checks passed.
 2. **Data-driven mods keep the captured build compatible** — v1's map pipeline and v2.0's kit/generator work loaded unchanged; the single D-16 splice is the guarded, revertible exception that proves the rule.
 3. **The generator is the single source of truth; regenerate and gate the artifacts** — v1's procedural minimap/landuse and v2.0's seed-deterministic density both stay faithful only because checkers re-derive facts from the generated `map.json`.
+4. **A flaky row is a contract decision, not an endless fix loop** — v2.2's bridge-drive row passed standalone repeatedly but failed non-deterministically under full-matrix load; four fix cycles moved the binding condition without producing a green record. Bounded retries must re-evaluate the same predicate (with negative fixtures proving exhaustion still fails), and the remaining choice is an explicit, written accept-or-stop decision, never a re-run until green.
 
 ## Milestone: v2.1 - Putrajaya Test World
 
@@ -117,3 +122,38 @@
 - Sessions: 1 long session with inline resumes.
 - Notable: inline completion after subagent interruptions kept the milestone moving without re-running finished work.
 
+## Milestone: v2.2 - Creation Tool UI
+
+**Shipped:** 2026-12-13
+**Phases:** 5 | **Plans:** 21
+
+### What Was Built
+- A dev-only, loopback-only /__jobs control plane on 	oolkit serve: validated fixed-argv world jobs writing under the creation root, FIFO queue, stage progress, tree-kill cancel.
+- The create page: Nominatim search (rate-limited, one external host), blank graticule pick surface with draw/move/8-handle resize, lat/lon entry, presets/custom sizes with a live metre preview.
+- Handoff and deploy: census summary, viewer on the new pin, one-click deploy to uilds/creation with the exact launch hint, compare against the Putrajaya extract, visual-only wires overlay.
+- Proof: one fresh Merdeka location through the whole flow (12/12 markers) and seven new gate rows with row negatives; PROOF-03 certified over an accepted bridge-drive flake.
+
+### What Worked
+- Offline replay before browser time: proved the recorded approach could not pass any honest entry rule before spending a matrix run.
+- Immutable, sha256-bound records: every certification claim is re-derivable from an artifact.
+- Negative fixtures for each hardening: the retry loop is proven unable to force a pass (always-blank frame, never-created audio node).
+- Explicit decision checkpoints: certification was always the developer call, never defaulted.
+
+### What Was Inefficient
+- Four bridge-drive fix cycles without a green record; the binding condition moved each time (window, settle, band).
+- Static self-checks missed a wiring bug (pproachState is not defined) that only the first browser run exposed.
+- Each full matrix is ~15-18 minutes of machine time.
+
+### Patterns Established
+- A pure evidence-retry policy shared by the harness and its negative fixture.
+- One official record per cycle, never overwritten; the row table is generated programmatically.
+- Certified accepted flake: a red gating row may be accepted in writing under ROADMAP SC1, never converted to green.
+
+### Key Lessons
+- A row that passes standalone but flakes in-matrix is a probabilistic controller under load; decide accept-or-fix explicitly instead of iterating indefinitely.
+- Harden around the same predicate (bounded waits), never around a weaker one.
+
+### Cost Observations
+- Model mix: not recorded
+- Sessions: not recorded
+- Notable: the write-and-sign certification path was far cheaper than the fix path (four cycles, multiple full matrices).

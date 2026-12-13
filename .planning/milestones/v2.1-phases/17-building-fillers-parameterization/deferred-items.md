@@ -11,3 +11,4 @@ Out-of-scope discoveries logged during execution (not fixed here).
 - **Cause:** commit `3d5d19a` (orchestrator addendum) reclassified the Perf row in `17-SHAPE-DECISION.md` to `BLOCKED-ENV`, which the decision-record parser does not accept as a criterion token.
 - **Why not fixed here:** 17-SHAPE-DECISION.md is owned by the orchestrator addendum, and the failure predates this plan; the executor scope is the 17-05 plan files.
 - **Suggested resolution:** either give the addendum row a PASS/FAIL/PENDING-EVIDENCE token (e.g. append the measured FAIL of the first run as the criterion verdict plus a BLOCKED-ENV annotation), or teach the parser that `BLOCKED-ENV` is a valid verdict with a mandatory measured-evidence suffix. The ceiling itself must stay untouched.
+  status: acknowledged
