@@ -19,8 +19,11 @@ const {
   dwellSpan,
   dwellCrossed,
   DWELL_ALIGN,
+  DWELL_ENTRY,
   lateralOffsetM,
   dwellAlignDecision,
+  dwellEntryHold,
+  dwellApproachGovernor,
 } = require('../toolkit/lib/drive-route.js');
 
 const round = (v, n = 4) => Math.round(v * 10 ** n) / 10 ** n;
@@ -326,6 +329,88 @@ const dwellSamples = (fromZ, toZ, step, dwell = true) => {
   const on = lateralOffsetM([0, -5], deck);
   const off = lateralOffsetM([10.24, -5], deck);
   record('lateralOffsetIgnoresLongitudinal', 'control', round(on, 2) === 0 && round(off, 2) === 10.24, { on: round(on, 2), off: round(off, 2) });
+}
+
+// ------------------------------------------------------- dwell entry (entry) --
+// The dwell ENTRY gate (DWELL_ENTRY): a dwell may only start when the approach
+// is SETTLED - a trailing in-band streak whose lateral offset is not diverging
+// per metre travelled - and the car is at or after the deck start. The measured
+// rejected start (23-04 diagnosis): lateral 0.32 -> 4.51 -> 8.08 m while 12.1 m
+// BEFORE the deck start. Controls accept a clean converging start; mutants
+// reject the measured swing-out, a diverging but in-band start, a behind-start
+// entry, a short streak, a burned attempt and any span-keyed restart.
+const entrySamples = (laterals, stepM = 3) => laterals.map((lateralM, i) => ({ pos: [i * stepM, 0], lateralM }));
+{
+  const h = dwellEntryHold(entrySamples([2.0, 1.4, 0.6]), { alongTrackM: 1.5 });
+  record('dwellEntryHoldAcceptsCleanStart', 'control',
+    h.hold === true && h.streak === 3 && h.trendPerM < 0 && h.alongTrackM === 1.5,
+    { streak: h.streak, trendPerM: round(h.trendPerM), pathM: round(h.pathM), reason: h.reason });
+}
+{
+  const recent = entrySamples([2.0, 1.4, 0.6]);
+  const settled = dwellAlignDecision({ t: 0.05, lateralM: 3, headingErrorDeg: 5, attempts: 0, entry: { alongTrackM: 1.5, recent } });
+  const behind = dwellAlignDecision({ t: 0.05, lateralM: 3, headingErrorDeg: 5, attempts: 0, entry: { alongTrackM: -5, recent } });
+  record('dwellAlignStartsOnlyWhenEntrySettled', 'control',
+    settled.start === true && behind.start === false && behind.reject === false && behind.exhausted === false,
+    { settledStart: settled.start, behindStart: behind.start, behindReject: behind.reject, behindReason: behind.reason });
+}
+{
+  const settled = dwellApproachGovernor({ hold: true, lateralM: 2, headingErrorDeg: 5 });
+  const unsettled = dwellApproachGovernor({ hold: false, lateralM: 6, headingErrorDeg: 30 });
+  record('dwellApproachGovernorSlowsUnsettled', 'control',
+    settled.releaseKmh === 35 && settled.resumeKmh === 15 && unsettled.releaseKmh === 20 && unsettled.resumeKmh === 10 && unsettled.releaseKmh < settled.releaseKmh,
+    { settled, unsettled });
+}
+{
+  const h = dwellEntryHold(entrySamples([0.32, 4.51, 8.08]), { alongTrackM: 2 });
+  record('dwellEntryHoldRejectsSwingOutStart', 'mutant', h.hold === false,
+    { streak: h.streak, trendPerM: round(h.trendPerM), pathM: round(h.pathM), reason: h.reason });
+}
+{
+  const h = dwellEntryHold(entrySamples([4.0, 6.0, 7.5]), { alongTrackM: 2 });
+  record('dwellEntryHoldRejectsDivergingInBand', 'mutant',
+    h.hold === false && h.streak === 3 && h.trendPerM > DWELL_ENTRY.maxLateralTrendPerM,
+    { streak: h.streak, trendPerM: round(h.trendPerM), reason: h.reason });
+}
+{
+  const h = dwellEntryHold(entrySamples([1, 1, 1]), { alongTrackM: -12.09 });
+  record('dwellEntryHoldRejectsBehindStart', 'mutant', h.hold === false && h.alongTrackM === -12.09,
+    { alongTrackM: h.alongTrackM, reason: h.reason });
+}
+{
+  const h = dwellEntryHold(entrySamples([1, 1]), { alongTrackM: 2 });
+  record('dwellEntryHoldRejectsShortStreak', 'mutant', h.hold === false && h.streak === 2,
+    { streak: h.streak, reason: h.reason });
+}
+{
+  const d = dwellAlignDecision({ t: 0.05, lateralM: 3, headingErrorDeg: 5, attempts: 6, entry: { alongTrackM: -12.09, recent: entrySamples([1, 1, 1]) } });
+  record('dwellEntryRejectDoesNotBurnAttempts', 'mutant',
+    d.start === false && d.reject === false && d.exhausted === false && d.attempts === 6 && d.entry && d.entry.hold === false,
+    { attempts: d.attempts, exhausted: d.exhausted, reason: d.reason });
+}
+{
+  const grid = [];
+  for (const hold of [true, false]) for (const lateralM of [0, 2, 4, 4.1, 7, 8.5]) for (const headingErrorDeg of [0, 10, 20, 20.1, 35, 48]) grid.push({ hold, lateralM, headingErrorDeg });
+  const out = grid.map((g) => ({ g, o: dwellApproachGovernor(g) }));
+  const ok = out.every(({ g, o }) => {
+    const settled = g.hold === true && g.lateralM <= 4 && Math.abs(g.headingErrorDeg) <= 20;
+    return settled ? o.releaseKmh === 35 && o.resumeKmh === 15 : o.releaseKmh <= 20 && o.resumeKmh <= 10 && o.releaseKmh >= 10 && o.releaseKmh < 35;
+  });
+  record('dwellApproachGovernorNeverFasterWhenUnsettled', 'mutant', ok,
+    { gridSize: grid.length, settledCount: out.filter(({ o }) => o.releaseKmh === 35).length });
+}
+{
+  // A retry/restart keyed to the resulting span would show up as a different
+  // decision when a span field is present. It must not: the decision ignores it.
+  const recent = entrySamples([2.0, 1.4, 0.6]);
+  const holdBase = JSON.stringify(dwellEntryHold(recent, { alongTrackM: 1.5 }));
+  const alignBase = JSON.stringify(dwellAlignDecision({ t: 0.05, lateralM: 3, headingErrorDeg: 5, attempts: 0, entry: { alongTrackM: 1.5, recent } }));
+  const variants = [0, 0.5, 1].map((span) => ({
+    span,
+    holdSame: JSON.stringify(dwellEntryHold(recent, { alongTrackM: 1.5, span })) === holdBase,
+    alignSame: JSON.stringify(dwellAlignDecision({ t: 0.05, lateralM: 3, headingErrorDeg: 5, attempts: 0, entry: { alongTrackM: 1.5, recent }, span })) === alignBase,
+  }));
+  record('noSpanBasedDwellRestart', 'mutant', variants.every((v) => v.holdSame && v.alignSame), { variants });
 }
 
 const failures = Object.entries(cases).filter(([, c]) => !c.pass).map(([name]) => name);

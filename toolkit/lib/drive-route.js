@@ -541,6 +541,24 @@ const DWELL_ALIGN = {
   maxAttempts: 12, // an offline replay of the recorded run-2 approach needed 8 rejections; + 50% headroom
 };
 
+// The dwell ENTRY gate (23-04 diagnosis, builds/18-drive-route/bridge.json): the
+// alignment gate alone accepted a start at the EDGE of both tolerances - lateral
+// 4.51 of 8 m, heading 34.6 of 40 deg - while the car was 12.09 m BEHIND the deck
+// start (the clamped projection reports t 0 there, so "at the deck start" was
+// never actually tested). One decision per ~540 ms sample then could not correct
+// a 35 deg crab at 46 km/h: the recorded laterals swung 4.51 -> 8.08 -> 10.26 ->
+// 11.15 m over the first 9 m of deck, and the first in-band sample was at
+// t 0.2664, capping the span at 0.7336 no matter how clean the rest was. This gate
+// only STRENGTHENS the entry: the dwell starts only on a settled approach - a
+// trailing in-band streak that is not diverging - and at/after the deck start.
+// 0.35 m/m is about sin 20.5 deg: a converging approach has a NEGATIVE trend
+// and always passes it, while the measured swing-out diverged at 1.29 m/m
+// ((8.08 - 0.32) / 6 m).
+const DWELL_ENTRY = {
+  minInBandStreak: 3, // two laterals cannot show a trend; three give one signed step pair
+  maxLateralTrendPerM: 0.35, // m of |lateral| per m travelled; ~sin 20.5 deg, below the measured 1.29
+};
+
 // Perpendicular (lateral) offset of a point from the deck centreline through
 // deck.start along deck.dir. Unlike projectOnPolyline().distance this does not
 // conflate "before the deck start" with "off the centreline": a car 5 m short
@@ -552,11 +570,58 @@ function lateralOffsetM(point, deck) {
   return Math.abs(vx * deck.dir[1] - vz * deck.dir[0]);
 }
 
+// Is the approach SETTLED? `recent` is oldest -> newest, each { pos: [x, z],
+// lateralM }; `alongTrackM` is the car's along-track distance from the deck
+// start (positive = past it). Hold requires ALL of: at least minInBandStreak
+// trailing samples each inside the 8 m proof band; a non-zero travelled path;
+// a |lateral| trend per metre at most maxLateralTrendPerM (the divergence cap,
+// distance-normalized so a slow crab and a fast one are judged the same); and
+// alongTrackM >= 0. Pure: no span, no speed, no state.
+function dwellEntryHold(recent, opts = {}) {
+  const cfg = { ...DWELL_ENTRY, ...opts };
+  const alongTrackM = opts && Number.isFinite(opts.alongTrackM) ? opts.alongTrackM : null;
+  const list = (Array.isArray(recent) ? recent : []).filter((r) => r && Array.isArray(r.pos) && Number.isFinite(r.lateralM));
+  let streak = 0;
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (Math.abs(list[i].lateralM) <= DWELL_ALIGN.maxLateralM) streak++;
+    else break;
+  }
+  // The trend window is the newest minInBandStreak samples (the same window the
+  // streak gate wants): its first -> last |lateral| delta over its path length.
+  const window = list.slice(-Math.max(1, cfg.minInBandStreak));
+  let pathM = 0;
+  for (let i = 1; i < window.length; i++) pathM += Math.hypot(window[i].pos[0] - window[i - 1].pos[0], window[i].pos[1] - window[i - 1].pos[1]);
+  const firstM = window.length ? Math.abs(window[0].lateralM) : null;
+  const lastM = window.length ? Math.abs(window[window.length - 1].lateralM) : null;
+  const trendM = firstM === null || lastM === null ? null : lastM - firstM;
+  const trendPerM = trendM === null || !(pathM > 0) ? null : trendM / pathM;
+  let reason = null;
+  if (alongTrackM === null || alongTrackM < 0) reason = `entry behind the deck start: along-track ${alongTrackM === null ? 'unknown' : alongTrackM.toFixed(2)} m < 0`;
+  else if (streak < cfg.minInBandStreak) reason = `entry streak ${streak} < ${cfg.minInBandStreak} in-band samples (band ${DWELL_ALIGN.maxLateralM} m)`;
+  else if (!(pathM > 0)) reason = `entry path ${pathM} m - no travelled distance in the streak`;
+  else if (trendPerM > cfg.maxLateralTrendPerM) reason = `entry diverging: lateral trend ${trendPerM.toFixed(2)} m/m > ${cfg.maxLateralTrendPerM} m/m over ${pathM.toFixed(2)} m`;
+  return {
+    hold: reason === null,
+    streak,
+    firstM,
+    lastM,
+    trendM,
+    trendPerM,
+    pathM,
+    alongTrackM,
+    reason,
+  };
+}
+
 // The dwell-start decision. Pure: the caller passes the measured state and the
 // attempt count; the returned `start` is the ONLY thing that may begin a dwell.
 // `reject` means the car was at the deck start but misaligned (the caller keeps
 // approaching and passes the incremented `attempts` back in); `exhausted` means
 // the retry cap is spent and the caller must end with an honest gap.
+// `input.entry = { alongTrackM, recent }` additionally requires the settled
+// approach (dwellEntryHold): an ENTRY rejection is not an alignment attempt -
+// it returns reject false and burns no attempt (the car is simply not there
+// yet, and the approach governor slows it down).
 function dwellAlignDecision(input, opts = {}) {
   const cfg = { ...DWELL_ALIGN, ...opts };
   const t = input && Number.isFinite(input.t) ? input.t : null;
@@ -567,6 +632,13 @@ function dwellAlignDecision(input, opts = {}) {
     return { start: false, reject: false, exhausted: false, attempts, t, lateralM, headingErrorDeg, reason: `outside the deck-start window (t ${t === null ? 'unknown' : t})` };
   }
   if (lateralM <= cfg.maxLateralM && headingErrorDeg <= cfg.maxHeadingDeg) {
+    if (input && input.entry) {
+      const entry = dwellEntryHold(input.entry.recent, { alongTrackM: input.entry.alongTrackM });
+      if (!entry.hold) {
+        return { start: false, reject: false, exhausted: false, attempts, t, lateralM, headingErrorDeg, entry, reason: entry.reason };
+      }
+      return { start: true, reject: false, exhausted: false, attempts, t, lateralM, headingErrorDeg, entry, reason: null };
+    }
     return { start: true, reject: false, exhausted: false, attempts, t, lateralM, headingErrorDeg, reason: null };
   }
   const nextAttempts = attempts + 1;
@@ -581,6 +653,20 @@ function dwellAlignDecision(input, opts = {}) {
     headingErrorDeg,
     reason: `dwell alignment rejected: lateral ${lateralM.toFixed(1)} m (max ${cfg.maxLateralM}) / heading ${headingErrorDeg.toFixed(1)} deg (max ${cfg.maxHeadingDeg}) - attempt ${nextAttempts}/${cfg.maxAttempts}${exhausted ? ' EXHAUSTED' : ''}`,
   };
+}
+
+// The approach speed governor for the bridge route phase. A settled entry
+// (hold true, within 4 m lateral, within 20 deg heading) keeps the near-bridge
+// 35/15 km/h pair; anything less settled slows the approach to 20/10 so the
+// heading converges BEFORE the car covers the first deck window (the recorded
+// loss: 35 deg of crab at 46 km/h, one correction per ~540 ms sample). 10 km/h
+// is the floor - the stuck-recovery path needs the car moving.
+function dwellApproachGovernor(input = {}) {
+  const hold = !!(input && input.hold === true);
+  const lateralM = input && Number.isFinite(input.lateralM) ? Math.abs(input.lateralM) : Infinity;
+  const headingErrorDeg = input && Number.isFinite(input.headingErrorDeg) ? Math.abs(input.headingErrorDeg) : Infinity;
+  const settled = hold && lateralM <= 4 && headingErrorDeg <= 20;
+  return settled ? { releaseKmh: 35, resumeKmh: 15 } : { releaseKmh: 20, resumeKmh: 10 };
 }
 
 // Accumulated signed angle around a centre while samples stay in the band
@@ -640,8 +726,11 @@ module.exports = {
   BRIDGE_MIN_SPAN,
   DWELL_MIN_IN_BAND_SAMPLES,
   DWELL_ALIGN,
+  DWELL_ENTRY,
   lateralOffsetM,
   dwellAlignDecision,
+  dwellEntryHold,
+  dwellApproachGovernor,
   ringProgress,
   ringLoopPoints,
 };
