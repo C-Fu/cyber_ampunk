@@ -44,6 +44,7 @@ const {
   lateralOffsetM,
   dwellAlignDecision,
   dwellApproachGovernor,
+  bridgeRouteAimFraction,
   BRIDGE_NEAR_GOVERNOR,
 } = require('./drive-route.js');
 // The pure evidence-capture retry policy (23-03): the frame predicate is the
@@ -2191,13 +2192,17 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
           : pointAtFraction(loaded.traversal.points, Math.min(1, dwellProjection.t + 0.25));
       }
       // bridge-dwell-transition:end
-      // Route-phase axis pursuit (23-05): the waypoint chase fell abeam and
-      // behind the car (recorded bearings down to -33 deg at t 0.155) while it
-      // was still short of a settled entry. Steering at the per-sample deck
-      // axis point t + 0.2 cuts the mean |heading error| over the recorded
-      // approach from 41.76 to 20.41 deg (9 samples, tools/replay-bridge-approach.js).
+      // Route-phase aim (23-05, tightened in 23-06): the waypoint chase fell
+      // abeam and behind the car while it was still short of a settled entry,
+      // so the route phase steers at the per-sample deck axis point instead.
+      // The lead is bridgeRouteAimFraction: 0.08 while more than half the
+      // proof band off axis, else 0.2. On the run-2 probe the recorded aim
+      // mean is 20.61 deg vs 39.42 for the wide aim, and at the swing-out
+      // (tMs 38795 / 39320) the wide aim commands -45.8 / -53.0 deg vs
+      // -26.2 / -27.8; the entry needs 0.55 m of earlier lateral convergence
+      // (tools/replay-bridge-approach.js, 23-06-DIAGNOSIS.md).
       if (bridgePhase === 'route' && deck && wpIdx >= deckStartIdx) {
-        bridgeTarget = pointAtFraction(loaded.traversal.points, Math.min(1, Math.max(0, dwellProjection.t) + 0.2));
+        bridgeTarget = pointAtFraction(loaded.traversal.points, bridgeRouteAimFraction({ t: dwellProjection.t, lateralM: lateralOffsetM(s.pos, deck) }));
       }
     }
     const phase = targetKind === 'bridge' ? bridgePhase : 'route';

@@ -24,6 +24,7 @@ const {
   dwellAlignDecision,
   dwellEntryHold,
   dwellApproachGovernor,
+  bridgeRouteAimFraction,
   BRIDGE_NEAR_GOVERNOR,
 } = require('../toolkit/lib/drive-route.js');
 const fs = require('node:fs');
@@ -430,6 +431,42 @@ const entrySamples = (laterals, stepM = 3) => laterals.map((lateralM, i) => ({ p
     alignSame: JSON.stringify(dwellAlignDecision({ t: 0.05, lateralM: 3, headingErrorDeg: 5, attempts: 0, entry: { alongTrackM: 1.5, recent }, span })) === alignBase,
   }));
   record('noSpanBasedDwellRestart', 'mutant', variants.every((v) => v.holdSame && v.alignSame), { variants });
+}
+
+// ------------------------------------------------- bridge route aim (aim) --
+// The route-phase aim (23-06): while the car is more than HALF the 8 m proof
+// band off the deck axis, aim 0.08 of the deck ahead instead of 0.2 so the
+// lateral converges before the deck-start window closes. The run-2 replay
+// needed 0.55 m of earlier convergence; at the swing-out the 0.2 lookahead
+// commanded -26.2 deg while the 0.08 aim commands -45.8 / -53.0.
+{
+  const pins = [[0, 4, 0.2], [0, 4.1, 0.08], [0, 9, 0.08], [0.5, 8.9, 0.58], [0.95, 9, 1], [1, 0, 1]];
+  const got = pins.map(([t, lateralM, expected]) => ({ t, lateralM, expected, aim: bridgeRouteAimFraction({ t, lateralM }) }));
+  record('bridgeRouteAimTightensWhenWide', 'control',
+    got.every((g) => Math.abs(g.aim - g.expected) <= 1e-9) && Math.abs(bridgeRouteAimFraction({}) - 0.08) <= 1e-9,
+    { pins: got, missingInput: bridgeRouteAimFraction({}) });
+}
+{
+  // The aim may tighten while wide but never beyond the existing 0.2 pursuit
+  // and never behind the car: aim >= t and aim <= min(1, t + 0.2) everywhere.
+  const ts = [0, 0.05, 0.1, 0.2, 0.5, 0.9, 1];
+  const laterals = [0, 4, 4.1, 8, 8.1, 12];
+  const grid = [];
+  for (const t of ts) for (const lateralM of laterals) grid.push({ t, lateralM, aim: bridgeRouteAimFraction({ t, lateralM }) });
+  const ok = grid.every((g) => g.aim >= g.t - 1e-12 && g.aim <= Math.min(1, g.t + 0.2) + 1e-12);
+  record('bridgeRouteAimNeverFurtherThanPursuit', 'mutant', ok, { gridSize: grid.length });
+}
+{
+  // A span-keyed aim would change when a span field is present. It must not.
+  const base = [bridgeRouteAimFraction({ t: 0.05, lateralM: 5 }), bridgeRouteAimFraction({ t: 0.5, lateralM: 2 }), bridgeRouteAimFraction({ t: 0.9, lateralM: 9 })];
+  const variants = [0, 0.5, 1].map((span) => [
+    bridgeRouteAimFraction({ t: 0.05, lateralM: 5, span }),
+    bridgeRouteAimFraction({ t: 0.5, lateralM: 2, span }),
+    bridgeRouteAimFraction({ t: 0.9, lateralM: 9, span }),
+  ]);
+  record('bridgeRouteAimIgnoresSpan', 'mutant',
+    variants.every((v) => JSON.stringify(v) === JSON.stringify(base)),
+    { base, variants });
 }
 
 // ------------------------------------ no span-keyed restart (source scan) --

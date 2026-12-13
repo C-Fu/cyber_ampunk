@@ -680,6 +680,27 @@ function dwellApproachGovernor(input = {}) {
 // starts ~60 m out, not ~15 m.
 const BRIDGE_NEAR_GOVERNOR = { releaseKmh: 20, resumeKmh: 10 };
 
+// The route-phase aim fraction on the bridge approach (23-06 diagnosis). While
+// the car is more than HALF the proof band off the deck axis it aims only 0.08
+// of the deck ahead instead of the usual 0.2 pursuit: a far aim is almost
+// axis-parallel while the car is wide, so it barely corrects laterally. The
+// run-2 probe (builds/18-drive-route/bridge.json) enters at 6.41 m lateral and
+// swings out to 8.90 m at along -2.3 m, where the 0.2 lookahead commanded only
+// -26.2 deg while the 0.08 aim commands -45.8 to -53.0 deg. The entry needed
+// 0.55 m of earlier convergence: at 40905 the trailing laterals were 8.54 /
+// 8.10 / 7.60 m, and with 0.55 m tightened a start at t 0.1295 is feasible
+// with a projected span of 0.8705. The threshold is HALF the proof band
+// (DWELL_ALIGN.maxLateralM / 2) so the aim does not relax while the car is
+// more than the governor's settled 4 m off the line. Pure function of (t,
+// lateral): no span, speed or state; it never aims past the 0.2 pursuit and
+// never behind the car (lead > 0).
+function bridgeRouteAimFraction(input = {}) {
+  const t = input && Number.isFinite(input.t) ? Math.max(0, Math.min(1, input.t)) : 0;
+  const lateralM = input && Number.isFinite(input.lateralM) ? Math.abs(input.lateralM) : Infinity;
+  const lead = lateralM > DWELL_ALIGN.maxLateralM / 2 ? 0.08 : 0.2;
+  return Math.min(1, t + lead);
+}
+
 // Accumulated signed angle around a centre while samples stay in the band
 // [0.3r, 2.5r]; consecutive in-band samples are unwrapped to (-180, 180].
 //
@@ -742,6 +763,7 @@ module.exports = {
   dwellAlignDecision,
   dwellEntryHold,
   dwellApproachGovernor,
+  bridgeRouteAimFraction,
   BRIDGE_NEAR_GOVERNOR,
   ringProgress,
   ringLoopPoints,

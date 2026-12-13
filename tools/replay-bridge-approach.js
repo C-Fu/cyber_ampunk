@@ -18,6 +18,7 @@ const {
   dwellEntryHold,
   dwellAlignDecision,
   dwellSpan,
+  bridgeRouteAimFraction,
   DWELL_ALIGN,
   DWELL_ENTRY,
 } = require('../toolkit/lib/drive-route.js');
@@ -120,12 +121,10 @@ function main() {
     return null;
   };
 
-  // The proposed wide aim: while the car is more than HALF the proof band off
-  // axis, aim 0.08 of the deck ahead instead of 0.2 so the lateral converges
-  // before the deck-start window closes. The identical rule ships in
-  // toolkit/lib/drive-route.js as bridgeRouteAimFraction (Task 2 of 23-06);
-  // this local copy is the diagnosis-side model of it.
-  const proposedAim = (t, lateralM) => Math.min(1, Math.max(0, t) + (Math.abs(lateralM) > DWELL_ALIGN.maxLateralM / 2 ? 0.08 : 0.2));
+  // The wide aim is the SHIPPED helper (bridgeRouteAimFraction in
+  // toolkit/lib/drive-route.js), not a local copy: the replay validates the
+  // same rule the route phase steers with. It aims 0.08 of the deck ahead
+  // while more than half the proof band off axis, else the 0.2 pursuit.
 
   const projectedFromFirstInBand = firstInBand ? projectFrom(rows.indexOf(firstInBand)) : null;
   const feasible = sweepFeasibleStart();
@@ -142,14 +141,14 @@ function main() {
   const meanAbs = (f) => (approach.length ? approach.reduce((a, r) => a + Math.abs(f(r)), 0) / approach.length : null);
   const recordedDeg = meanAbs((r) => wrapDeg(r.s.bearingDeg - r.s.headingDeg));
   const pursuitDeg = meanAbs((r) => bearingTo(r, Math.min(1, Math.max(0, r.t) + 0.2)));
-  const wideAimDeg = meanAbs((r) => bearingTo(r, proposedAim(r.t, r.lateral)));
+  const wideAimDeg = meanAbs((r) => bearingTo(r, bridgeRouteAimFraction({ t: r.t, lateralM: r.lateral })));
   const swingRows = [38795, 39320]
     .map((tMs) => rows.find((r) => r.s.tMs === tMs))
     .filter(Boolean)
     .map((r) => ({
       tMs: r.s.tMs,
       currentErrDeg: round(bearingTo(r, Math.min(1, Math.max(0, r.t) + 0.2)), 2),
-      wideAimErrDeg: round(bearingTo(r, proposedAim(r.t, r.lateral)), 2),
+      wideAimErrDeg: round(bearingTo(r, bridgeRouteAimFraction({ t: r.t, lateralM: r.lateral })), 2),
     }));
 
   const first = rows[0] || null;
