@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v2.2
 milestone_name: Creation Tool UI
-status: executing
-last_updated: "2026-12-13T04:13:41.643Z"
+status: verifying
+last_updated: "2026-12-13T04:22:06.309Z"
 last_activity: 2026-12-13
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 17
-  completed_plans: 16
-  percent: 94
+  completed_plans: 17
+  percent: 100
 ---
 
 # Project State
@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 
 ## Current Position
 
-Phase: 23 (Certify Gate Row & Close PROOF-03) — EXECUTING
+Phase: 23 (Certify Gate Row & Close PROOF-03) — EXECUTING (all plans executed; awaiting verification)
 Plan: 2 of 2
-Status: 23-01 complete (official record FAIL, sha256-bound); 23-02 awaiting the certification decision
-Last activity: 2026-12-13 -- 23-01 official gate record taken (FAIL, never re-run)
+Status: 23-02 executed: developer decision **option-b (harness fix)** recorded in 23-CERTIFICATION.md; PROOF-03 stays open (harness fix + re-certification pending)
+Last activity: 2026-12-13 -- 23-02 certification decision recorded (not certified)
 
 ## Performance Metrics
 
@@ -35,6 +35,7 @@ Last activity: 2026-12-13 -- 23-01 official gate record taken (FAIL, never re-ru
 
 - Total plans completed: 30
 - Total phases completed: 13 / 13 shipped (Phases 1–13); v2.1 adds Phases 14–18
+- Phase 23 P02: 6 min, 3 tasks, 1 file (`23-CERTIFICATION.md`) — decision `fix`, PROOF-03 stays open
 
 **By Milestone:**
 
@@ -83,6 +84,7 @@ Last activity: 2026-12-13 -- 23-01 official gate record taken (FAIL, never re-ru
 - Serve-time router for dual-map gameplay without modifying frontend bundle code (v1.0) — **v2.0 supersedes the stateful `activeMap` global**: the router is stateless and path-only (Phase 10).
 - Procedural minimap and landuse regeneration via zero-dependency PNG encoder.
 - **Verification is a contract, not a probe (Phase 11):** every scenario is a named marker set (`title`, `select`, `select --direct-url`, `boot`/`walk`/`drive`, serve contract); each marker has a negative self-check that proves it can fail (`npm run verify:gate:selftest`), and one command (`npm run verify:gate`) runs the whole two-world matrix and exits non-zero on any regression.
+- **Certification is the developer's, never the executor's (Phase 23, 2026-12-13):** the official gate record (FAIL: `putrajaya_test/select`, `putrajaya_test/direct-url` red; `ampang/perf` BLOCKED-ENV; bridge-drive PASS) was decided **option-b (harness fix)**. PROOF-03 stays open until a harness fix and a re-certified full-matrix run; the record is never re-run until green and nothing was weakened.
 
 ### Locked Decisions (v2.0 — do not re-open)
 
@@ -124,6 +126,8 @@ Last activity: 2026-12-13 -- 23-01 official gate record taken (FAIL, never re-ru
 ### Phase 23 execution (2026-12-13)
 
 23-01 executed. Baseline recorded and committed first (`3e13182`): pointer `f7e1cf74…abe301`, capture 333/333, ceiling `c40afac`, `BRIDGE_MIN_SPAN` 0.8, 8 m band ×2. Then ONE official full-matrix run (idle machine confirmed; exit 1, wall 1,096,080 ms) into `builds/verify-artifacts/phase23/gate.json` (sha256 `3C6B514E…7669`), evidence doc `23-GATE-EVIDENCE.md` committed (`b8bdcf1`). Verdict **FAIL**: gating failures `putrajaya_test/select` [`audioRunning`, `audioNodesCreated`, `screenshotsOk`] and `putrajaya_test/direct-url` [`screenshotsOk`]; `putrajaya_test/bridge-drive` **PASS** this run; `ampang/perf` BLOCKED-ENV (machine state — control row also failed; Intel-Gen9 command carried). Protected baselines re-checked unchanged. **Never re-run.** PROOF-03 stays open: 23-02 makes the developer's certification decision (certify as recorded / harness fix / one documented re-run).
+
+23-02 executed (2026-12-13): the developer answered **option-b ("Authorize a harness fix")** at the blocking checkpoint. `23-CERTIFICATION.md` records the decision, date, verbatim answer, the gate sha256 `3C6B514E…7669`, the FAIL summary, bridge-drive PASS, the BLOCKED-ENV row and the no-weakening line, plus `## Next action` (failing rows `putrajaya_test/select` + `putrajaya_test/direct-url`; start from `22-04B-NOTE.md` + `22-GATE-EVIDENCE.md` §10). `REQUIREMENTS.md` and `22-GATE-EVIDENCE.md` were deliberately NOT touched; PROOF-03 stays `[ ]`. Integrity re-check unchanged (pointer/capture/ceiling); committed `e06fb57`. No matrix run in this plan.
 
 ### Milestone v2.2 start (2026-12-09)
 
