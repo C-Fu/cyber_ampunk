@@ -95,14 +95,15 @@ Deferred. Tracked but outside this roadmap.
 | RESULT-07 | Phase 21 | Pending |
 | PROOF-01 | Phase 22 | Pending |
 | PROOF-02 | Phase 22 | Pending |
-| PROOF-03 | Phase 22 | Pending |
+| PROOF-03 | Phase 23 | Pending |
 | PROOF-04 | Phase 22 | Pending |
 
 **Coverage:**
 - v2.2 requirements: 22 enumerated IDs - LOC x3, PICK x4, JOBS x4, RESULT x7, PROOF x4 (RESULT-05/06 added 2026-12-09; RESULT-07 vector-road overlay adopted 2026-12-09)
 - Mapped to phases: 22
 - Unmapped: 0 ✓
+- PROOF-03 reassigned to Phase 23 (2026-12-13 milestone audit: `existing rows stay green` not certified; Phase 22 proved the E2E, pointer immutability and deploy identity)
 
 ---
 *Requirements defined: 2026-12-09*
-*Last updated: 2026-12-09 after v2.2 roadmap creation (Phases 19–22; traceability filled)*
+*Last updated: 2026-12-13 after the v2.2 milestone audit (PROOF-03 gap closure phase 23 created)*

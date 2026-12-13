@@ -6,7 +6,7 @@
 - ✅ **v1.1 Dual-World Routing** — Phases 7–9 (shipped; dual-world serve + Ampang map v1)
 - ✅ **v2.0 Title-First Boot & Ampang Map v2** — Phases 10–13 (shipped 2026-12-06; archive: [milestones/v2.0-ROADMAP.md](milestones/v2.0-ROADMAP.md), requirements: [milestones/v2.0-REQUIREMENTS.md](milestones/v2.0-REQUIREMENTS.md), audit: [milestones/v2.0-MILESTONE-AUDIT.md](milestones/v2.0-MILESTONE-AUDIT.md))
 - ✅ **v2.1 Putrajaya Test World** — Phases 14–18 (shipped 2026-12-08; pinned Putrajaya extract, offline viewer, three-world routing, collidable fillers, 35-row gate; archive: [milestones/v2.1-ROADMAP.md](milestones/v2.1-ROADMAP.md), requirements: [milestones/v2.1-REQUIREMENTS.md](milestones/v2.1-REQUIREMENTS.md), audit: [milestones/v2.1-MILESTONE-AUDIT.md](milestones/v2.1-MILESTONE-AUDIT.md))
-- 🚧 **v2.2 Creation Tool UI** — Phases 19–22 (active; numbering continues from v2.1's Phase 18 — no reset)
+- 🚧 **v2.2 Creation Tool UI** — Phases 19–23 (active; numbering continues from v2.1's Phase 18 — no reset; Phase 23 added 2026-12-13 by the milestone audit to close PROOF-03)
 
 ## Phases
 
@@ -18,6 +18,7 @@
 - [x] **Phase 20: Create Page & Location Input** - `create.html`/`create.js`: Nominatim search, click/drag bbox with resize handles, raw lat/lon, presets + custom W×H with a live metre preview on a blank graticule canvas (completed 2026-12-09)
 - [x] **Phase 21: Handoff & Deploy** - Census summary, `?pin=` viewer auto-open backed by a creation-root mount fallback, one-click deploy to `builds/creation` with launch hint, a side-by-side compare against the Putrajaya extract, a title-shell MAP VIEWER link, a viewer map picker over available pins, and an opt-in smoothed neon centerline overlay (engine wires, visual-only) (completed 2026-12-09)
 - [ ] **Phase 22: E2E Proof & Gate Integration** - `check-create-ui` + `check-jobs` as gate rows with negative fixtures, one fresh-location end-to-end boot + drive proof, and multi-minute stage-progress evidence
+- [ ] **Phase 23: Certify Gate Row & Close PROOF-03** - Full gate matrix certified green on an idle machine (or the recorded bridge-drive flake explicitly accepted with sign-off), closing PROOF-03 and the milestone audit's broken flow (added 2026-12-13)
 
 ## Phase Details
 
@@ -82,6 +83,18 @@ Research (`SUMMARY.md`) suggested four phases (job foundation, create page, hand
   4. Stage-progress evidence from a real job run is recorded as a multi-stage timeline artifact in the phase directory (RE-SCOPED 2026-12-10 with sign-off: 'multi-minute' is unmeetable after the pipeline optimizations - 69 s and 12 s measured; the timeline with stage transitions, elapsed ms and poll interval is the evidence).
 **Plans**: TBD
 
+### Phase 23: Certify Gate Row & Close PROOF-03
+**Goal**: The full gate matrix is certified green (or the recorded bridge-drive flake is explicitly accepted with developer sign-off), so PROOF-03's "existing rows stay green" clause is closed and the v2.2 milestone audit's only gap is resolved.
+**Depends on**: Phase 22
+**Requirements**: PROOF-03
+**Gap Closure**: Closes gaps from the v2.2 milestone audit (`.planning/v2.2-MILESTONE-AUDIT.md`): PROOF-03 unsatisfied; broken flow "Full gate matrix stays green" at `putrajaya_test/bridge-drive → bridgeCrossed`.
+**Success Criteria** (what must be TRUE):
+  1. A full-matrix gate record is produced on an idle machine (`builds/verify-artifacts/phase23/gate.json`) and either every gating row is green, or the bridge-drive flake is accepted in writing with the developer's sign-off and the record is re-certified (never re-run until green).
+  2. No threshold, dwell band, marker or perf ceiling was weakened (`BRIDGE_MIN_SPAN` 0.8, 8 m dwell band, ceiling untouched since Phase 13).
+  3. The Putrajaya pin pointer hash (`f7e1cf74…abe301`) and the capture (333/333) are unchanged, and the Intel-Gen9 perf leg remains recorded as BLOCKED-ENV with its exact command (never re-baselined).
+  4. The PROOF-03 evidence trail (22-GATE-EVIDENCE.md / this phase's evidence) reflects the certified record or the accepted-flake decision.
+**Plans**: TBD
+
 ## Progress
 
 | Phase | Plans Complete | Status | Completed |
@@ -89,11 +102,12 @@ Research (`SUMMARY.md`) suggested four phases (job foundation, create page, hand
 | 19. Job Server Foundation & Creation Root | 3/3 | Complete   | 2026-12-09 |
 | 20. Create Page & Location Input | 3/3 | Complete   | 2026-12-09 |
 | 21. Handoff & Deploy | 5/5 | Complete   | 2026-12-09 |
-| 22. E2E Proof & Gate Integration | 0 | Not started | - |
+| 22. E2E Proof & Gate Integration | 4/4 | Complete (verified gaps_found) | 2026-12-10 |
+| 23. Certify Gate Row & Close PROOF-03 | 0 | Not started | - |
 
 ## Next
 
-- Plan Phase 19 with `/gsd-plan-phase 19`. Phases 19 and 20 are parallelizable (disjoint file sets) if a second worker is available.
-- Research flags carried from `.planning/research/SUMMARY.md`: Phase 22 holds the operational unknowns (osmium `.cmd` shim vs `.exe`, PBF download cost for a fresh location); Phase 20's blank-canvas UX is a discuss-phase design question, not a research gap.
+- Plan Phase 23 with `/gsd-plan-phase 23` to close the milestone audit's PROOF-03 gap (full-matrix certification or signed accepted-flake decision).
+- Nyquist reconciliation for Phases 19–22 via `/gsd-validate-phase <N>` (VALIDATION.md files exist; none is nyquist_compliant yet).
 - **GATE-05 Intel leg** (blocked-env): run `node toolkit/index.js verify builds/putrajaya_test --scenario perf --map-name putrajaya_test --ceiling assets-src/perf/perf-ceiling.json` on an Intel-Gen9 machine. Never re-record or weaken a ceiling to pass.
 - Carried v2.0/v2.1 candidates (not scoped into v2.2): moving train colliders, MCP/CLI parity, station vertex compaction, Intel perf repeat artifacts, Nyquist `VALIDATION.md` reconciliation, gate registry self-check rows, still.source metadata re-record, drive-stop judgement-call sign-offs.
