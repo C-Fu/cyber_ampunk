@@ -656,18 +656,29 @@ function dwellAlignDecision(input, opts = {}) {
 }
 
 // The approach speed governor for the bridge route phase. A settled entry
-// (hold true, within 4 m lateral, within 20 deg heading) keeps the near-bridge
-// 35/15 km/h pair; anything less settled slows the approach to 20/10 so the
-// heading converges BEFORE the car covers the first deck window (the recorded
-// loss: 35 deg of crab at 46 km/h, one correction per ~540 ms sample). 10 km/h
-// is the floor - the stuck-recovery path needs the car moving.
+// (hold true, within 4 m lateral, within 20 deg heading) keeps 20/10 km/h;
+// anything less settled slows the approach to 15/10 so the heading converges
+// BEFORE the car covers the first deck window. The recorded approach (23-05
+// diagnosis, builds/18-drive-route/bridge.json) ran 22-26 km/h across the
+// deck-start window at lateral 8.8-9.0 m with heading error -12 to -31 deg and
+// 2-5 m per sample; the replay shows a 3-streak must fit inside 9.33 m, and at
+// 15 km/h samples are ~2 m apart, so the streak spans ~4 m instead of the
+// recorded ~8-11 m. 10 km/h is the floor - the stuck-recovery path needs the
+// car moving.
 function dwellApproachGovernor(input = {}) {
   const hold = !!(input && input.hold === true);
   const lateralM = input && Number.isFinite(input.lateralM) ? Math.abs(input.lateralM) : Infinity;
   const headingErrorDeg = input && Number.isFinite(input.headingErrorDeg) ? Math.abs(input.headingErrorDeg) : Infinity;
   const settled = hold && lateralM <= 4 && headingErrorDeg <= 20;
-  return settled ? { releaseKmh: 35, resumeKmh: 15 } : { releaseKmh: 20, resumeKmh: 10 };
+  return settled ? { releaseKmh: 20, resumeKmh: 10 } : { releaseKmh: 15, resumeKmh: 10 };
 }
+
+// The near-bridge route pair (within 60 m of the deck entry). It was 35/15, so
+// the car arrived at the deck points at 35-40 km/h (recorded 35 km/h at the
+// first deck sample) and burned five lateral rejections before the deck-start
+// window closed. It now matches the unsettled approach, so the slow-down
+// starts ~60 m out, not ~15 m.
+const BRIDGE_NEAR_GOVERNOR = { releaseKmh: 20, resumeKmh: 10 };
 
 // Accumulated signed angle around a centre while samples stay in the band
 // [0.3r, 2.5r]; consecutive in-band samples are unwrapped to (-180, 180].
@@ -731,6 +742,7 @@ module.exports = {
   dwellAlignDecision,
   dwellEntryHold,
   dwellApproachGovernor,
+  BRIDGE_NEAR_GOVERNOR,
   ringProgress,
   ringLoopPoints,
 };

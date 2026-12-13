@@ -24,6 +24,7 @@ const {
   dwellAlignDecision,
   dwellEntryHold,
   dwellApproachGovernor,
+  BRIDGE_NEAR_GOVERNOR,
 } = require('../toolkit/lib/drive-route.js');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -360,8 +361,16 @@ const entrySamples = (laterals, stepM = 3) => laterals.map((lateralM, i) => ({ p
   const settled = dwellApproachGovernor({ hold: true, lateralM: 2, headingErrorDeg: 5 });
   const unsettled = dwellApproachGovernor({ hold: false, lateralM: 6, headingErrorDeg: 30 });
   record('dwellApproachGovernorSlowsUnsettled', 'control',
-    settled.releaseKmh === 35 && settled.resumeKmh === 15 && unsettled.releaseKmh === 20 && unsettled.resumeKmh === 10 && unsettled.releaseKmh < settled.releaseKmh,
+    settled.releaseKmh === 20 && settled.resumeKmh === 10 && unsettled.releaseKmh === 15 && unsettled.resumeKmh === 10 && unsettled.releaseKmh < settled.releaseKmh,
     { settled, unsettled });
+}
+{
+  // The near-bridge pair must be slower than the route pair: the car reached the
+  // first deck point at 35 km/h under the old 35/15 and burned five lateral
+  // rejections before the deck-start window closed (23-05 diagnosis).
+  record('bridgeNearGovernorSlowerThanRoute', 'control',
+    BRIDGE_NEAR_GOVERNOR.releaseKmh <= 20 && BRIDGE_NEAR_GOVERNOR.resumeKmh <= 10 && BRIDGE_NEAR_GOVERNOR.releaseKmh < 55,
+    { near: BRIDGE_NEAR_GOVERNOR, route: { releaseKmh: 55, resumeKmh: 30 } });
 }
 {
   const h = dwellEntryHold(entrySamples([0.32, 4.51, 8.08]), { alongTrackM: 2 });
@@ -385,6 +394,14 @@ const entrySamples = (laterals, stepM = 3) => laterals.map((lateralM, i) => ({ p
     { streak: h.streak, reason: h.reason });
 }
 {
+  // All but the newest sample are outside the 8 m band: the trailing streak is
+  // 0, so the entry is refused on the band alone even though the newest sample
+  // is inside it.
+  const h = dwellEntryHold(entrySamples([9.5, 9.0, 8.6]), { alongTrackM: 2 });
+  record('dwellEntryHoldRejectsOutOfBand', 'mutant', h.hold === false && h.streak === 0,
+    { streak: h.streak, reason: h.reason });
+}
+{
   const d = dwellAlignDecision({ t: 0.05, lateralM: 3, headingErrorDeg: 5, attempts: 6, entry: { alongTrackM: -12.09, recent: entrySamples([1, 1, 1]) } });
   record('dwellEntryRejectDoesNotBurnAttempts', 'mutant',
     d.start === false && d.reject === false && d.exhausted === false && d.attempts === 6 && d.entry && d.entry.hold === false,
@@ -396,10 +413,10 @@ const entrySamples = (laterals, stepM = 3) => laterals.map((lateralM, i) => ({ p
   const out = grid.map((g) => ({ g, o: dwellApproachGovernor(g) }));
   const ok = out.every(({ g, o }) => {
     const settled = g.hold === true && g.lateralM <= 4 && Math.abs(g.headingErrorDeg) <= 20;
-    return settled ? o.releaseKmh === 35 && o.resumeKmh === 15 : o.releaseKmh <= 20 && o.resumeKmh <= 10 && o.releaseKmh >= 10 && o.releaseKmh < 35;
+    return settled ? o.releaseKmh === 20 && o.resumeKmh === 10 : o.releaseKmh <= 20 && o.resumeKmh <= 10 && o.releaseKmh >= 10;
   });
   record('dwellApproachGovernorNeverFasterWhenUnsettled', 'mutant', ok,
-    { gridSize: grid.length, settledCount: out.filter(({ o }) => o.releaseKmh === 35).length });
+    { gridSize: grid.length, settledCount: out.filter(({ o }) => o.releaseKmh === 20).length });
 }
 {
   // A retry/restart keyed to the resulting span would show up as a different

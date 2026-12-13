@@ -44,6 +44,7 @@ const {
   lateralOffsetM,
   dwellAlignDecision,
   dwellApproachGovernor,
+  BRIDGE_NEAR_GOVERNOR,
 } = require('./drive-route.js');
 // The pure evidence-capture retry policy (23-03): the frame predicate is the
 // gate's own (PNG magic + 5000 bytes) and the audio predicate is the exact
@@ -2082,11 +2083,12 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
   const governorFor = (ph, nearBridgeM, proj, approach) => {
     if (targetKind === 'roundabout') return { releaseKmh: 30, resumeKmh: 12 };
     if (ph === 'dwell') return proj && proj.distance > 8 ? { releaseKmh: 18, resumeKmh: 6 } : { releaseKmh: 30, resumeKmh: 10 };
-    // The deck approach is governed by how settled the entry is (23-04): the
-    // plain near-bridge pair only once the car is in band, within 4 m lateral
-    // and 20 deg heading; otherwise 20/10 so the crab converges in time.
+    // The deck approach is governed by how settled the entry is (23-04, staged
+    // in 23-05): 15/10 until the entry holds in band within 4 m lateral and
+    // 20 deg heading, then 20/10. The near-bridge pair (<= 60 m to the entry)
+    // is the same 20/10, so the slow-down starts ~60 m out, not ~15 m.
     if (approach) return dwellApproachGovernor(approach);
-    if (nearBridgeM !== null && nearBridgeM !== undefined && nearBridgeM <= 60) return { releaseKmh: 35, resumeKmh: 15 };
+    if (nearBridgeM !== null && nearBridgeM !== undefined && nearBridgeM <= 60) return BRIDGE_NEAR_GOVERNOR;
     return { releaseKmh: 55, resumeKmh: 30 };
   };
   probe.governor = governorFor(null, null, null);
@@ -2189,6 +2191,14 @@ async function runDriveRouteScenario(page, servePort, dir, opts, collector, star
           : pointAtFraction(loaded.traversal.points, Math.min(1, dwellProjection.t + 0.25));
       }
       // bridge-dwell-transition:end
+      // Route-phase axis pursuit (23-05): the waypoint chase fell abeam and
+      // behind the car (recorded bearings down to -33 deg at t 0.155) while it
+      // was still short of a settled entry. Steering at the per-sample deck
+      // axis point t + 0.2 cuts the mean |heading error| over the recorded
+      // approach from 41.76 to 20.41 deg (9 samples, tools/replay-bridge-approach.js).
+      if (bridgePhase === 'route' && deck && wpIdx >= deckStartIdx) {
+        bridgeTarget = pointAtFraction(loaded.traversal.points, Math.min(1, Math.max(0, dwellProjection.t) + 0.2));
+      }
     }
     const phase = targetKind === 'bridge' ? bridgePhase : 'route';
 
