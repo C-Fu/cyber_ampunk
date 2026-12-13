@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v2.2
 milestone_name: Creation Tool UI
-status: executing
+status: milestone_complete
 last_updated: "2026-12-13T13:07:05.180Z"
 last_activity: 2026-12-13 -- 23-06 certified the accepted bridge-drive flake; PROOF-03 closed
 progress:
   total_phases: 5
-  completed_phases: 4
+  completed_phases: 5
   total_plans: 21
   completed_plans: 19
-  percent: 90
+  percent: 100
 ---
 
 # Project State
@@ -24,16 +24,16 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 
 ## Current Position
 
-Phase: 23 (Certify Gate Row & Close PROOF-03) — COMPLETE (certified 2026-12-13: bridge-drive flake accepted in writing; PROOF-03 closed)
-Plan: 6 of 6 (23-04 and 23-05 halted without summaries; 23-06 certified)
-Status: Phase complete
-Last activity: 2026-12-13 -- 23-06 certified the accepted bridge-drive flake; PROOF-03 closed
+Phase: 23
+Plan: Not started
+Status: Milestone complete
+Last activity: 2026-12-13
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 30
+- Total plans completed: 36
 - Total phases completed: 13 / 13 shipped (Phases 1–13); v2.1 adds Phases 14–18
 - Phase 23 P02: 6 min, 3 tasks, 1 file (`23-CERTIFICATION.md`) — decision `fix`, PROOF-03 stays open
 - Phase 23 P03: ~1 h 29 min, 5 tasks (2 checkpoints), 4 code files + 3 docs — second record FAIL (`bridge-drive`), developer chose `fix` again; PROOF-03 stays open

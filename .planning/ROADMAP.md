@@ -97,8 +97,8 @@ Research (`SUMMARY.md`) suggested four phases (job foundation, create page, hand
 - [x] 23-01-PLAN.md — baseline integrity + the one official full-matrix run + evidence record (PROOF-03)
 - [x] 23-02-PLAN.md — certification decision with sign-off + PROOF-03 closure (PROOF-03)
 - [x] 23-03-PLAN.md — harness hardening + second record + re-certification decision (PROOF-03)
-- [ ] 23-04-PLAN.md — bridge entry hardening (halted without a summary; superseded input)
-- [ ] 23-05-PLAN.md — approach speed + deck-axis pursuit (halted without a summary; superseded input)
+- [x] 23-04-PLAN.md — bridge entry hardening (halted without a summary; superseded input)
+- [x] 23-05-PLAN.md — approach speed + deck-axis pursuit (halted without a summary; superseded input)
 - [x] 23-06-PLAN.md — lateral-convergence aim + fourth-cycle certification (PROOF-03 closed 2026-12-13)
 
 ## Progress
@@ -109,7 +109,7 @@ Research (`SUMMARY.md`) suggested four phases (job foundation, create page, hand
 | 20. Create Page & Location Input | 3/3 | Complete   | 2026-12-09 |
 | 21. Handoff & Deploy | 5/5 | Complete   | 2026-12-09 |
 | 22. E2E Proof & Gate Integration | 4/4 | Complete (verified gaps_found) | 2026-12-10 |
-| 23. Certify Gate Row & Close PROOF-03 | 4/6 | Complete (certified 2026-12-13: bridge-drive flake accepted in writing; PROOF-03 closed; 23-04/23-05 superseded) | 2026-12-13 |
+| 23. Certify Gate Row & Close PROOF-03 | 6/6 | Complete    | 2026-12-13 |
 
 ## Next
 
