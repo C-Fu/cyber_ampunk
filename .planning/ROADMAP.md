@@ -93,7 +93,9 @@ Research (`SUMMARY.md`) suggested four phases (job foundation, create page, hand
   2. No threshold, dwell band, marker or perf ceiling was weakened (`BRIDGE_MIN_SPAN` 0.8, 8 m dwell band, ceiling untouched since Phase 13).
   3. The Putrajaya pin pointer hash (`f7e1cf74…abe301`) and the capture (333/333) are unchanged, and the Intel-Gen9 perf leg remains recorded as BLOCKED-ENV with its exact command (never re-baselined).
   4. The PROOF-03 evidence trail (22-GATE-EVIDENCE.md / this phase's evidence) reflects the certified record or the accepted-flake decision.
-**Plans**: TBD
+**Plans**: 2 plans
+- [ ] 23-01-PLAN.md — baseline integrity + the one official full-matrix run + evidence record (PROOF-03)
+- [ ] 23-02-PLAN.md — certification decision with sign-off + PROOF-03 closure (PROOF-03)
 
 ## Progress
 
