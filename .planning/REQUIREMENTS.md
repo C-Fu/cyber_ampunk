@@ -42,7 +42,7 @@ Requirements for this milestone (user-scoped 2026-12-09 from the reconciled rese
 
 - [ ] **PROOF-01**: `check-create-ui` scans the create page allowing exactly `nominatim.openstreetmap.org` and the ODbL attribution URL (no basemap/CDN/key tokens), and a bbox-math mirror self-check covers lat/lon order, degrees-vs-metres and the square-bounds consequence
 - [ ] **PROOF-02**: `check-jobs` proves validation negatives (out-path traversal, world-name regex incl. Windows reserved names, argv-injection attempts, wrong Origin/Host, oversized body), the control-plane serve-contract probes, and that cancel kills the tree
-- [ ] **PROOF-03**: One fresh-location end-to-end proof runs in-phase: pick → job → census → viewer shows it → deploy → game boots and drives on `builds/creation`; the Putrajaya pin pointer and gate hashes are unchanged and existing rows stay green
+- [x] **PROOF-03**: One fresh-location end-to-end proof runs in-phase: pick → job → census → viewer shows it → deploy → game boots and drives on `builds/creation`; the Putrajaya pin pointer and gate hashes are unchanged and existing rows stay green
 - [ ] **PROOF-04**: Stage-progress evidence is recorded from a real job run as a multi-stage progress timeline artifact in the phase dir (RE-SCOPED 2026-12-10 with user sign-off: the original 'multi-minute' threshold is unmeetable - the optimized pipeline completes the Merdeka job in 69 s and the full Putrajaya window in 12 s via the osmium path; the artifact records stage transitions with elapsed ms, poll interval and the measured durations)
 
 ## Future Requirements
@@ -95,7 +95,7 @@ Deferred. Tracked but outside this roadmap.
 | RESULT-07 | Phase 21 | Pending |
 | PROOF-01 | Phase 22 | Pending |
 | PROOF-02 | Phase 22 | Pending |
-| PROOF-03 | Phase 23 | Pending |
+| PROOF-03 | Phase 23 | Complete (re-certified: see 23-CERTIFICATION.md) |
 | PROOF-04 | Phase 22 | Pending |
 
 **Coverage:**
