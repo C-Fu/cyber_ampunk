@@ -94,7 +94,7 @@ Research (`SUMMARY.md`) suggested four phases (job foundation, create page, hand
   3. The Putrajaya pin pointer hash (`f7e1cf74…abe301`) and the capture (333/333) are unchanged, and the Intel-Gen9 perf leg remains recorded as BLOCKED-ENV with its exact command (never re-baselined).
   4. The PROOF-03 evidence trail (22-GATE-EVIDENCE.md / this phase's evidence) reflects the certified record or the accepted-flake decision.
 **Plans**: 2 plans
-- [ ] 23-01-PLAN.md — baseline integrity + the one official full-matrix run + evidence record (PROOF-03)
+- [x] 23-01-PLAN.md — baseline integrity + the one official full-matrix run + evidence record (PROOF-03)
 - [ ] 23-02-PLAN.md — certification decision with sign-off + PROOF-03 closure (PROOF-03)
 
 ## Progress
@@ -105,7 +105,7 @@ Research (`SUMMARY.md`) suggested four phases (job foundation, create page, hand
 | 20. Create Page & Location Input | 3/3 | Complete   | 2026-12-09 |
 | 21. Handoff & Deploy | 5/5 | Complete   | 2026-12-09 |
 | 22. E2E Proof & Gate Integration | 4/4 | Complete (verified gaps_found) | 2026-12-10 |
-| 23. Certify Gate Row & Close PROOF-03 | 0 | Not started | - |
+| 23. Certify Gate Row & Close PROOF-03 | 1/2 | In Progress|  |
 
 ## Next
 

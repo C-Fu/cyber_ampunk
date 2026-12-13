@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v2.2
 milestone_name: Creation Tool UI
-status: verifying
-last_updated: "2026-12-09T21:22:43.445Z"
-last_activity: 2026-12-13 -- all v2.2 phases disk-complete; milestone audit pending
+status: executing
+last_updated: "2026-12-13T04:13:41.643Z"
+last_activity: 2026-12-13
 progress:
-  total_phases: 4
+  total_phases: 5
   completed_phases: 4
-  total_plans: 15
-  completed_plans: 15
-  percent: 100
+  total_plans: 17
+  completed_plans: 16
+  percent: 94
 ---
 
 # Project State
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-09)
 
 **Core value:** Driving through a recognizable, cyberpunk-styled Ampang/KLCC map in the captured game build — the map must load and be playable in the existing game without rebuilding it; map/content changes stay data-driven (exceptions are guarded, revertible overlay-entry splices only: the D-16 train animator and the v2.1 world-routing splice; the capture stays byte-pristine).
-**Current focus:** v2.2 "Creation Tool UI" — roadmap created (Phases 19–22). Phase 19 (Job Server Foundation & Creation Root) is next; Phase 20 (Create Page & Location Input) is parallelizable with it.
+**Current focus:** Phase 23 — Certify Gate Row & Close PROOF-03
 
 ## Current Position
 
-Phase: 19 (not started)
-Plan: —
-Status: Ready to execute
-Last activity: 2026-12-09 -- Phase 22 planning complete
+Phase: 23 (Certify Gate Row & Close PROOF-03) — EXECUTING
+Plan: 2 of 2
+Status: 23-01 complete (official record FAIL, sha256-bound); 23-02 awaiting the certification decision
+Last activity: 2026-12-13 -- 23-01 official gate record taken (FAIL, never re-run)
 
 ## Performance Metrics
 
@@ -120,6 +120,10 @@ Last activity: 2026-12-09 -- Phase 22 planning complete
 - **v2.1 MapLibre vendoring:** pinned dist files + licence notice; `setWorkerUrl()` wiring verified in Phase 15 (v5.24.1 documented fallback if a v6 API surprise appears).
 
 ## Session Continuity
+
+### Phase 23 execution (2026-12-13)
+
+23-01 executed. Baseline recorded and committed first (`3e13182`): pointer `f7e1cf74…abe301`, capture 333/333, ceiling `c40afac`, `BRIDGE_MIN_SPAN` 0.8, 8 m band ×2. Then ONE official full-matrix run (idle machine confirmed; exit 1, wall 1,096,080 ms) into `builds/verify-artifacts/phase23/gate.json` (sha256 `3C6B514E…7669`), evidence doc `23-GATE-EVIDENCE.md` committed (`b8bdcf1`). Verdict **FAIL**: gating failures `putrajaya_test/select` [`audioRunning`, `audioNodesCreated`, `screenshotsOk`] and `putrajaya_test/direct-url` [`screenshotsOk`]; `putrajaya_test/bridge-drive` **PASS** this run; `ampang/perf` BLOCKED-ENV (machine state — control row also failed; Intel-Gen9 command carried). Protected baselines re-checked unchanged. **Never re-run.** PROOF-03 stays open: 23-02 makes the developer's certification decision (certify as recorded / harness fix / one documented re-run).
 
 ### Milestone v2.2 start (2026-12-09)
 
