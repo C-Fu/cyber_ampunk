@@ -119,6 +119,11 @@ const ROWS = [
   { id: 'check/jobs-selfcheck', kind: 'check', cmd: ['tools/check-jobs.js', '--self-check'], expectJson: (j) => j.ok === true && j.cases.some((c) => c.case === 'validator-accepts-traversal' && c.pass === true) && j.cases.some((c) => c.case === 'guard-ignores-origin' && c.pass === true), timeoutMs: 600000 },
   { id: 'check/handoff', kind: 'check', cmd: ['tools/check-handoff.js'], expectJson: (j) => j.ok === true, timeoutMs: 600000 },
   { id: 'check/handoff-selfcheck', kind: 'check', cmd: ['tools/check-handoff.js', '--self-check'], expectJson: (j) => j.ok === true && j.cases.some((c) => c.case === 'wires-empty' && c.pass === true) && j.cases.some((c) => c.case === 'deployIdentity/stale-hash' && c.pass === true), timeoutMs: 300000 },
+  // Phase 23 (23-03): the evidence-capture retry policy's negative fixture. The
+  // two cases below are the crux -- an always-blank frame and a never-created
+  // audio node must still FAIL after the retry loop exhausts, so hardening the
+  // load-sensitive rows can never manufacture a pass.
+  { id: 'check/verify-hardening', kind: 'check', cmd: ['tools/check-verify-hardening.js', '--self-check'], expectJson: (j) => j.ok === true && j.cases['retry-always-blank-exhausts'].pass === true && j.cases['audio-node-never-created'].pass === true, timeoutMs: 120000 },
   // Phase 22 (PROOF-03): the one measured browser row for the creation
   // surfaces. Every liveness marker is named, so a document with ok:false or a
   // dead probe (nominatimAttempted/interceptionLive false) can never satisfy

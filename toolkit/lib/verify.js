@@ -43,6 +43,10 @@ const {
   lateralOffsetM,
   dwellAlignDecision,
 } = require('./drive-route.js');
+// The pure evidence-capture retry policy (23-03): the frame predicate is the
+// gate's own (PNG magic + 5000 bytes) and the audio predicate is the exact
+// audioRunning conjunction, so a retry can never manufacture a pass.
+const { isPng, isEvidenceFrame, retryEvidence, audioEvidenceOk } = require('./evidence-policy.js');
 
 // Repo root for paths that must not depend on the caller's CWD (the overlay /
 // generation-record identity cross-check in the drive-stop scenario).
@@ -387,6 +391,88 @@ async function readAudioProbe(page) {
     else if (i.kind === 'ConstantSource') counts.constantSource += 1;
   }
   return { items, addModules, errors, counts };
+}
+
+// ------------------------------------------------- evidence captures (23-03) --
+// Both helpers retry the SAME predicate the gate asserts, under a recorded
+// deadline and attempt cap, and record why they stopped. Exhaustion leaves the
+// condition false: the marker then fails the row exactly as it did before the
+// hardening. No threshold, marker or predicate is widened.
+const EVIDENCE_FRAME_DEFAULTS = { deadlineMs: 20000, intervalMs: 1000, maxAttempts: 20 };
+const AUDIO_POLL_DEFAULTS = { deadlineMs: 30000, intervalMs: 500, maxAttempts: 60 };
+
+// Capture a screenshot and keep re-capturing until it is a real PNG of at least
+// EVIDENCE_MIN_BYTES (the gate's predicate) or the bounds run out. Returns the
+// recorded poll: attempts, waitedMs, final bytes/magic, exhausted, reason.
+async function captureEvidenceFrame(page, filePath, opts = {}) {
+  const deadlineMs = opts.deadlineMs ?? EVIDENCE_FRAME_DEFAULTS.deadlineMs;
+  const intervalMs = opts.intervalMs ?? EVIDENCE_FRAME_DEFAULTS.intervalMs;
+  const maxAttempts = opts.maxAttempts ?? EVIDENCE_FRAME_DEFAULTS.maxAttempts;
+  const started = Date.now();
+  let attempts = 0;
+  let bytes = 0;
+  let pngMagic = false;
+  let decision = null;
+  for (;;) {
+    attempts += 1;
+    await page.screenshot({ path: filePath }).catch(() => {});
+    let buf = null;
+    try { buf = fs.readFileSync(filePath); } catch { buf = null; }
+    const frame = buf || Buffer.alloc(0);
+    bytes = frame.length;
+    pngMagic = isPng(frame);
+    decision = retryEvidence({ ok: isEvidenceFrame(frame), attempts, waitedMs: Date.now() - started, deadlineMs, maxAttempts, intervalMs });
+    if (!decision.retry) break;
+    await page.waitForTimeout(decision.nextWaitMs);
+  }
+  return { deadlineMs, maxAttempts, attempts, waitedMs: Date.now() - started, bytes, pngMagic, exhausted: decision.exhausted, reason: decision.reason };
+}
+
+// One read of the audio evidence the three audio markers are computed from:
+// per-instance states + transition records from __acxProbe, node counts from
+// __audioProbe.
+async function readAudioEvidence(page) {
+  const acx = await page
+    .evaluate(() => (window.__acxProbe || []).map((a) => ({ state: a.state, runningSeen: a.runningSeen === true, resumedStates: a.resumedStates || [] })))
+    .catch(() => []);
+  const probe = await readAudioProbe(page);
+  return { instances: acx.map((a) => a.state), records: acx, counts: probe.counts, addModules: probe.addModules, errors: probe.errors };
+}
+
+// Poll the audio evidence until the exact marker conjunction holds or the
+// bounds run out. `msSincePick` is measured from the pick click so the probe
+// records how long after the gesture the graph actually built.
+async function pollAudioEvidence(page, opts = {}) {
+  const deadlineMs = opts.deadlineMs ?? AUDIO_POLL_DEFAULTS.deadlineMs;
+  const intervalMs = opts.intervalMs ?? AUDIO_POLL_DEFAULTS.intervalMs;
+  const maxAttempts = opts.maxAttempts ?? AUDIO_POLL_DEFAULTS.maxAttempts;
+  const started = Date.now();
+  let attempts = 0;
+  let last = { instances: [], records: [], counts: { worklet: 0, bufferSource: 0, oscillator: 0, constantSource: 0 }, addModules: 0, errors: [] };
+  let decision = null;
+  for (;;) {
+    attempts += 1;
+    last = await readAudioEvidence(page);
+    decision = retryEvidence({ ok: audioEvidenceOk(last), attempts, waitedMs: Date.now() - started, deadlineMs, maxAttempts, intervalMs });
+    if (!decision.retry) break;
+    await page.waitForTimeout(decision.nextWaitMs);
+  }
+  return {
+    instances: last.instances,
+    records: last.records,
+    poll: {
+      deadlineMs,
+      maxAttempts,
+      attempts,
+      waitedMs: Date.now() - started,
+      msSincePick: typeof opts.pickAt === 'number' ? Date.now() - opts.pickAt : null,
+      exhausted: decision.exhausted,
+      reason: decision.reason,
+      counts: last.counts,
+      addModules: last.addModules,
+      errors: last.errors,
+    },
+  };
 }
 
 // Page-init WebGPU camera probe (Phase 12 landmark capture). Test instrumentation
@@ -2584,10 +2670,12 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
   preShell.shellAppendsAtReady = shell.probeAppends;
   let bootStatusStateAfterPick = null;
   let pickUrl = null;
+  let pickAt = null;
   const btn = page.locator(`button.intro-button[data-world="${mapName}"]`);
   if (await btn.count()) {
     preShell.shellWasPresentAtPick = shell.hasShell === true;
     await btn.click({ timeout: 10000 }).catch(() => {});
+    pickAt = Date.now();
     await page.waitForFunction((w) => location.search.includes('map=' + w) && location.search.includes('nointro'), mapName, { timeout: 15000 }).catch(() => {});
     pickUrl = page.url();
     bootStatusStateAfterPick = await page.evaluate(() => {
@@ -2598,12 +2686,16 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
   // The game's city-build has begun: wait for the HUD, then let audio settle.
   const hud = await waitForHud(page, 90000);
   await page.waitForTimeout(settleMs);
-  // A second AudioContext state read after the settle catches a late resume.
-  const audioInstances = await page.evaluate(() => (window.__acxProbe || []).map((a) => a.state)).catch(() => []);
+  // Bounded audio poll (23-03): the engine graph (AudioWorkletNode + buffer
+  // sources) is built asynchronously after the pick, so one settle-instant read
+  // can see a running context with zero nodes. The poll evaluates the SAME
+  // marker conjunction until it holds or its recorded bounds run out.
+  const audioPoll = await pollAudioEvidence(page, { pickAt });
+  const audioInstances = audioPoll.instances;
   // WR-08: per-instance liveness, not just the instant state — `runningSeen` is a
   // transition record (running reached at least once), `resumedStates` the resume log.
-  const audioRecords = await page.evaluate(() => (window.__acxProbe || []).map((a) => ({ state: a.state, runningSeen: a.runningSeen === true, resumedStates: a.resumedStates || [] }))).catch(() => []);
-  const audioProbe = await readAudioProbe(page);
+  const audioRecords = audioPoll.records;
+  const engineNodes = audioPoll.poll.counts.worklet + audioPoll.poll.counts.bufferSource;
   // Shell lifecycle (D-05 "not re-mounted"). The shell ships in the document, so
   // the proof is: it WAS in the DOM before the pick, script never appended one
   // (no increase over the static 1), and after the handoff it is gone. A DOM poll
@@ -2640,7 +2732,10 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
     await page.waitForTimeout(2000);
   }
   await page.waitForTimeout(2000);
-  await page.screenshot({ path: path.join(screenshotDir, 'select.png') });
+  // Bounded evidence capture (23-03): the loading-copy heuristic can clear
+  // before the first lit WebGPU frame is presented, so retry the gate's OWN
+  // frame predicate (PNG magic + 5000 bytes) instead of trusting one capture.
+  const evidenceFrame = await captureEvidenceFrame(page, path.join(screenshotDir, 'select.png'));
 
   const bodies = await Promise.all(mapBodies);
   const ownMapPath = `/maps/${mapName}/map.json`;
@@ -2682,7 +2777,6 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
       } catch { return false; }
     })
     .catch(() => true); // a failed read must not pass: fail closed
-  const engineNodes = audioProbe.counts.worklet + audioProbe.counts.bufferSource;
   const otherWorlds = WORLDS.filter((w) => w !== mapName);
   const capWorld = (w) => w.charAt(0).toUpperCase() + w.slice(1);
   const markers = {
@@ -2704,10 +2798,9 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
     //     statechange/resume transition record, not only the settle-instant state),
     //   - the ENGINE audio graph actually produced nodes (a running context with
     //     zero nodes is silence, not working audio).
-    audioRunning: audioInstances.length >= 1
-      && audioRecords.length >= 1
-      && audioRecords.every((r) => r.runningSeen === true && r.state === 'running')
-      && engineNodes > 0,
+    // 23-03: evaluated on the bounded poll's final read (same conjunction,
+    // exported from evidence-policy.js); exhaustion never sets it true.
+    audioRunning: audioEvidenceOk({ instances: audioInstances, records: audioRecords, counts: audioPoll.poll.counts }),
     audioInstances: audioInstances.length >= 1,
     audioNodesCreated: engineNodes > 0,
     // CR-01: gate on the raw execution count (never the deduped URL list), so a
@@ -2740,9 +2833,11 @@ async function runSelectScenario(page, servePort, screenshotDir, opts, collector
       // WR-08: per-instance transition records (runningSeen / resumedStates), not
       // just the instant state, so audioRunning is evidence-backed.
       audioRecords,
-      audioNodeCounts: audioProbe.counts,
-      audioAddModules: audioProbe.addModules,
-      audioProbeErrors: audioProbe.errors,
+      audioNodeCounts: audioPoll.poll.counts,
+      audioAddModules: audioPoll.poll.addModules,
+      audioProbeErrors: audioPoll.poll.errors,
+      audioPoll: audioPoll.poll,
+      evidenceFrame,
       shellAppends: appendedShells,
       shellRemoves: null,
       shellRemoved,
@@ -2796,7 +2891,9 @@ async function runDirectUrlProbe(ctx, servePort, screenshotDir, world, opts) {
     await page.waitForTimeout(2000);
     const shellAfter = await page.evaluate(() => document.querySelectorAll('#title-shell').length).catch(() => -1);
     const gpuProbe = await readGpuProbe(page);
-    await page.screenshot({ path: path.join(screenshotDir, `direct-${world}.png`) }).catch(() => {});
+    // Bounded evidence capture (23-03): same gate predicate, same bounds as the
+    // select capture; the final artifact is what the gate asserts.
+    const evidenceFrame = await captureEvidenceFrame(page, path.join(screenshotDir, `direct-${world}.png`));
     const entries = collector.list();
     const pathHits = entries.filter((e) => e.pathname === `/maps/${world}/map.json`);
     const otherHits = entries.filter((e) => /^\/maps\/[^/]+\/map\.json$/.test(e.pathname) && e.pathname !== `/maps/${world}/map.json`);
@@ -2826,6 +2923,7 @@ async function runDirectUrlProbe(ctx, servePort, screenshotDir, world, opts) {
         bundleRequests: bundleHits.map((e) => e.pathname),
         gpuAdapterRequests: gpuProbe.calls ? gpuProbe.calls.requestAdapter : 0,
         navigations: collector.navigations.slice(),
+        evidenceFrame,
       },
       requests: [...new Set(entries.map((e) => e.pathname))].sort(),
       pageErrors: collector.pageErrors.slice(0, 5),
